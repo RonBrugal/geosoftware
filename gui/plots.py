@@ -1,0 +1,569 @@
+"""Pure matplotlib drawing routines — one per calculator.
+
+Each function draws onto a caller-supplied Axes, so the same routine serves both
+the embedded GUI canvas and standalone scripts. No Figure creation, saving, or
+printing happens here — that stays with the caller.
+"""
+import math
+
+import numpy as np
+import matplotlib
+from matplotlib.patches import Rectangle
+
+
+def draw_logspiral(ax, lp, result, n_show=12):
+    """Draw the log-spiral passive trial wedges, highlighting the critical one.
+
+    Ported from the body of _draw_logspiral.py so the script and the GUI share a
+    single drawing routine. Geometry parameters come from `lp`; the swept trials
+    and critical solution come from `result`.
+
+    Args:
+        ax: matplotlib Axes to draw on.
+        lp: a LogSpiralEarthPressure instance.
+        result: dict returned by lp.calculate_critical_passive().
+        n_show: number of trial wedges to sample for legibility.
+    """
+    H_wall = lp.H
+    phi = lp.phi
+
+    Pp_crit = result["Pp_critical"]
+    d_crit = result["critical_d"]
+
+    trials = [
+        t
+        for t in result["trials"]
+        if "error" not in t and math.isfinite(t["Pp"]) and t["Pp"] > 0
+    ]
+    if not trials:
+        ax.text(0.5, 0.5, "No valid trial wedges", ha="center", va="center",
+                transform=ax.transAxes)
+        return
+
+    # Sample ~n_show trials evenly across the range plus the critical trial,
+    # so the figure stays legible while still showing the full sweep.
+    idx_sample = sorted(
+        set(np.linspace(0, len(trials) - 1, n_show).round().astype(int).tolist())
+    )
+    i_crit = min(range(len(trials)), key=lambda k: abs(trials[k]["d"] - d_crit))
+    if i_crit not in idx_sample:
+        idx_sample = sorted(idx_sample + [i_crit])
+    sampled = [trials[i] for i in idx_sample]
+    i_crit_in_sample = idx_sample.index(i_crit)
+
+    tan_phi = math.tan(lp.phi_rad)
+    alpha = lp.alpha_rad
+
+    def spiral_xy(tr, N=240):
+        Ox, Oy = tr["O"]
+        r_start = tr["r_B"]
+        theta_start = math.radians(tr["theta_B_deg"])
+        delta_theta = math.radians(tr["spiral_sweep_deg"])
+        xs, ys = [], []
+        for i in range(N + 1):
+            th = theta_start + delta_theta * (i / N)
+            r_i = (
+                r_start
+                if abs(tan_phi) < 1e-9
+                else r_start * math.exp((th - theta_start) * tan_phi)
+            )
+            xs.append(Ox + r_i * math.cos(th))
+            ys.append(Oy + r_i * math.sin(th))
+        return xs, ys
+
+    # Bounds across all sampled trials
+    all_x = [0.0]
+    all_y = [0.0, -H_wall]
+    for tr in sampled:
+        xs, ys = spiral_xy(tr)
+        all_x += xs + [tr["intersection"][0]]
+        all_y += ys + [tr["intersection"][1]]
+        Ox, Oy = tr["O"]
+        all_x.append(Ox)
+        all_y.append(Oy)
+    x_min, x_max = min(all_x), max(all_x)
+    y_min, y_max = min(all_y), max(all_y)
+
+    # Rankine line extended both directions (above ground + into soil)
+    t_pos = max(tr["intersection"][0] for tr in sampled) / math.cos(alpha) * 1.05
+    t_neg = max(tr["d"] for tr in sampled) * 1.10
+    rk_xs = [-t_neg * math.cos(alpha), t_pos * math.cos(alpha)]
+    rk_ys = [t_neg * math.sin(alpha), -t_pos * math.sin(alpha)]
+
+    # Ground surface + hatch
+    ax.axhline(0.0, color="saddlebrown", lw=1.2, zorder=2)
+    gx = [x_min - 1, x_max + 2]
+    ax.fill_between(gx, [0, 0], [0.6, 0.6], color="none", edgecolor="saddlebrown",
+                    hatch="///", linewidth=0.0, zorder=2)
+
+    # Wall
+    ax.plot([0, 0], [0, -H_wall], color="black", lw=4, zorder=6, label="Wall")
+
+    # Rankine line (both sides)
+    ax.plot(rk_xs, rk_ys, color="royalblue", lw=1.3, ls="--",
+            label=fr"Rankine line ($\alpha = {math.degrees(alpha):.1f}^\circ$)")
+
+    # Colormap across sampled trials (matplotlib >= 3.9 API)
+    cmap = matplotlib.colormaps["viridis"].resampled(len(sampled))
+
+    F_arrow_scale = 2.8
+    delta_rad = lp.delta_rad
+    y_Pp = -2 * H_wall / 3  # Pp applied at H/3 above base
+
+    for k, tr in enumerate(sampled):
+        xs, ys = spiral_xy(tr)
+        x_R, y_R = tr["intersection"]
+        Ox, Oy = tr["O"]
+        color = cmap(k)
+        is_crit = k == i_crit_in_sample
+        lw = 2.8 if is_crit else 1.3
+        alpha_ln = 1.0 if is_crit else 0.7
+        label = f"d={tr['d']:.2f}  $P_p$={tr['Pp']:,.0f}" + (
+            "  (critical)" if is_crit else ""
+        )
+
+        ax.plot(xs, ys, color=color, lw=lw, alpha=alpha_ln, label=label, zorder=4)
+        ax.plot([x_R, x_R], [y_R, 0.0], color=color, lw=0.9, ls=":", alpha=0.6, zorder=3)
+        ax.plot([Ox], [Oy], "o", color=color, ms=4, zorder=5)
+        ax.plot([x_R], [y_R], "o", color=color, ms=4, zorder=5)
+
+        # Pp value label near R
+        ax.annotate(f"{tr['Pp']:,.0f}", xy=(x_R, y_R),
+                    xytext=(x_R + 0.25, y_R - 0.15), fontsize=8, color=color,
+                    fontweight="bold")
+
+        # Force arrow per trial, vertically staggered for visibility
+        y_arrow = y_Pp + (k - (len(sampled) - 1) / 2) * 0.42
+        ax.annotate("",
+                    xy=(F_arrow_scale * math.cos(delta_rad),
+                        y_arrow - F_arrow_scale * math.sin(delta_rad)),
+                    xytext=(0, y_arrow),
+                    arrowprops=dict(arrowstyle="->", color=color,
+                                    lw=2.4 if is_crit else 1.0,
+                                    alpha=1.0 if is_crit else 0.55))
+
+    # Shade the critical wedge lightly
+    crit = sampled[i_crit_in_sample]
+    xs_c, ys_c = spiral_xy(crit)
+    x_R_c, y_R_c = crit["intersection"]
+    wedge_x = [0.0, 0.0] + xs_c + [x_R_c, 0.0]
+    wedge_y = [0.0, -H_wall] + ys_c + [0.0, 0.0]
+    ax.fill(wedge_x, wedge_y, color="tan", alpha=0.20, zorder=1, label="Critical wedge")
+
+    # Wall key points
+    ax.plot([0], [0], "ko", ms=6, zorder=7)
+    ax.plot([0], [-H_wall], "ko", ms=6, zorder=7)
+    ax.annotate("A (top of wall)", (0, 0), xytext=(0.4, 1.6), fontsize=11,
+                fontweight="bold")
+    ax.annotate("B (bottom of wall)", (0, -H_wall), xytext=(0.4, -H_wall - 0.6),
+                fontsize=11, fontweight="bold")
+
+    ax.plot([0], [y_Pp], "s", color="black", ms=6, zorder=7)
+    ax.annotate("Pp at H/3 above B", xy=(0, y_Pp), xytext=(0.4, y_Pp + 0.2),
+                fontsize=9, color="black")
+
+    # Surcharge q arrows along ground
+    for xq in np.arange(0.5, x_max - 0.5, max(1.5, (x_max - 0.5) / 12)):
+        ax.annotate("", xy=(xq, 0), xytext=(xq, 0.9),
+                    arrowprops=dict(arrowstyle="->", color="gray", lw=0.6, alpha=0.55))
+    ax.text(x_max / 2 - 1.5, 1.15, f"q = {lp.q:g} (surcharge)", color="gray",
+            fontsize=10)
+
+    # Info box
+    info_text = (
+        f"INPUTS\n"
+        f"  H={H_wall:g},  $\\gamma$={lp.gamma:g},  $\\varphi$={phi:g}$^\\circ$\n"
+        f"  c={lp.c:g},  $\\delta$={lp.delta:g}$^\\circ$,  q={lp.q:g}\n\n"
+        f"SEARCH SWEEP\n"
+        f"  trials  : {len(trials)}  (showing {len(sampled)})\n"
+        f"  d range : {trials[0]['d']:.2f} -> {trials[-1]['d']:.2f}\n"
+        f"  step    : {lp.d_step:.2f}\n\n"
+        f"Pp envelope across sweep:\n"
+        f"  min Pp = {min(tr['Pp'] for tr in trials):>10,.0f}\n"
+        f"  max Pp = {max(tr['Pp'] for tr in trials):>10,.0f}\n\n"
+        f"CRITICAL\n"
+        f"  d_crit  = {d_crit:.3f}\n"
+        f"  $P_p^{{crit}}$  = {Pp_crit:,.0f}  /unit length"
+    )
+    ax.text(0.012, 0.985, info_text, transform=ax.transAxes, fontsize=10,
+            va="top", ha="left", family="monospace",
+            bbox=dict(boxstyle="round,pad=0.55", facecolor="lightyellow",
+                      edgecolor="goldenrod", lw=1.2))
+
+    ax.set_aspect("equal")
+    ax.set_xlim(x_min - 2.0, x_max + 6.0)
+    ax.set_ylim(y_min - 1.5, max(y_max, 2.0) + 1.5)
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    ax.set_title(
+        f"Log-spiral passive wedges — {len(trials)} trials swept "
+        f"({trials[0]['d']:.2f} <= d <= {trials[-1]['d']:.2f}), showing "
+        f"{len(sampled)} (H={H_wall:g}, $\\varphi$={phi:g}$^\\circ$, "
+        f"$\\delta$={lp.delta:g}$^\\circ$)"
+    )
+    ax.legend(loc="lower right", fontsize=8.5, framealpha=0.95,
+              title="Sampled trial wedges")
+    ax.grid(True, ls=":", alpha=0.4)
+
+
+def draw_bearing(ax, params, result):
+    """Footing cross-section + bearing-capacity term breakdown.
+
+    Args:
+        ax: matplotlib Axes.
+        params: input dict with B, D, gwt_depth, qu, qa.
+        result: dict from TerzaghiBearingCapacity.calculate_ultimate_bearing_capacity().
+    """
+    B = params["B"]
+    D = params["D"]
+    gwt = params["gwt_depth"]
+
+    # View window scaled to the footing.
+    x_half = max(2.0 * B, 4.0)
+    y_bottom = -(D + 1.5 * B)
+
+    # Soil block + ground hatch
+    ax.fill_between([-x_half, x_half], [0, 0], [y_bottom, y_bottom],
+                    color="navajowhite", alpha=0.5, zorder=0)
+    ax.axhline(0.0, color="saddlebrown", lw=1.5, zorder=2)
+    ax.fill_between([-x_half, x_half], [0, 0], [0.4 * B, 0.4 * B], color="none",
+                    edgecolor="saddlebrown", hatch="///", linewidth=0.0, zorder=2)
+
+    # Footing block (width B, base at depth D)
+    foot_h = 0.45 * B
+    ax.add_patch(
+        Rectangle((-B / 2, -D), B, foot_h, facecolor="lightgray",
+                  edgecolor="black", lw=1.6, zorder=4)
+    )
+    ax.plot([-B / 2, B / 2], [-D, -D], color="black", lw=2.5, zorder=5)
+
+    # Bearing pressure arrows (qu) under the footing
+    for xq in np.linspace(-B / 2 * 0.8, B / 2 * 0.8, 5):
+        ax.annotate("", xy=(xq, -D - 0.5 * B), xytext=(xq, -D),
+                    arrowprops=dict(arrowstyle="->", color="firebrick", lw=1.4))
+
+    # Dimension annotations
+    ax.annotate("", xy=(-B / 2, 0.2 * B), xytext=(-B / 2, -D),
+                arrowprops=dict(arrowstyle="<->", color="dimgray", lw=1.0))
+    ax.text(-B / 2 - 0.15 * x_half, -D / 2, f"D = {D:g}", rotation=90,
+            va="center", ha="center", color="dimgray")
+    ax.annotate("", xy=(-B / 2, -D - 0.05 * B), xytext=(B / 2, -D - 0.05 * B),
+                arrowprops=dict(arrowstyle="<->", color="dimgray", lw=1.0))
+    ax.text(0, -D - 0.18 * B, f"B = {B:g}", va="top", ha="center", color="dimgray")
+
+    # Groundwater table (if in view)
+    if y_bottom < -gwt < 0.4 * B:
+        ax.axhline(-gwt, color="royalblue", lw=1.2, ls="--", zorder=3)
+        ax.text(x_half * 0.98, -gwt, "  GWT", color="royalblue", va="bottom",
+                ha="right", fontsize=9)
+
+    # Result / term breakdown box
+    qu = params["qu"]
+    qa = params["qa"]
+    info = (
+        f"qu  = {qu:,.0f}\n"
+        f"qa  = {qa:,.0f}  (FS={params['FS']:g})\n\n"
+        f"terms (qu):\n"
+        f"  c·Nc·F  = {result['term1_cohesion']:,.0f}\n"
+        f"  q·Nq·F  = {result['term2_surcharge']:,.0f}\n"
+        f"  ½γB·Nγ·F= {result['term3_self_weight']:,.0f}\n\n"
+        f"Nc={result['Nc']:.2f}  Nq={result['Nq']:.2f}  Nγ={result['Ngamma']:.2f}"
+    )
+    ax.text(0.012, 0.985, info, transform=ax.transAxes, fontsize=9, va="top",
+            ha="left", family="monospace",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="lightyellow",
+                      edgecolor="goldenrod"))
+
+    ax.set_aspect("equal")
+    ax.set_xlim(-x_half, x_half)
+    ax.set_ylim(y_bottom, 1.2 * B)
+    ax.set_xlabel("x")
+    ax.set_ylabel("elevation")
+    ax.set_title("Shallow foundation — general bearing capacity")
+    ax.grid(True, ls=":", alpha=0.3)
+
+
+def draw_lateral_pressure(ax, depths, pressures, mode, resultant, z_crit):
+    """Lateral earth-pressure distribution vs depth.
+
+    Args:
+        ax: matplotlib Axes.
+        depths: list of depths (ft), increasing downward.
+        pressures: lateral pressure at each depth (psf).
+        mode: 'active' or 'passive' (for labels/colors).
+        resultant: (P, z_bar) total thrust and depth of its line of action.
+        z_crit: tension-crack depth (ft) for the active case, else None.
+    """
+    color = "indianred" if mode == "active" else "seagreen"
+    y = [-z for z in depths]
+
+    ax.plot(pressures, y, color=color, lw=2.0, zorder=4,
+            label=f"{mode.capitalize()} pressure σ")
+    ax.fill_betweenx(y, 0, pressures, color=color, alpha=0.25, zorder=2)
+    ax.axhline(0.0, color="saddlebrown", lw=1.5)
+    ax.axvline(0.0, color="black", lw=1.0)
+
+    if z_crit:
+        ax.axhline(-z_crit, color="gray", ls=":", lw=1.2)
+        ax.text(0, -z_crit, f"  z_crit = {z_crit:.2f}", color="gray",
+                va="bottom", fontsize=9)
+
+    P, z_bar = resultant
+    ax.annotate("", xy=(0, -z_bar),
+                xytext=(max(pressures) * 0.6 if pressures else 1.0, -z_bar),
+                arrowprops=dict(arrowstyle="->", color=color, lw=2.2))
+    ax.text(max(pressures) * 0.62 if pressures else 1.0, -z_bar,
+            f"  P = {P:,.0f}\n  @ {z_bar:.2f} below top", color=color,
+            va="center", fontsize=9)
+
+    ax.set_xlabel("lateral pressure σ (psf)")
+    ax.set_ylabel("elevation below top of wall (ft)")
+    ax.set_title(f"Rankine {mode} earth pressure distribution")
+    ax.legend(loc="lower right", fontsize=9)
+    ax.grid(True, ls=":", alpha=0.4)
+
+
+def draw_slope(ax, model, search):
+    """Slope profile with the critical slip circle and slices.
+
+    Args:
+        ax: matplotlib Axes.
+        model: an OrdinaryMethodOfSlices (or subclass) instance (geometry).
+        search: dict from search_critical_circle() (has 'critical').
+    """
+    H = model.H
+    L = model.L_slope
+    crit = search["critical"]
+    if crit is None:
+        ax.text(0.5, 0.5, "No valid slip circle found", ha="center",
+                va="center", transform=ax.transAxes)
+        return
+
+    def surf_y(x):
+        if x <= 0:
+            return 0.0
+        if x >= L:
+            return H
+        return x * model.tan_beta
+
+    # Slope ground profile
+    x_left = -0.6 * L - 2
+    x_right = L + 0.8 * L + 2
+    gx = [x_left, 0.0, L, x_right]
+    gy = [0.0, 0.0, H, H]
+    ax.plot(gx, gy, color="saddlebrown", lw=2.0, zorder=5)
+    # Ground fill under the profile
+    xs_fill = np.linspace(x_left, x_right, 200)
+    ys_fill = [surf_y(x) for x in xs_fill]
+    ax.fill_between(xs_fill, ys_fill, -0.5 * H, color="navajowhite",
+                    alpha=0.5, zorder=1)
+
+    xc, yc, R = crit["xc"], crit["yc"], crit["R"]
+    x1, x2 = crit["x_entry"], crit["x_exit"]
+
+    # Slip arc + sliding mass
+    xs_arc = np.linspace(x1, x2, 200)
+    ys_arc = [yc - math.sqrt(max(0.0, R * R - (x - xc) ** 2)) for x in xs_arc]
+    ax.plot(xs_arc, ys_arc, color="crimson", lw=2.2, zorder=6, label="Critical circle")
+    ys_top = [surf_y(x) for x in xs_arc]
+    ax.fill_between(xs_arc, ys_arc, ys_top, color="crimson", alpha=0.15, zorder=2)
+
+    # Slices
+    for s in crit.get("slices", [])[::2]:  # every other slice for legibility
+        xm = s["x_mid"]
+        yb = yc - math.sqrt(max(0.0, R * R - (xm - xc) ** 2))
+        ax.plot([xm, xm], [yb, surf_y(xm)], color="gray", lw=0.5, alpha=0.6, zorder=4)
+
+    # Center + radius
+    ax.plot([xc], [yc], "kx", ms=8, zorder=7)
+    ax.plot([xc, x1], [yc, yc - math.sqrt(max(0.0, R * R - (x1 - xc) ** 2))],
+            color="gray", lw=0.8, ls=":", zorder=5)
+
+    info = (f"FS = {crit['FS']:.3f}\n"
+            f"center = ({xc:.1f}, {yc:.1f})\n"
+            f"R = {R:.1f}\n"
+            f"valid trials = {search['n_valid']}/{search['n_trials']}")
+    ax.text(0.012, 0.985, info, transform=ax.transAxes, fontsize=10, va="top",
+            ha="left", family="monospace",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="lightyellow",
+                      edgecolor="goldenrod"))
+
+    ax.set_aspect("equal")
+    ax.set_xlim(x_left, x_right)
+    ax.set_ylim(-0.5 * H, yc + 0.15 * H)
+    ax.set_xlabel("x (ft)")
+    ax.set_ylabel("elevation (ft)")
+    ax.set_title(model.METHOD_TITLE)
+    ax.legend(loc="lower right", fontsize=9)
+    ax.grid(True, ls=":", alpha=0.3)
+
+
+def draw_tieback(ax, gov):
+    """Horizontal bar chart of tieback capacity modes, governing one highlighted.
+
+    Args:
+        ax: matplotlib Axes.
+        gov: dict from TiebackAnchorCapacity.governing_capacity().
+    """
+    modes = gov["modes"]
+    names = list(modes.keys())
+    caps = [modes[k] for k in names]
+    gov_mode = gov["governing_mode"]
+    colors = ["crimson" if n == gov_mode else "steelblue" for n in names]
+
+    y = np.arange(len(names))
+    ax.barh(y, caps, color=colors, zorder=3)
+    ax.set_yticks(y)
+    ax.set_yticklabels(names)
+    ax.invert_yaxis()
+    for yi, cap in zip(y, caps):
+        ax.text(cap, yi, f" {cap:,.0f} kips", va="center", fontsize=9)
+
+    if "applied_load" in gov:
+        ax.axvline(gov["applied_load"], color="black", ls="--", lw=1.5,
+                   label=f"Applied = {gov['applied_load']:,.0f} kips ({gov['status']})")
+        ax.legend(loc="lower right", fontsize=9)
+
+    ax.set_xlabel("allowable axial capacity (kips)")
+    ax.set_title(f"Tieback anchor — governs: {gov_mode} "
+                 f"({gov['governing_capacity']:,.0f} kips)")
+    ax.grid(True, axis="x", ls=":", alpha=0.4)
+
+
+def draw_settlement(ax, profile, total_ft):
+    """Cumulative immediate settlement vs depth under a mat foundation.
+
+    Args:
+        ax: matplotlib Axes.
+        profile: list of dicts from MatFoundationSettlement.calculate_settlement().
+        total_ft: total settlement (ft) from get_total_settlement().
+    """
+    if not profile:
+        ax.text(0.5, 0.5, "No settlement data", ha="center", va="center",
+                transform=ax.transAxes)
+        return
+
+    depths = [p["depth"] for p in profile]
+    per_layer_in = [p["settlement"] * 12.0 for p in profile]  # ft -> in
+    cum_in = []
+    running = 0.0
+    for s in per_layer_in:
+        running += s
+        cum_in.append(running)
+
+    y = [-d for d in depths]
+    ax.plot(cum_in, y, color="darkblue", lw=2.0, marker="o", ms=4, zorder=4,
+            label="Cumulative settlement")
+    ax.fill_betweenx(y, 0, cum_in, color="cornflowerblue", alpha=0.25)
+    ax.axhline(0.0, color="saddlebrown", lw=1.5)
+
+    info = (f"Total settlement\n  = {total_ft * 12.0:,.3f} in\n  = {total_ft:,.4f} ft")
+    ax.text(0.97, 0.04, info, transform=ax.transAxes, fontsize=10, va="bottom",
+            ha="right", family="monospace",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="lightyellow",
+                      edgecolor="goldenrod"))
+
+    ax.set_xlabel("cumulative settlement (in)")
+    ax.set_ylabel("depth below ground (ft)")
+    ax.set_title("Mat foundation — immediate (elastic) settlement")
+    ax.grid(True, ls=":", alpha=0.4)
+    ax.legend(loc="lower left", fontsize=9)
+
+
+def draw_liquefaction(ax, result, fs_cap=3.0):
+    """Factor-of-safety-against-triggering vs depth.
+
+    Args:
+        ax: matplotlib Axes.
+        result: dict from Liquefaction.analyze_boring().
+        fs_cap: x-axis cap so the FS=99 sentinel doesn't flatten the plot.
+    """
+    rows = result.get("rows", [])
+    status_color = {"liquefiable": "crimson", "marginal": "darkorange", "safe": "green"}
+
+    plotted = False
+    for r in rows:
+        fs = r.get("FS")
+        if fs is None:
+            continue
+        z = r["depth_ft"]
+        st = r["status"]
+        color = status_color.get(st, "gray")
+        x = min(fs, fs_cap)
+        ax.plot([x], [-z], "o", color=color, ms=8, zorder=5)
+        if fs > fs_cap:
+            ax.annotate(f"{fs:.0f}", (x, -z), xytext=(-12, 0),
+                        textcoords="offset points", fontsize=8, color="gray",
+                        va="center")
+        plotted = True
+
+    if not plotted:
+        ax.text(0.5, 0.5, "No analyzable (saturated, susceptible) layers",
+                ha="center", va="center", transform=ax.transAxes)
+
+    ax.axvline(1.0, color="crimson", ls="--", lw=1.3, label="FS = 1.0 (trigger)")
+    ax.axvline(1.3, color="darkorange", ls=":", lw=1.3, label="FS = 1.3 (marginal)")
+
+    gwt = result.get("gwt_depth_ft")
+    if gwt is not None:
+        ax.axhline(-gwt, color="royalblue", lw=1.2, ls="-.", label="GWT")
+
+    ax.set_xlim(0, fs_cap * 1.05)
+    ax.set_xlabel("factor of safety against triggering")
+    ax.set_ylabel("depth below ground (ft)")
+    ax.set_title(f"Liquefaction FS — boring {result.get('boring_id', '')} "
+                 f"(M={result.get('M_w', 0):.1f}, a_max={result.get('amax_g', 0):.2f}g)")
+    ax.legend(loc="lower right", fontsize=8.5)
+    ax.grid(True, ls=":", alpha=0.4)
+
+
+def draw_footing_settlement(ax, schmertmann, bb, times):
+    """Settlement vs time for both sand-footing methods (Schmertmann & B-B).
+
+    Args:
+        ax: matplotlib Axes.
+        schmertmann: dict from FootingSettlementSand.calculate_schmertmann()
+            (or {'error': ...}); may carry 'settlement_by_time_in'.
+        bb: dict from calculate_burland_burbridge() (same shape).
+        times: tuple of times (years) used for the analysis.
+    """
+    plotted = False
+
+    def _series(res, color, label, marker):
+        nonlocal plotted
+        if not isinstance(res, dict) or "settlement_by_time_in" not in res:
+            return
+        sbt = res["settlement_by_time_in"]
+        xs = list(times)
+        ys = [sbt.get(t, 0.0) for t in xs]
+        ax.plot(xs, ys, color=color, lw=2.0, marker=marker, ms=6, label=label,
+                zorder=4)
+        # annotate the long-term value
+        ax.annotate(f"{ys[-1]:.2f} in", (xs[-1], ys[-1]), xytext=(6, 0),
+                    textcoords="offset points", va="center", fontsize=9,
+                    color=color)
+        plotted = True
+
+    _series(schmertmann, "darkblue", "Schmertmann (1978)", "o")
+    _series(bb, "seagreen", "Burland-Burbridge (1985)", "s")
+
+    if not plotted:
+        msg = "No settlement computed"
+        for r in (schmertmann, bb):
+            if isinstance(r, dict) and "error" in r:
+                msg = r["error"]
+                break
+            if isinstance(r, dict) and "note" in r:
+                msg = r["note"]
+                break
+        ax.text(0.5, 0.5, msg, ha="center", va="center", transform=ax.transAxes,
+                wrap=True)
+        return
+
+    ax.set_xscale("log")
+    ax.set_xlabel("time since construction (years, log scale)")
+    ax.set_ylabel("settlement (in)")
+    ax.set_ylim(bottom=0)
+    ax.set_title("Footing on sand — settlement vs time (creep)")
+    ax.legend(loc="upper left", fontsize=9)
+    ax.grid(True, which="both", ls=":", alpha=0.4)

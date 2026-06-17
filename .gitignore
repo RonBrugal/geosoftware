@@ -1,2 +1,8 @@
 __pycache__/
 *.pyc
+
+# Local Claude Code state (settings, plans, memory)
+.claude/
+
+# Generated figure from _draw_logspiral.py
+logspiral_geometry.png

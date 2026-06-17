@@ -1,0 +1,13 @@
+# Geotechnical calculator — runtime dependencies.
+#
+# GUI uses Qt via the gui/qt.py shim. PyQt6 is pinned to the 6.7 series because
+# it is the newest Qt that still runs on macOS 12 (Qt >= 6.8 requires macOS 13)
+# and its abi3 wheels install on Python 3.14. To move to LGPL PySide6 later,
+# change only gui/qt.py (and this file).
+PyQt6==6.7.1
+PyQt6-Qt6==6.7.3
+matplotlib>=3.8
+numpy>=1.24
+
+# Dev / test
+pytest>=7.0

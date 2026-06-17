@@ -1,0 +1,46 @@
+"""Base for panels that consume the shared borings_data built by the SPT panel.
+
+Adds a boring selector above the form and refreshes it from
+window.borings_data each time the panel is shown, so borings created in the SPT
+panel appear here without restarting the app.
+"""
+from gui.qt import QtWidgets
+from gui.panels.base_panel import BasePanel
+
+
+class BoringPanel(BasePanel):
+    def extra_left_widgets(self):
+        box = QtWidgets.QGroupBox("Boring")
+        v = QtWidgets.QVBoxLayout(box)
+        self.boring_combo = QtWidgets.QComboBox()
+        v.addWidget(self.boring_combo)
+        self._hint = QtWidgets.QLabel("")
+        self._hint.setStyleSheet("color: gray; font-size: 11px;")
+        self._hint.setWordWrap(True)
+        v.addWidget(self._hint)
+        return [box]
+
+    def showEvent(self, event):
+        self._refresh_borings()
+        super().showEvent(event)
+
+    def _refresh_borings(self):
+        data = getattr(self.window_ref, "borings_data", {}) or {}
+        current = self.boring_combo.currentText()
+        self.boring_combo.blockSignals(True)
+        self.boring_combo.clear()
+        self.boring_combo.addItems(list(data.keys()))
+        if current:  # preserve selection across refreshes
+            idx = self.boring_combo.findText(current)
+            if idx >= 0:
+                self.boring_combo.setCurrentIndex(idx)
+        self.boring_combo.blockSignals(False)
+        if not data:
+            self._hint.setText("No borings yet — build a profile in the "
+                               "“Subsurface (SPT)” panel first.")
+        else:
+            self._hint.setText("")
+
+    def current_boring(self):
+        bid = self.boring_combo.currentText()
+        return bid if bid else None

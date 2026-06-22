@@ -212,7 +212,7 @@ def draw_bearing(ax, params, result):
     Args:
         ax: matplotlib Axes.
         params: input dict with B, D, gwt_depth, qu, qa.
-        result: dict from TerzaghiBearingCapacity.calculate_ultimate_bearing_capacity().
+        result: dict from BearingCapacity.calculate_ultimate_bearing_capacity().
     """
     B = params["B"]
     D = params["D"]
@@ -267,7 +267,13 @@ def draw_bearing(ax, params, result):
         f"  c·Nc·F  = {result['term1_cohesion']:,.0f}\n"
         f"  q·Nq·F  = {result['term2_surcharge']:,.0f}\n"
         f"  ½γB·Nγ·F= {result['term3_self_weight']:,.0f}\n\n"
-        f"Nc={result['Nc']:.2f}  Nq={result['Nq']:.2f}  Nγ={result['Ngamma']:.2f}"
+        f"          c       q       γ\n"
+        f"N  {result['Nc']:7.2f} {result['Nq']:7.2f} {result['Ngamma']:7.2f}\n"
+        f"s  {result['sc']:7.2f} {result['sq']:7.2f} {result['sgamma']:7.2f}\n"
+        f"d  {result['dc']:7.2f} {result['dq']:7.2f} {result['dgamma']:7.2f}\n"
+        f"i  {result['ic']:7.2f} {result['iq']:7.2f} {result['igamma']:7.2f}\n"
+        f"b  {result['bc']:7.2f} {result['bq']:7.2f} {result['bgamma']:7.2f}\n"
+        f"g  {result['gc']:7.2f} {result['gq']:7.2f} {result['ggamma']:7.2f}"
     )
     ax.text(0.012, 0.985, info, transform=ax.transAxes, fontsize=9, va="top",
             ha="left", family="monospace",
@@ -567,3 +573,203 @@ def draw_footing_settlement(ax, schmertmann, bb, times):
     ax.set_title("Footing on sand — settlement vs time (creep)")
     ax.legend(loc="upper left", fontsize=9)
     ax.grid(True, which="both", ls=":", alpha=0.4)
+
+
+def draw_pile_capacity(ax, result):
+    """Pile shaft through soil layers with skin-friction and end-bearing actions.
+
+    Args:
+        ax: matplotlib Axes.
+        result: dict from PileGeotechnicalCapacity.calculate_capacity(), whose
+            'skin_friction' carries per-layer rows and 'end_bearing' the tip data.
+    """
+    rows = result["skin_friction"]["layers"]
+    if not rows:
+        ax.text(0.5, 0.5, "No embedded layers", ha="center", va="center",
+                transform=ax.transAxes)
+        return
+
+    L = rows[-1]["bot"]
+    half = max(L * 0.10, 1.0)            # half-width of the pile glyph (drawing only)
+    x_view = max(L * 0.45, 4.0)
+    KIP = 1000.0
+
+    # Soil block + ground line + hatched surface
+    ax.fill_between([-x_view, x_view], [0, 0], [-1.15 * L, -1.15 * L],
+                    color="navajowhite", alpha=0.5, zorder=0)
+    ax.axhline(0.0, color="saddlebrown", lw=1.5, zorder=2)
+
+    # Layer interfaces along the shaft
+    for ly in rows:
+        ax.axhline(-ly["bot"], color="burlywood", lw=0.8, ls=":", zorder=1)
+        ax.text(-x_view * 0.98, -0.5 * (ly["top"] + ly["bot"]),
+                ly["method"].split()[0], color="sienna", fontsize=8,
+                va="center", ha="left")
+
+    # Pile shaft
+    ax.add_patch(Rectangle((-half, -L), 2 * half, L, facecolor="lightgray",
+                           edgecolor="black", lw=1.6, zorder=4))
+
+    # Skin-friction arrows (both flanks), sized by per-layer Q share
+    qmax = max((ly["Q"] for ly in rows), default=1.0) or 1.0
+    for ly in rows:
+        z = -0.5 * (ly["top"] + ly["bot"])
+        frac = 0.4 + 0.6 * (ly["Q"] / qmax)
+        for sign in (-1, 1):
+            x0 = sign * half
+            ax.annotate("", xy=(x0, z + 0.06 * L * frac),
+                        xytext=(x0, z - 0.06 * L * frac),
+                        arrowprops=dict(arrowstyle="->", color="seagreen", lw=1.4))
+
+    # End-bearing arrow at the tip
+    ax.annotate("", xy=(0, -L - 0.12 * L), xytext=(0, -L),
+                arrowprops=dict(arrowstyle="->", color="firebrick", lw=2.2))
+
+    # Groundwater table
+    info_lines = []
+    info_lines.append(f"Q_s = {result['Q_s'] / KIP:,.1f} kip")
+    info_lines.append(f"Q_p = {result['Q_p'] / KIP:,.1f} kip")
+    info_lines.append(f"W   = {result['W'] / KIP:,.1f} kip")
+    info_lines.append("")
+    info_lines.append(f"Q_allow (comp) = {result['Q_allow_comp'] / KIP:,.1f} kip")
+    info_lines.append(f"Q_allow (tens) = {result['Q_allow_tension'] / KIP:,.1f} kip")
+    info_lines.append(f"FS = {result['fs']:g}")
+    ax.text(0.012, 0.015, "\n".join(info_lines), transform=ax.transAxes,
+            fontsize=9, va="bottom", ha="left", family="monospace",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="lightyellow",
+                      edgecolor="goldenrod"))
+
+    ax.text(half * 1.4, -L, " Q_p", color="firebrick", va="center", fontsize=9)
+    ax.text(half * 1.4, -0.4 * L, " Q_s", color="seagreen", va="center", fontsize=9)
+
+    ax.set_xlim(-x_view, x_view)
+    ax.set_ylim(-1.2 * L, 0.12 * L)
+    ax.set_xlabel("x (ft)")
+    ax.set_ylabel("depth below ground (ft)")
+    ax.set_title("Single pile — axial geotechnical capacity")
+    ax.grid(True, ls=":", alpha=0.3)
+
+
+def draw_lateral_pile(ax, result):
+    """Four-panel lateral pile response: deflection, moment, shear, and p-y curves.
+
+    Reclaims the host figure from `ax` to lay out a 2x2 grid (the single Axes the
+    panel hands in is discarded by the figure clear).
+
+    Args:
+        ax: matplotlib Axes (only used to reach its Figure).
+        result: dict from LateralPileCapacity.solve().
+    """
+    fig = ax.figure
+    fig.clear()
+    ax_y, ax_m, ax_v, ax_py = fig.subplots(2, 2).ravel()
+
+    z = result["z"]
+    depth = [-zi for zi in z]  # plot depth increasing downward
+
+    # --- deflection ---
+    ax_y.plot(result["y_in"], depth, color="darkblue", lw=2.0)
+    ax_y.axvline(0.0, color="black", lw=0.8)
+    ax_y.fill_betweenx(depth, 0, result["y_in"], color="cornflowerblue", alpha=0.25)
+    ax_y.set_xlabel("deflection y (in)")
+    ax_y.set_ylabel("depth (ft)")
+    ax_y.set_title(f"Deflection  (head {result['head_fixity']})")
+    ax_y.grid(True, ls=":", alpha=0.4)
+
+    # --- bending moment ---
+    mk = [m / 1000.0 for m in result["moment"]]  # lb-ft -> kip-ft
+    ax_m.plot(mk, depth, color="firebrick", lw=2.0)
+    ax_m.axvline(0.0, color="black", lw=0.8)
+    ax_m.fill_betweenx(depth, 0, mk, color="lightcoral", alpha=0.25)
+    ax_m.set_xlabel("moment M (kip-ft)")
+    ax_m.set_ylabel("depth (ft)")
+    ax_m.set_title("Bending moment")
+    ax_m.grid(True, ls=":", alpha=0.4)
+
+    # --- shear ---
+    vk = [v / 1000.0 for v in result["shear"]]  # lb -> kip
+    ax_v.plot(vk, depth, color="seagreen", lw=2.0)
+    ax_v.axvline(0.0, color="black", lw=0.8)
+    ax_v.fill_betweenx(depth, 0, vk, color="mediumseagreen", alpha=0.25)
+    ax_v.set_xlabel("shear V (kip)")
+    ax_v.set_ylabel("depth (ft)")
+    ax_v.set_title("Shear")
+    ax_v.grid(True, ls=":", alpha=0.4)
+
+    # --- p-y curves at sample depths ---
+    for d, curve in sorted(result["p_y_curves"].items()):
+        y_in = [yi * 12.0 for yi in curve["y"]]      # ft -> in
+        p_klf = [pi / 1000.0 for pi in curve["p"]]   # lb/ft -> kip/ft
+        ax_py.plot(y_in, p_klf, lw=1.8, label=f"z = {d:g} ft")
+    ax_py.set_xlabel("deflection y (in)")
+    ax_py.set_ylabel("soil reaction p (kip/ft)")
+    ax_py.set_title("p-y curves")
+    ax_py.grid(True, ls=":", alpha=0.4)
+    ax_py.legend(loc="lower right", fontsize=8)
+
+    fig.suptitle(
+        f"Lateral pile (p-y)  |  y_head = {result['y_head_in']:.3f} in   "
+        f"M_max = {result['M_max'] / 1000.0:,.1f} kip-ft   "
+        f"M_head = {result['M_head'] / 1000.0:,.1f} kip-ft",
+        fontsize=10)
+
+
+def draw_consolidation(ax, result):
+    """Clay consolidation settlement vs log-time: primary, secondary, total.
+
+    Falls back to a primary/secondary/total bar chart when no time history is
+    available (no Cv supplied).
+
+    Args:
+        ax: matplotlib Axes.
+        result: dict from ConsolidationSettlement.calculate().
+    """
+    hist = result.get("time_history") or []
+
+    if not hist:
+        # No time-rate data: simple magnitude bar chart.
+        prim = result["S_primary_in"]
+        sec = result.get("S_secondary_in") or 0.0
+        labels = ["Primary", "Secondary", "Total"]
+        vals = [prim, sec, result["S_total_in"]]
+        colors = ["steelblue", "darkorange", "firebrick"]
+        ax.bar(labels, vals, color=colors, zorder=3)
+        for i, v in enumerate(vals):
+            ax.text(i, v, f" {v:.2f}", ha="center", va="bottom", fontsize=9)
+        ax.set_ylabel("settlement (in)")
+        ax.set_title("Consolidation settlement (no time-rate; supply Cv)")
+        ax.grid(True, axis="y", ls=":", alpha=0.4)
+        return
+
+    t = [h["time_years"] for h in hist]
+    s_prim = [h["S_primary_in"] for h in hist]
+    s_sec = [h["S_secondary_in"] for h in hist]
+    s_tot = [h["S_total_in"] for h in hist]
+
+    ax.plot(t, s_prim, color="steelblue", lw=1.8, marker="o", ms=4,
+            label="Primary  U(t)·S_c")
+    ax.plot(t, s_sec, color="darkorange", lw=1.8, marker="s", ms=4,
+            label="Secondary (creep)")
+    ax.plot(t, s_tot, color="firebrick", lw=2.4, marker="^", ms=5,
+            label="Total")
+
+    t1 = result.get("t_primary_years")
+    if t1:
+        ax.axvline(t1, color="gray", ls="--", lw=1.2)
+        ax.text(t1, ax.get_ylim()[0], f" end of primary\n t1 = {t1:.2g} yr",
+                color="gray", fontsize=8, va="bottom")
+
+    ax.set_xscale("log")
+    ax.invert_yaxis()  # settlement grows downward
+    ax.set_xlabel("time since loading (years, log scale)")
+    ax.set_ylabel("settlement (in)")
+    ax.set_title("Clay consolidation — settlement vs time")
+    ax.legend(loc="upper right", fontsize=9)
+    ax.grid(True, which="both", ls=":", alpha=0.4)
+    info = (f"S_primary  = {result['S_primary_in']:.2f} in\n"
+            f"S_secondary= {result.get('S_secondary_in') or 0.0:.2f} in\n"
+            f"S_total    = {result['S_total_in']:.2f} in")
+    ax.text(0.012, 0.02, info, transform=ax.transAxes, fontsize=9, va="bottom",
+            ha="left", family="monospace",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="lightyellow",
+                      edgecolor="goldenrod"))

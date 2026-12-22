@@ -1,0 +1,89 @@
+"""Declarative form builder: turn a list of Field specs into a Qt input form.
+
+Each panel declares its inputs as Field(...) entries; FormBuilder renders the
+matching editors and `values()` returns a {key: value} dict. This mirrors the
+existing CLI convention in cli.py (prompt_float(label, default)) — a label, a
+default, and units — so panels don't hand-code six different forms.
+"""
+from dataclasses import dataclass, field
+from typing import Optional, Sequence, Tuple
+
+from gui.qt import QtWidgets, Qt
+
+
+@dataclass
+class Field:
+    """One input row.
+
+    kind:
+        'float'  -> QDoubleSpinBox
+        'int'    -> QSpinBox
+        'choice' -> QComboBox (choices = list of (label, value))
+    """
+
+    key: str
+    label: str
+    default: float = 0.0
+    units: str = ""
+    kind: str = "float"
+    minimum: float = 0.0
+    maximum: float = 1.0e9
+    decimals: int = 3
+    step: float = 1.0
+    choices: Optional[Sequence[Tuple[str, object]]] = field(default=None)
+
+
+class FormBuilder(QtWidgets.QWidget):
+    """Builds editors from Field specs; `values()` returns {key: value}."""
+
+    def __init__(self, fields, parent=None):
+        super().__init__(parent)
+        self._fields = list(fields)
+        self._editors = {}
+
+        form = QtWidgets.QFormLayout(self)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        form.setFieldGrowthPolicy(
+            QtWidgets.QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
+        )
+        for f in self._fields:
+            editor = self._make_editor(f)
+            self._editors[f.key] = (f, editor)
+            label = f.label if not f.units else f"{f.label} ({f.units})"
+            form.addRow(label, editor)
+
+    def _make_editor(self, f):
+        if f.kind == "choice":
+            box = QtWidgets.QComboBox()
+            for text, val in (f.choices or []):
+                box.addItem(text, val)
+            return box
+        if f.kind == "int":
+            sb = QtWidgets.QSpinBox()
+            sb.setRange(int(f.minimum), int(f.maximum))
+            sb.setSingleStep(int(f.step))
+            sb.setValue(int(f.default))
+            return sb
+        sb = QtWidgets.QDoubleSpinBox()
+        sb.setRange(f.minimum, f.maximum)
+        sb.setDecimals(f.decimals)
+        sb.setSingleStep(f.step)
+        sb.setValue(float(f.default))
+        return sb
+
+    def values(self):
+        out = {}
+        for key, (f, editor) in self._editors.items():
+            if f.kind == "choice":
+                out[key] = editor.currentData()
+            else:
+                out[key] = editor.value()
+        return out
+
+    def connect_changed(self, callback):
+        """Call `callback` whenever any editor's value changes."""
+        for f, editor in self._editors.values():
+            if f.kind == "choice":
+                editor.currentIndexChanged.connect(lambda *a: callback())
+            else:
+                editor.valueChanged.connect(lambda *a: callback())

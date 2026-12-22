@@ -1,7 +1,7 @@
 """Subsurface (SPT) data-entry panel.
 
-Lets the user enter boring logs (depth / field-N / soil-type) in a table, then
-'Build profile' computes N60, N160, and drained modulus E with the same
+Stores sample overrides and independent unit-weight layers per boring.
+Automatically computes N60, N160, and drained modulus E with the same
 correlations the CLI uses (convert_spt_to_n60 / convert_spt_to_n160 /
 DrainedModulus) and writes the result into window.borings_data — the shared
 state the settlement and liquefaction panels consume.
@@ -32,10 +32,11 @@ class SPTPanel(QtWidgets.QWidget):
     def __init__(self, window=None, parent=None):
         super().__init__(parent)
         self.window_ref = window
-        # Raw per-boring rows: {boring_id: [[depth, N, soil_type], ...]}
+        # Keep unfinished edits separate from valid, published profiles.
         self._raw = {"B-1": [list(r) for r in _SEED_ROWS]}
         # Suppress auto-rebuild while the table is being populated programmatically.
         self._loading = False
+        self._layers = {"B-1": []}
 
         # ----- left: boring management + correction params + build -----
         self.boring_combo = QtWidgets.QComboBox()
@@ -62,12 +63,12 @@ class SPTPanel(QtWidgets.QWidget):
                   decimals=2, step=0.05),
             Field("CS", "Sampler corr. CS", 1.0, "", minimum=0.5, maximum=1.5,
                   decimals=2, step=0.05),
-            Field("CR", "Rod corr. CR", 1.0, "", minimum=0.5, maximum=1.5,
+            Field("CR", "Default rod CR", 1.0, "", minimum=0.5, maximum=1.5,
                   decimals=2, step=0.05),
             Field("gwt_depth", "GWT depth", 2.0, "ft", minimum=0.0,
-                  maximum=500.0, step=1.0),
-            Field("unit_weight", "Unit weight γ", 120.0, "pcf", minimum=1.0,
-                  maximum=200.0, step=5.0),
+                  maximum=500.0, decimals=6, step=1.0),
+            Field("unit_weight", "Uniform weight γ", 120.0, "pcf", minimum=1.0,
+                  maximum=200.0, decimals=5, step=5.0),
             Field("atm_pressure", "Atmospheric Pa", 2116.0, "psf",
                   minimum=1.0, maximum=5000.0, step=100.0),
         ])
@@ -78,7 +79,7 @@ class SPTPanel(QtWidgets.QWidget):
         build = QtWidgets.QPushButton("Rebuild now")
         build.clicked.connect(self._build)
         auto_hint = QtWidgets.QLabel(
-            "N60 / N160 / E are calculated and stored automatically as you edit.")
+            "Groundwater and weight settings are shared with Liquefaction. Layer weights replace the uniform weight.")
         auto_hint.setStyleSheet("color: gray; font-size: 11px;")
         auto_hint.setWordWrap(True)
 
@@ -93,19 +94,14 @@ class SPTPanel(QtWidgets.QWidget):
         lv.addStretch(1)
 
         # ----- right: table + row controls + preview -----
-        self.table = QtWidgets.QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Depth (ft)", "N-field", "Soil type"])
-        self.table.horizontalHeader().setSectionResizeMode(
-            QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self.table.cellChanged.connect(self._on_cell_changed)
-
-        add_row = QtWidgets.QPushButton("Add row")
-        add_row.clicked.connect(lambda: self._add_row())
-        del_row = QtWidgets.QPushButton("Delete selected row")
-        del_row.clicked.connect(self._delete_row)
-        row2 = QtWidgets.QHBoxLayout()
-        row2.addWidget(add_row)
-        row2.addWidget(del_row)
+        self.tabs = QtWidgets.QTabWidget()
+        self.table = self._table_tab(
+            "SPT samples", ["Depth (ft)", "N-field", "Soil type", "Fines (%)", "Rod CR"],
+            "Blank fines use soil defaults. Blank CR uses the default rod factor.\n" + _SOIL_TYPES)
+        self.layer_table = self._table_tab(
+            "Unit weights", ["Layer top (ft)", "Bulk weight (pcf)"],
+            "Start at 0 ft and increase depth. Use bulk weights, including saturated weights below water. "
+            "The last layer continues downward. Leave the table empty for uniform weight.")
 
         self.preview = QtWidgets.QPlainTextEdit()
         self.preview.setReadOnly(True)
@@ -113,9 +109,7 @@ class SPTPanel(QtWidgets.QWidget):
 
         right = QtWidgets.QWidget()
         rv = QtWidgets.QVBoxLayout(right)
-        rv.addWidget(self.table, stretch=1)
-        rv.addLayout(row2)
-        rv.addWidget(QtWidgets.QLabel(f"Soil types:  {_SOIL_TYPES}"))
+        rv.addWidget(self.tabs, stretch=2)
         rv.addWidget(QtWidgets.QLabel("Computed profile:"))
         rv.addWidget(self.preview, stretch=1)
 
@@ -142,42 +136,76 @@ class SPTPanel(QtWidgets.QWidget):
         if not self._loading:
             self._build()
 
-    # ---- table <-> raw sync ----
-    def _add_row(self, depth=0.0, n=10, soil=1):
-        # Guard the multi-cell write so it triggers a single rebuild, not three.
-        prev, self._loading = self._loading, True
-        r = self.table.rowCount()
-        self.table.insertRow(r)
-        for c, val in enumerate((depth, n, soil)):
-            self.table.setItem(r, c, QtWidgets.QTableWidgetItem(str(val)))
-        self._loading = prev
-        if not self._loading:
-            self._build()
+    def _table_tab(self, title, headers, hint):
+        page = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(page)
+        label = QtWidgets.QLabel(hint)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        table = QtWidgets.QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+        table.cellChanged.connect(self._on_cell_changed)
+        layout.addWidget(table)
+        buttons = QtWidgets.QHBoxLayout()
+        add = QtWidgets.QPushButton("Add row")
+        add.clicked.connect(lambda: self._insert(table, ("", 10, 1) if table is self.table else
+                                                 (0 if not table.rowCount() else "", 120)))
+        delete = QtWidgets.QPushButton("Delete selected row")
+        delete.clicked.connect(lambda: self._delete_row(table))
+        buttons.addWidget(add)
+        buttons.addWidget(delete)
+        layout.addLayout(buttons)
+        self.tabs.addTab(page, title)
+        return table
 
-    def _delete_row(self):
-        r = self.table.currentRow()
+    def _insert(self, table, values):
+        prev, self._loading = self._loading, True
+        r = table.rowCount()
+        table.insertRow(r)
+        for c in range(table.columnCount()):
+            val = values[c] if c < len(values) else None
+            table.setItem(r, c, QtWidgets.QTableWidgetItem("" if val is None else str(val)))
+        self._loading = prev
+        self._auto_build()
+
+    def _delete_row(self, table):
+        r = table.currentRow()
         if r >= 0:
-            self.table.removeRow(r)
+            table.removeRow(r)
             self._build()
 
     def _load_table(self, bid):
         prev, self._loading = self._loading, True
-        self.table.setRowCount(0)
-        for depth, n, soil in self._raw.get(bid, []):
-            self._add_row(depth, n, soil)
+        for table, source in ((self.table, self._raw), (self.layer_table, self._layers)):
+            table.setRowCount(0)
+            for row in source.get(bid, []):
+                self._insert(table, row)
         self._loading = prev
 
     def _save_table(self, bid):
-        rows = []
-        for r in range(self.table.rowCount()):
+        for table, target in ((self.table, self._raw), (self.layer_table, self._layers)):
+            target[bid] = [[table.item(r, c).text().strip() for c in range(table.columnCount())]
+                           for r in range(table.rowCount())]
+
+    @staticmethod
+    def _entry(rows, layers):
+        samples = []
+        for index, row in enumerate(rows, 1):
             try:
-                depth = float(self.table.item(r, 0).text())
-                n = float(self.table.item(r, 1).text())
-                soil = int(float(self.table.item(r, 2).text()))
-            except (AttributeError, ValueError):
-                continue  # skip incomplete/invalid rows
-            rows.append([depth, n, soil])
-        self._raw[bid] = rows
+                depth, n, soil = float(row[0]), float(row[1]), int(row[2])
+                if soil not in range(1, 7):
+                    raise ValueError
+                fc, cr = [float(v) if v not in ("", None) else None for v in row[3:5]]
+            except ValueError as exc:
+                raise ValueError(f"Check SPT row {index}. Use a soil code from 1 to 6.") from exc
+            samples.append((depth, n, soil, fc, cr))
+        try:
+            weights = [(float(z), float(gamma)) for z, gamma in layers]
+        except ValueError as exc:
+            raise ValueError("Each unit-weight row needs a top depth and weight.") from exc
+        fields = ["depths", "n_values", "soil types", "fines_content", "rod_corrections"]
+        return dict(zip(fields, map(list, zip(*samples))), unit_weight_layers=weights)
 
     # ---- boring management ----
     def _on_boring_changed(self, new_bid):
@@ -205,8 +233,10 @@ class SPTPanel(QtWidgets.QWidget):
         if len(self._raw) <= 1:
             return  # keep at least one boring
         self._raw.pop(bid, None)
+        self._layers.pop(bid, None)
         self.window_ref.borings_data.pop(bid, None)
         self.boring_combo.removeItem(self.boring_combo.currentIndex())
+        self._build()
 
     # ---- build the corrected profile into shared borings_data ----
     def _build(self):
@@ -225,21 +255,23 @@ class SPTPanel(QtWidgets.QWidget):
 
         out_lines = []
         for bid, rows in self._raw.items():
+            self.window_ref.borings_data.pop(bid, None)
             if not rows:
                 continue
-            depths = [r[0] for r in rows]
-            n_vals = [r[1] for r in rows]
-            soils = [r[2] for r in rows]
-
-            entry = {"depths": depths, "n_values": n_vals, "soil types": soils}
-            # N60/N160 via the shared soil_properties helper (single source of
-            # truth for the corrections); E from N60 per soil type.
-            store_n_values(entry, **corrections)
+            try:
+                entry = self._entry(rows, self._layers.get(bid, []))
+                store_n_values(entry, **corrections)
+            except ValueError as exc:
+                out_lines.append(f"{bid} unavailable until corrected. {exc}")
+                continue
+            depths, n_vals, soils = entry["depths"], entry["n_values"], entry["soil types"]
             entry["E"] = [dm.calculate_e_from_formula(st, n60)
                           for st, n60 in zip(soils, entry["n60_values"])]
             self.window_ref.borings_data[bid] = entry
 
-            out_lines.append(f"BORING {bid}")
+            layers = entry["unit_weight_layers"]
+            weight_label = f"{len(layers)} layers" if layers else f"{uw:g} pcf"
+            out_lines.append(f"BORING {bid}  |  GWT {gwt:g} ft  |  {weight_label}")
             out_lines.append(f"{'Depth':>7} {'N':>5} {'Type':>5} "
                              f"{'N60':>7} {'N160':>7} {'E(ksf)':>8}")
             for d, n, st, n60, n160, E in zip(depths, n_vals, soils,
@@ -252,6 +284,5 @@ class SPTPanel(QtWidgets.QWidget):
 
         if not out_lines:
             out_lines = ["No valid rows to build. Enter depth / N / soil type."]
-        out_lines.append("Profiles stored. Open Settlement or Liquefaction "
-                         "to analyze.")
+
         self.preview.setPlainText("\n".join(out_lines))

@@ -321,7 +321,10 @@ def test_rankine_kp_single_value_is_reciprocal_of_ka(lep):
 
 
 def test_fhwa_and_peck_envelopes_no_longer_crash(lep):
-    # These call calculate_rankine_ka internally; just confirm they return numbers.
+    # The trapezoid needs anchor elevations, unlike the uniform Peck diagram.
+    with pytest.raises(ValueError, match="anchor depths"):
+        lep.calculate_fhwa_envelope(1.0, 'sand')
+    lep.struts = [main.Strut(4.0)]
     assert isinstance(lep.calculate_fhwa_envelope(1.0, 'sand'), float)
     assert isinstance(lep.calculate_peck_envelope(1.0, 'sand'), float)
 
@@ -334,9 +337,15 @@ def test_coulomb_active_wedge(lep):
         wall_height=10.0, gamma=120.0, phi=30.0, c=0.0
     )
     assert res['theta0_deg'] == pytest.approx(59.99999999999999, rel=REL)
-    assert res['theta_critical_deg'] == pytest.approx(56.18670866824277, rel=REL)
-    assert res['Pa_critical'] == pytest.approx(1781.3269184355477, rel=REL)
-    assert res['Pa_h_total'] == pytest.approx(1673.899760461186, rel=REL)
+    # Caltrans 4-3-22, with default wall friction 2 phi/3. The previous
+    # regression locked in the biased maximum of a five-point quadratic.
+    phi, delta = map(math.radians, (30, 20))
+    k = math.cos(phi)**2 / (math.cos(delta) * (
+        1 + math.sqrt(math.sin(phi+delta)*math.sin(phi)/math.cos(delta)))**2)
+    assert res['theta_critical_deg'] == pytest.approx(55.983967, abs=1e-5)
+    assert res['Pa_critical'] == pytest.approx(6000*k, rel=REL)
+    assert res['Pa_h_total'] == pytest.approx(6000*k*math.cos(delta), rel=REL)
+    assert res['Pa_critical'] == max(t['Pa'] for t in res['trials'])
 
 
 # --------------------------------------------------------------------------- #

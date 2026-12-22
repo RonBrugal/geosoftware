@@ -9,6 +9,7 @@ from gui.panels.bearing_panel import BearingPanel
 from gui.panels.consolidation_panel import ConsolidationPanel
 from gui.panels.footing_settlement_panel import FootingSettlementPanel
 from gui.panels.lateral_panel import LateralPanel
+from gui.panels.wall_panel import WallPanel
 from gui.panels.liquefaction_panel import LiquefactionPanel
 from gui.panels.logspiral_panel import LogSpiralPanel
 from gui.panels.settlement_panel import SettlementPanel
@@ -35,6 +36,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ("Bearing Capacity", BearingPanel),
             ("Lateral Earth Pressure", LateralPanel),
             ("Log-Spiral Passive Pressure", LogSpiralPanel),
+            ("Retaining Wall Stability", WallPanel),
             ("Slope Stability", SlopePanel),
             ("Settlement (Mat)", SettlementPanel),
             ("Settlement (Footing/Sand)", FootingSettlementPanel),

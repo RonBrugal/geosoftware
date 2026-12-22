@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from cli import print_header, parse_number_list
 from liquefaction import Liquefaction
+from soil_profile import SoilColumn, check_value, overburden_factor, positive
 
 __all__ = [
     "convert_spt_to_n60",
@@ -59,66 +60,63 @@ def convert_spt_to_n160(n_field, hammer_efficiency=0.6, overburden_pressure=0, a
     # First calculate N60 with all equipment corrections
     N60 = convert_spt_to_n60(n_field, hammer_efficiency, borehole_diameter, sampler_correction, rod_length_correction)
 
-    # Overburden correction factor CN
-    # CN = (Pa / σ'v)^0.5 where Pa is atmospheric pressure and σ'v is effective overburden.
-    # Guard against zero/negative effective stress (e.g. at the ground surface or above the
-    # water table with a 0-ft depth) which would otherwise divide by zero, and cap CN at the
-    # conventional 1.7 upper limit (Liao & Whitman 1986 / NCEER).
-    if overburden_pressure <= 0:
-        CN = 1.7
-    else:
-        CN = min(1.7, (atmospheric_pressure / overburden_pressure) ** 0.5)
-
-    N160 = N60 * CN
-    return N160
+    return N60 * overburden_factor(overburden_pressure, atmospheric_pressure)
 
 
-def effective_overburden(depth, gwt_depth, unit_weight):
-    """Effective vertical stress (psf) at `depth` (ft) for a single soil column.
-
-    Moist unit weight above the water table; buoyant (unit_weight - 62.4) below.
-    """
-    if gwt_depth >= depth:
-        return unit_weight * depth
-    return unit_weight * gwt_depth + (unit_weight - 62.4) * (depth - gwt_depth)
+def effective_overburden(depth, gwt_depth, unit_weight, unit_weight_layers=()):
+    """Effective vertical stress in psf, with optional (top_ft, bulk_pcf) pairs."""
+    return SoilColumn(gwt_depth, unit_weight, unit_weight_layers).stresses(depth)[1]
 
 
 def compute_n_values(depths, n_values,
                      hammer_efficiency=0.8, borehole_diameter=1.0,
                      sampler_correction=1.0, rod_length_correction=1.0,
-                     gwt_depth=2.0, unit_weight=120.0,
-                     atmospheric_pressure=2116.0):
-    """Compute (n60_values, n160_values) for a boring's depth/N arrays.
-
-    Centralizes the SPT energy/equipment/overburden corrections so the same
-    logic feeds the interactive N60 calculator, automatic storage on boring
-    entry, and the GUI. Returns two new lists.
-    """
+                     gwt_depth=2.0, unit_weight=120.0, atmospheric_pressure=2116.0,
+                     rod_corrections=None, unit_weight_layers=()):
+    """Use a per-sample rod factor where supplied, else the common correction."""
+    if len(depths) != len(n_values):
+        raise ValueError("Each depth needs one field N value.")
+    if rod_corrections is None:
+        rod_corrections = [None] * len(depths)
+    if len(rod_corrections) != len(depths):
+        raise ValueError("Provide one rod factor or blank per depth.")
+    positive(hammer_efficiency, "Hammer efficiency")
+    if hammer_efficiency > 1:
+        raise ValueError("Hammer efficiency must be a fraction up to 1.")
+    positive(borehole_diameter, "Borehole factor")
+    positive(sampler_correction, "Sampler factor")
+    positive(rod_length_correction, "Default rod factor")
+    column = SoilColumn(gwt_depth, unit_weight, unit_weight_layers)
     n60_values, n160_values = [], []
-    for depth, n_field in zip(depths, n_values):
-        eff = effective_overburden(depth, gwt_depth, unit_weight)
-        n60_values.append(convert_spt_to_n60(
-            n_field, hammer_efficiency, borehole_diameter,
-            sampler_correction, rod_length_correction))
-        n160_values.append(convert_spt_to_n160(
-            n_field, hammer_efficiency, eff, atmospheric_pressure,
-            borehole_diameter, sampler_correction, rod_length_correction))
+    for depth, n_field, cr in zip(depths, n_values, rod_corrections):
+        check_value(n_field, "Field N")
+        cr = rod_length_correction if cr is None else positive(cr, "Rod factor")
+        eff = column.stresses(depth)[1]
+        n60 = convert_spt_to_n60(n_field, hammer_efficiency, borehole_diameter,
+                                 sampler_correction, cr)
+        n60_values.append(n60)
+        n160_values.append(n60 * overburden_factor(eff, atmospheric_pressure))
     return n60_values, n160_values
 
 
 def store_n_values(boring_entry, **corrections):
-    """Compute N60/N160 for one boring dict and store them on it (in place).
-
-    `boring_entry` must have 'depths' and 'n_values'. Writes (replacing, not
-    appending) 'n60_values' and 'n160_values'. Unspecified correction params
-    fall back to DEFAULT_N_CORRECTIONS. Returns the same dict.
-    """
+    """Update counts and the shared stress settings atomically after validation."""
     params = {**DEFAULT_N_CORRECTIONS, **corrections}
-    depths = boring_entry.get('depths') or []
-    n_values = boring_entry.get('n_values') or []
-    n60_values, n160_values = compute_n_values(depths, n_values, **params)
-    boring_entry['n60_values'] = n60_values
-    boring_entry['n160_values'] = n160_values
+    depths = boring_entry.get("depths") or []
+    for key in ("rod_corrections", "unit_weight_layers"):
+        if key in boring_entry:
+            params.setdefault(key, boring_entry[key])
+    fines = boring_entry.get("fines_content")
+    if fines is not None:
+        if len(fines) != len(depths):
+            raise ValueError("Provide one fines percentage or blank per depth.")
+        for fc in fines:
+            if fc is not None:
+                check_value(fc, "Fines (%)", 0, 100)
+    n60, n160 = compute_n_values(depths, boring_entry.get("n_values") or [], **params)
+    sample_params = {key: params.pop(key) for key in ("rod_corrections", "unit_weight_layers")
+                     if key in params}
+    boring_entry.update(n60_values=n60, n160_values=n160, spt_settings=params, **sample_params)
     return boring_entry
 
 
@@ -363,11 +361,31 @@ Standard is 1.00 for rods longer than 10 m.
             print("Error: Please calculate N60 values first")
             return
         Liquefaction(self.borings_data, magnitude=7.5,
-                     peak_acceleration_g=0.20, gwt_depth=5.0).run()
+                     peak_acceleration_g=0.20).run()
 
     def _prompt_float(self, label, default):
         value = input(f"{label} [{default}]: ").strip()
         return float(value) if value else float(default)
+
+    @staticmethod
+    def _sample_inputs(data):
+        """Collect optional per-boring settings without changing a valid profile on error."""
+        entry = data.copy()
+        for key, label in (("fines_content", "Fines (%)"), ("rod_corrections", "Rod factors")):
+            text = input(f"{label} per sample, comma-separated (empty cell = default, "
+                         "Enter keeps values, - clears): ").strip()
+            if text == "-":
+                entry.pop(key, None)
+            elif text:
+                entry[key] = [float(v) if v.strip() else None for v in text.split(",")]
+        text = input("Bulk layers, top ft:pcf pairs e.g. 0:115,5:125 "
+                     "(Enter keeps layers, - clears): ").strip()
+        if text == "-":
+            entry.pop("unit_weight_layers", None)
+        elif text:
+            entry["unit_weight_layers"] = [tuple(map(float, item.split(":")))
+                                           for item in text.split(",")]
+        return entry
 
     def calculate_n60(self):
         if not self.borings_data:
@@ -399,14 +417,11 @@ Standard is 1.00 for rods longer than 10 m.
                 print(f"\n{'=' * 110}")
                 print(f"BORING: {boring_id}")
                 print(f"{'=' * 110}")
-                header = f"{'Depth':<8} {'N-fld':<8} {chr(963)+chr(39)+'v':<10} {'ER':<6} {'CB':<6} {'CS':<6} {'CR':<6} {'CN':<6} {'N60':<10} {'N160':<10}"
-                print(header)
-                print("-" * 110)
-
                 # Compute & store N60/N160 via the shared helper (replaces the
                 # lists, so re-running does not append duplicates).
+                entry = self._sample_inputs(data)
                 store_n_values(
-                    data,
+                    entry,
                     hammer_efficiency=hammer_eff,
                     borehole_diameter=borehole_corr,
                     sampler_correction=sampler_corr,
@@ -416,18 +431,22 @@ Standard is 1.00 for rods longer than 10 m.
                     atmospheric_pressure=atm_pressure,
                 )
 
-                ER = hammer_eff / 0.6
-                for depth, n_field, n60, n160 in zip(
-                        data['depths'], data['n_values'],
-                        data['n60_values'], data['n160_values']):
-                    eff_overburden = effective_overburden(depth, gwt_depth, unit_weight)
-                    # Mirror convert_spt_to_n160's guard/cap so the printed CN matches N160.
-                    if eff_overburden <= 0:
-                        CN = 1.7
-                    else:
-                        CN = min(1.7, (atm_pressure / eff_overburden) ** 0.5)
+                data.clear()
+                data.update(entry)
+                header = f"{'Depth':<8} {'N-fld':<8} {chr(963)+chr(39)+'v':<10} {'ER':<6} {'CB':<6} {'CS':<6} {'CR':<6} {'CN':<6} {'N60':<10} {'N160':<10}"
+                print(header)
+                print("-" * 110)
 
-                    print(f"{depth:<8.1f} {n_field:<8} {eff_overburden:<10.2f} {ER:<6.3f} {borehole_corr:<6.2f} {sampler_corr:<6.2f} {rod_corr:<6.2f} {CN:<6.3f} {n60:<10.2f} {n160:<10.2f}")
+                ER = hammer_eff / 0.6
+                rods = data.get("rod_corrections") or [None] * len(data["depths"])
+                column = SoilColumn(gwt_depth, unit_weight, data.get("unit_weight_layers", ()))
+                for depth, n_field, n60, n160, cr in zip(
+                        data['depths'], data['n_values'],
+                        data['n60_values'], data['n160_values'], rods):
+                    eff_overburden = column.stresses(depth)[1]
+                    CN = overburden_factor(eff_overburden, atm_pressure)
+                    cr = rod_corr if cr is None else cr
+                    print(f"{depth:<8.1f} {n_field:<8} {eff_overburden:<10.2f} {ER:<6.3f} {borehole_corr:<6.2f} {sampler_corr:<6.2f} {cr:<6.2f} {CN:<6.3f} {n60:<10.2f} {n160:<10.2f}")
 
             print(f"\n{'=' * 110}")
             print("CORRECTION PARAMETERS USED:")
@@ -438,19 +457,19 @@ Standard is 1.00 for rods longer than 10 m.
             print("\nEquipment Corrections:")
             print(f"  Borehole Diameter (CB): {borehole_corr:.2f}")
             print(f"  Sampler (CS): {sampler_corr:.2f}")
-            print(f"  Rod Length (CR): {rod_corr:.2f}")
+            print(f"  Default rod factor: {rod_corr:.2f}")
             print("\nOverburden Correction:")
-            print(f"  Unit Weight: {unit_weight:.1f} pcf")
+            print(f"  Default unit weight: {unit_weight:.1f} pcf")
             print(f"  Atmospheric Pressure: {atm_pressure:.1f} psf")
             print("\nFormulas:")
             print("  N60 = N-field * ER * CB * CS * CR")
-            print("  CN = (Pa / sigma'v)^0.5")
+            print("  CN = min(1.7, (Pa / sigma'v)^0.5)")
             print("  N160 = N60 * CN")
-            print("  sigma'v = Unit Weight * Depth")
+            print("  Effective stress = sum of bulk weight times thickness less hydrostatic pressure")
             print("\nNote: Depth units in feet, sigma'v in psf")
 
-        except ValueError:
-            print("Error: Invalid input values")
+        except ValueError as exc:
+            print(f"Invalid profile: {exc}")
 
 class SPT:
 

@@ -5,20 +5,83 @@ braced-excavation struts, log-spiral passive pressure, and tieback anchor
 capacity.
 """
 import math
+import warnings
 import numpy as np
-from typing import List, Dict, Tuple, Optional
+from typing import List
 
+from caquot_kerisel import CaquotKerisel, caquot_kerisel
 from cli import print_header
 from soil_properties import Stratums_and_SoilProps
 
 __all__ = [
+    "CaquotKerisel",
+    "caquot_kerisel",
     "LineLoad",
     "DistributedLoad",
     "Strut",
+    "integrate_pressure",
     "LateralEarthPressure",
     "LogSpiralEarthPressure",
     "TiebackAnchorCapacity",
 ]
+
+
+def _check_soil(height, gamma, phi, delta=0., slope=0., cohesion=0., surcharge=0.):
+    """Validate inputs in degrees and a consistent length/force system."""
+    if not all(math.isfinite(x) for x in (height, gamma, phi, delta, slope, cohesion, surcharge)):
+        raise ValueError("Soil and geometry inputs must be finite")
+    if min(height, gamma) <= 0 or min(cohesion, surcharge) < 0:
+        raise ValueError("Use positive height and unit weight, nonnegative cohesion and surcharge")
+    if not 0 <= delta <= phi < 90:
+        raise ValueError("Require 0 <= wall friction <= soil friction < 90 degrees")
+    if abs(slope) > phi + 1e-10:
+        raise ValueError("Backfill slope exceeds the soil friction angle. Check slope stability.")
+
+
+def _refine(fn, left, right):
+    """Minimize a bracketed function by evaluating real trials, with no extrapolation."""
+    r = (math.sqrt(5) - 1) / 2
+    a = right - r * (right - left)
+    b = left + r * (right - left)
+    fa, fb = fn(a), fn(b)
+    for _ in range(54):
+        if fa <= fb:
+            right, b, fb = b, a, fa
+            a = right - r * (right - left)
+            fa = fn(a)
+        else:
+            left, a, fa = a, b, fb
+            b = left + r * (right - left)
+            fb = fn(b)
+    return a if fa <= fb else b
+
+
+def integrate_pressure(depths, pressures, start=None, end=None):
+    """Integrate a piecewise linear profile. Return force and moment about z=0."""
+    z, p = np.asarray(depths, float), np.asarray(pressures, float)
+    if (z.ndim != 1 or z.shape != p.shape or len(z) < 2 or not np.all(np.isfinite(z))
+            or not np.all(np.isfinite(p)) or np.any(np.diff(z) <= 0)):
+        raise ValueError("Use finite pressure samples at strictly increasing depths")
+    lo = z[0] if start is None else start
+    hi = z[-1] if end is None else end
+    if not z[0] <= lo <= hi <= z[-1]:
+        raise ValueError("Integration limits outside the pressure profile")
+    x = np.r_[lo, z[(z > lo) & (z < hi)], hi]
+    y = np.interp(x, z, p)
+    dz = np.diff(x)
+    areas = dz * (y[:-1] + y[1:]) / 2
+    moments = x[:-1] * areas + dz**2 * (y[:-1] + 2*y[1:]) / 6
+    return float(np.sum(areas)), float(np.sum(moments))
+
+
+def _coulomb_coefficient(phi, delta, passive=False):
+    """Vertical wall and level ground. Inclined coefficient per Caltrans 4-3-22/24."""
+    _check_soil(1, 1, phi, delta)
+    p, d = map(math.radians, (phi, delta))
+    root = math.sqrt(math.sin(p + d) * math.sin(p) / math.cos(d))
+    if passive and (p + d >= math.pi / 2 or root >= 1):
+        raise ValueError("No admissible planar passive wedge for this friction pair")
+    return math.cos(p)**2 / (math.cos(d) * (1 + (-root if passive else root))**2)
 
 
 class LineLoad:
@@ -34,7 +97,7 @@ class LineLoad:
         self.distance = distance
 
 class DistributedLoad:
-    def __init__(self, magnitude: float, start_distance: float, end_distance: float):
+    def __init__(self, magnitude: float, start_distance: float, end_distance: float, elevation: float = 0.):
         """
         Distributed surcharge load.
 
@@ -46,6 +109,7 @@ class DistributedLoad:
         self.magnitude = magnitude
         self.start_distance = start_distance
         self.end_distance = end_distance
+        self.elevation = elevation  # load plane above the top of the wall
 
 class Strut:
     def __init__(self, depth: float, spacing: float = 1.0):
@@ -66,7 +130,7 @@ class LateralEarthPressure:
     - Simple Ka/Kp = tan²(45∓φ/2)                : Rankine (1857)
     - c-φ inclined-backfill closed-form Ka/Kp     : Mazindrani & Ganjale (1997)
     - Coulomb trial-wedge active/passive thrust   : Coulomb (1776)
-    - Surcharge line/strip horizontal stress      : Boussinesq (1885)
+    - Line/strip loads on walls                  : Caltrans 5-1-2 to 5-1-4
     - FHWA apparent-pressure envelope             : Sabatini, Pass & Bachus
       (1999), FHWA-IF-99-015
     - Braced-excavation apparent-pressure envelope: Peck (1969)
@@ -75,19 +139,32 @@ class LateralEarthPressure:
     def __init__(self, soil_layers: List[Stratums_and_SoilProps], wall_height: float,
                  theory: str = 'rankine', line_loads: List[LineLoad] = None,
                  distributed_loads: List[DistributedLoad] = None,
-                 struts: List[Strut] = None, wall_type: str = 'retaining'):
+                 struts: List[Strut] = None, wall_type: str = 'retaining',
+                 uniform_surcharge: float = 0., surcharge_method: str = 'caltrans',
+                 layer_cohesion_in_ksf: bool = False):
         """
         Initialize lateral earth pressure calculator.
 
         Args:
             soil_layers: List of soil layers from top to bottom
-            wall_height: Total wall height (m)
-            theory: 'rankine', 'coulomb', 'fhwa', or 'peck'
+            wall_height: Total wall height in the units of layer thickness
+            theory: 'rankine', 'coulomb', 'fhwa', 'peck' or passive 'caquot_kerisel'
             line_loads: List of line loads
             distributed_loads: List of distributed loads
             struts: List of struts/braces
             wall_type: 'retaining' or 'braced'
+            uniform_surcharge: additional vertical pressure over the full surface
+            surcharge_method: caltrans wall loads or elastic free-field pressures
+            layer_cohesion_in_ksf: convert ksf to psf for pcf and ft layers
         """
+        _check_soil(wall_height, 1, 0, surcharge=uniform_surcharge)
+        if theory.lower() not in ('rankine', 'coulomb', 'fhwa', 'peck', 'caquot_kerisel'):
+            raise ValueError("Unrecognized earth pressure theory")
+        if surcharge_method not in ('caltrans', 'elastic'):
+            raise ValueError("Specify caltrans or elastic surcharge pressures")
+        self._c_scale = 1000. if layer_cohesion_in_ksf else 1.
+        self.uniform_surcharge = uniform_surcharge
+        self.surcharge_method = surcharge_method
         self.soil_layers = soil_layers
         self.wall_height = wall_height
         self.theory = theory.lower()
@@ -96,191 +173,58 @@ class LateralEarthPressure:
         self.struts = struts if struts else []
         self.wall_type = wall_type
         self.excavation_depth = wall_height
+        for line in self.line_loads:
+            self.boussinesq_line_load(line.magnitude, line.distance, 0.)
+        for strip in self.distributed_loads:
+            self.boussinesq_distributed_load(strip.magnitude, strip.start_distance,
+                                              strip.end_distance, strip.elevation)
 
-    def calculate_rankine_ka_profile(self, boring_id: str, boring_data: dict, gamma: float, phi: float,
-                                     alpha: float = 0) -> dict:
-        """
-        Calculate K_a (active earth pressure coefficient) for all depths in a boring
-        for c-phi soil with vertical backface
-
-        Parameters:
-        boring_id: ID of the boring to analyze
-        boring_data: Dictionary containing boring information
-        gamma: unit weight of soil
-        phi: internal friction angle (in radians)
-        alpha: slope angle (in radians)
-
-        Returns:
-        Dictionary with depths and corresponding K_a values
-        """
+    @staticmethod
+    def _rankine_profile(boring_id, boring_data, gamma, phi, alpha, passive):
+        """Mazindrani & Ganjale profiles. Angles in radians, resultant along slope."""
         if boring_id not in boring_data:
             raise ValueError(f"Boring ID {boring_id} not found in boring_data")
-
-        boring = boring_data[boring_id]
-        depths = boring['depths']
-        cohesion_values = boring['cohesion']
-
-        ka_values = []
-        z_crit_values = []
-
-        for i, depth in enumerate(depths):
-            c = cohesion_values[i]
-            gamma_z = gamma * depth
-
-            # Handle case where depth is 0 or very small
-            if gamma_z < 1e-6:
-                ka_values.append(None)  # or use a default value
+        depths = boring_data[boring_id]['depths']
+        cohesion = boring_data[boring_id]['cohesion']
+        if len(depths) != len(cohesion):
+            raise ValueError("Depths and cohesion must have the same length")
+        _check_soil(1, gamma, math.degrees(phi), slope=math.degrees(alpha))
+        if passive and alpha:
+            raise ValueError("Use a sloping-ground passive analysis instead of Rankine")
+        cp, sp, cb = math.cos(phi), math.sin(phi), math.cos(alpha)
+        coeffs, cracks = [], []
+        for z, c in zip(depths, cohesion):
+            if not math.isfinite(z) or not math.isfinite(c) or min(z, c) < 0:
+                raise ValueError("Depth and cohesion must be finite and nonnegative")
+            cracks.append(2 * c * (1 + sp) / (gamma * cp))
+            if z == 0:
+                coeffs.append(None)
                 continue
+            u = c / (gamma * z)
+            rad = cb**2 * (cb**2 - cp**2) + (u * cp)**2 + 2*u*cb**2*sp*cp
+            if rad < -1e-12 or not math.isfinite(rad):
+                raise ValueError("No real Rankine coefficient for this backfill")
+            root = math.sqrt(max(0., rad))
+            k = cb * (2 * (cb**2 + u * cp * sp + (root if passive else -root)) / cp**2 - 1)
+            if not math.isfinite(k):
+                raise ValueError("Nonfinite pressure coefficient")
+            coeffs.append(max(0., k))
+        return {'boring_id': boring_id, 'depths': depths, 'cohesion': cohesion,
+                'critical depth': cracks, ('kp_values' if passive else 'ka_values'): coeffs}
 
-            cos_phi = np.cos(phi)
-            cos_alpha = np.cos(alpha)
-            sin_phi = np.sin(phi)
+    def calculate_rankine_ka_profile(self, boring_id, boring_data, gamma, phi, alpha=0):
+        return self._rankine_profile(boring_id, boring_data, gamma, phi, alpha, False)
 
-            # Term inside the square root
-            sqrt_term = np.sqrt(
-                4 * cos_alpha ** 2 * (cos_alpha ** 2 - cos_phi ** 2) +
-                4 * (c / gamma_z) ** 2 * cos_phi ** 2 +
-                8 * (c / gamma_z) * cos_alpha ** 2 * sin_phi * cos_phi
-            )
+    def calculate_rankine_kp_profile(self, boring_id, boring_data, gamma, phi, alpha=0):
+        return self._rankine_profile(boring_id, boring_data, gamma, phi, alpha, True)
 
-            # Main calculation (Mazindrani & Ganjale, 1997): the trailing -1 is
-            # applied outside the 1/cos^2(phi) factor.
-            K_a = (1 / cos_phi ** 2) * (
-                    2 * cos_alpha ** 2 + 2 * (c / gamma_z) * cos_phi * sin_phi -
-                    sqrt_term
-            ) - 1
+    def calculate_rankine_ka_all_borings(self, boring_data, gamma, phi, alpha=0):
+        return {k: self.calculate_rankine_ka_profile(k, boring_data, gamma, phi, alpha)
+                for k in boring_data}
 
-            # Tension-zone clamp: above the critical depth z_crit the Rankine
-            # active pressure is negative (tensile). Soil cannot sustain tension
-            # across the wall interface, so a tension crack forms and the active
-            # pressure is taken as zero. Clamp the coefficient to >= 0 to reflect
-            # this rather than reporting a non-physical negative Ka.
-            K_a = max(0.0, float(K_a))
-
-            z_crit = ((2 * c) / gamma) * (np.sqrt((1 + np.sin(phi)) / (1 - np.sin(phi))))
-
-            z_crit_values.append(z_crit)
-            ka_values.append(K_a)
-
-        return {
-            'boring_id': boring_id,
-            'depths': depths,
-            'ka_values': ka_values,
-            'cohesion': cohesion_values,
-            'critical depth': z_crit_values
-        }
-
-    def calculate_rankine_ka_all_borings(self, boring_data: dict, gamma: float, phi: float, alpha: float = 0) -> dict:
-        """
-        Calculate K_a for all borings in the dataset
-
-        Parameters:
-        boring_data: Dictionary containing all boring information
-        gamma: unit weight of soil
-        phi: internal friction angle (in radians)
-        alpha: slope angle (in radians)
-
-        Returns:
-        Dictionary with boring_id as keys and Ka profiles as values
-        """
-        results = {}
-
-        for boring_id in boring_data.keys():
-            results[boring_id] = self.calculate_rankine_ka_profile(
-                boring_id, boring_data, gamma, phi, alpha
-            )
-
-        return results
-    
-    def calculate_rankine_kp_profile(self, boring_id: str, boring_data: dict, gamma: float, phi: float,
-                                     alpha: float = 0) -> dict:
-        """
-        Calculate K_p (passive earth pressure coefficient) for all depths in a boring
-        for c-phi soil with vertical backface
-
-        Parameters:
-        boring_id: ID of the boring to analyze
-        boring_data: Dictionary containing boring information
-        gamma: unit weight of soil
-        phi: internal friction angle (in radians)
-        alpha: slope angle (in radians)
-
-        Returns:
-        Dictionary with depths and corresponding K_p values (under the 'kp_values' key)
-        """
-        if boring_id not in boring_data:
-            raise ValueError(f"Boring ID {boring_id} not found in boring_data")
-
-        boring = boring_data[boring_id]
-        depths = boring['depths']
-        cohesion_values = boring['cohesion']
-
-        kp_values = []
-        z_crit_values = []
-
-        for i, depth in enumerate(depths):
-            c = cohesion_values[i]
-            gamma_z = gamma * depth
-
-            # Handle case where depth is 0 or very small
-            if gamma_z < 1e-6:
-                kp_values.append(None)  # or use a default value
-                continue
-
-            cos_phi = np.cos(phi)
-            cos_alpha = np.cos(alpha)
-            sin_phi = np.sin(phi)
-
-            # Term inside the square root
-            sqrt_term = np.sqrt(
-                4 * cos_alpha ** 2 * (cos_alpha ** 2 - cos_phi ** 2) +
-                4 * (c / gamma_z) ** 2 * cos_phi ** 2 +
-                8 * (c / gamma_z) * cos_alpha ** 2 * sin_phi * cos_phi
-            )
-
-            # Rankine passive coefficient (Mazindrani & Ganjale, 1997, closed form
-            # for a c-phi soil with inclined backfill). It is identical to the active
-            # Ka expression except the square-root term is ADDED rather than
-            # subtracted -- it is NOT 1/Ka, which only holds for c = 0. With
-            # c = 0, alpha = 0 this reduces to the classic Kp = (1+sinphi)/(1-sinphi).
-            K_p = (1 / cos_phi ** 2) * (
-                    2 * cos_alpha ** 2 + 2 * (c / gamma_z) * cos_phi * sin_phi +
-                    sqrt_term
-            ) - 1
-
-            z_crit = ((2 * c) / gamma) * (np.sqrt((1 + np.sin(phi)) / (1 - np.sin(phi))))
-
-            z_crit_values.append(z_crit)
-            kp_values.append(K_p)
-
-        return {
-            'boring_id': boring_id,
-            'depths': depths,
-            'kp_values': kp_values,
-            'cohesion': cohesion_values,
-            'critical depth': z_crit_values
-        }
-    def calculate_rankine_kp_all_borings(self, boring_data: dict, gamma: float, phi: float, alpha: float = 0) -> dict:
-        """
-        Calculate K_p for all borings in the dataset
-
-        Parameters:
-        boring_data: Dictionary containing all boring information
-        gamma: unit weight of soil
-        phi: internal friction angle (in radians)
-        alpha: slope angle (in radians)
-
-        Returns:
-        Dictionary with boring_id as keys and Kp profiles as values
-        """
-        results = {}
-
-        for boring_id in boring_data.keys():
-            results[boring_id] = self.calculate_rankine_kp_profile(
-                boring_id, boring_data, gamma, phi, alpha
-            )
-
-        return results
+    def calculate_rankine_kp_all_borings(self, boring_data, gamma, phi, alpha=0):
+        return {k: self.calculate_rankine_kp_profile(k, boring_data, gamma, phi, alpha)
+                for k in boring_data}
 
     @staticmethod
     def calculate_rankine_ka(phi_deg: float) -> float:
@@ -291,6 +235,7 @@ class LateralEarthPressure:
         Args:
             phi_deg: internal friction angle (degrees)
         """
+        _check_soil(1, 1, phi_deg)
         return math.tan(math.radians(45.0 - phi_deg / 2.0)) ** 2  # Rankine (1857)
 
     @staticmethod
@@ -302,455 +247,158 @@ class LateralEarthPressure:
         Args:
             phi_deg: internal friction angle (degrees)
         """
+        _check_soil(1, 1, phi_deg)
         return math.tan(math.radians(45.0 + phi_deg / 2.0)) ** 2  # Rankine (1857)
 
-    @staticmethod
-    def _interpolate_critical_wedge(trials: List[dict], force_key: str,
-                                    kind: str) -> Tuple[float, float, dict, List[str]]:
+    def calculate_coulomb_active_wedge(self, wall_height, gamma, phi, c=0., delta=None,
+                                       wall_batter_deg=0., backfill_slope_deg=0.,
+                                       gwt_depth=None, gamma_sat=None, gamma_w=62.4,
+                                       surcharge=0.):
+        """Maximum active thrust. Angles in degrees, positive batter away from fill.
+
+        Surcharge is vertical per horizontal area and adds to object surface loads.
+        Use consistent units, e.g. ft, pcf, psf or m, kN/m³, kPa with gamma_w=9.81.
         """
-        Find the critical trial wedge by quadratic interpolation across trials.
+        return self._wedge(False, wall_height, gamma, phi, c, delta, wall_batter_deg,
+                           backfill_slope_deg, gwt_depth, gamma_sat, gamma_w, surcharge)
 
-        kind='max' selects the wedge with the largest force (active case);
-        kind='min' selects the smallest (passive case). Trials with a near-zero
-        denominator or non-physical force (negative or non-finite) are dropped
-        before fitting. If the interpolated vertex falls outside the surviving
-        trial theta range, or the parabola has the wrong concavity, the result
-        falls back to the trial extreme.
+    def calculate_coulomb_passive_wedge(self, wall_height, gamma, phi, c=0., delta=None,
+                                        wall_batter_deg=0., backfill_slope_deg=0.,
+                                        gwt_depth=None, gamma_sat=None, gamma_w=62.4,
+                                        surcharge=0.):
+        """Minimum planar thrust. See active method for units and surcharge convention."""
+        return self._wedge(True, wall_height, gamma, phi, c, delta, wall_batter_deg,
+                           backfill_slope_deg, gwt_depth, gamma_sat, gamma_w, surcharge)
 
-        Returns (theta_crit_deg, force_crit, quadratic_fit_dict, warnings).
-        """
-        assert kind in ('max', 'min')
-        warnings: List[str] = []
+    def _wedge(self, passive, H, gamma, phi, c, delta, batter, slope,
+               gwt_depth, gamma_sat, gamma_w, surcharge):
+        delta = 2 * phi / 3 if delta is None else delta
+        if surcharge < 0 or any(strip.elevation for strip in self.distributed_loads):
+            raise ValueError("Use a nonnegative surcharge at the wedge surface")
+        q = surcharge + self.uniform_surcharge
+        _check_soil(H, gamma, phi, delta, slope, c, q)
+        if not math.isfinite(batter) or abs(batter) >= 90 or abs(batter-slope) >= 90:
+            raise ValueError("Wall and backfill must enclose a positive wedge")
+        if gwt_depth is not None and (not math.isfinite(gwt_depth) or gwt_depth < 0):
+            raise ValueError("Water table depth must be finite and nonnegative")
+        hw = max(H - gwt_depth, 0.) if gwt_depth is not None else 0.
+        if hw and (gamma_sat is None or not math.isfinite(gamma_sat)
+                   or not 0 < gamma_w < gamma_sat or slope < 0):
+            raise ValueError("Submerged wedge needs gamma_sat > gamma_w > 0 and non-descending fill")
+        if not math.isfinite(gamma_w) or gamma_w <= 0:
+            raise ValueError("Invalid water weight")
+        if passive and self.line_loads:
+            raise ValueError("Discrete line loads require a separate passive analysis")
+        a, b, p, d = map(math.radians, (batter, slope, phi, delta))
+        s = 1 if passive else -1
+        wall_direction = a - s*d
+        theta0 = math.pi/4 - s*p/2
+        # Signed distances from heel to surface intersection. This remains regular
+        # at theta=0 (possible for falling ground) and theta=90° (battered wall).
+        ca = math.cos(a)
+        scale = H * math.cos(a-b) / ca
+        lo = b if passive else p
+        hi = math.pi/2 + a - (p+d if passive else 0)
+        if (abs(wall_direction) >= math.pi/2 or hi <= lo or
+                (phi > 0 and abs(slope) >= phi)):
+            raise ValueError("No interior critical wedge. Check slope, batter and friction angles")
+        eps = 1.e-9
+        lo += eps
+        hi -= eps
+        tag = 'Pp' if passive else 'Pa'
+        water = .5 * gamma_w * hw**2
 
-        valid = [t for t in trials
-                 if math.isfinite(t[force_key]) and t[force_key] > 0
-                 and t[force_key] < 1e12]
-        if len(valid) < len(trials):
-            warnings.append(
-                f"Dropped {len(trials) - len(valid)} trial(s) with non-physical "
-                f"{force_key} (singular denominator or out of range)."
-            )
+        def trial(theta):
+            length = scale / math.sin(theta-b)
+            area = .5 * H * length * math.cos(theta-a) / ca
+            width = length * math.cos(theta) + H * math.tan(a)
+            below = .5 * hw**2 * (math.tan(a) + 1/math.tan(theta)) if hw else 0.
+            weight = gamma*(area-below) + (gamma_sat*below if hw else 0.)
+            load = q*width
+            for strip in self.distributed_loads:
+                load += strip.magnitude * max(0., min(width, strip.end_distance) - strip.start_distance)
+            load += sum(line.magnitude for line in self.line_loads if line.distance <= width)
+            # Water on the two inclined faces is equivalent to buoyancy in the
+            # effective force polygon. Resolve the wall's water force separately.
+            effective = weight - gamma_w*below + load
+            den = math.cos(theta + s*p - wall_direction)
+            if min(length, area, den, effective) <= 0:
+                raise ValueError("Trial outside the compressive wedge domain")
+            force = (effective * math.sin(theta + s*p) + s*c*length*math.cos(p)) / den
+            reaction = (effective * math.cos(wall_direction)
+                        + s*c*length*math.sin(theta-wall_direction)) / den
+            return {'theta_deg': math.degrees(theta), 'offset_deg': math.degrees(theta-theta0),
+                    'L_failure': length, 'wedge_area': area, 'wedge_area_below_wt': below,
+                    'wedge_weight': weight, 'cohesion_force': c*length, 'surcharge_load': load,
+                    'U_wall': water/ca, 'U_failure': water/math.sin(theta) if hw else 0.,
+                    'R': reaction, tag: force}
 
-        thetas_valid = np.array([t['theta_deg'] for t in valid])
-        forces_valid = np.array([t[force_key] for t in valid])
+        def score(theta):
+            t = trial(theta)
+            if t['R'] < 0 or not math.isfinite(t[tag]):
+                return math.inf
+            return s * t[tag]
 
-        extreme_idx = (int(np.argmax(forces_valid)) if kind == 'max'
-                       else int(np.argmin(forces_valid)))
-        extreme_theta = float(thetas_valid[extreme_idx])
-        extreme_force = float(forces_valid[extreme_idx])
+        # Split at load edges, including both sides of any line-load jump.
+        angles = set(np.linspace(lo, hi, 65))
+        edges = [x.distance for x in self.line_loads]
+        for strip in self.distributed_loads:
+            edges.extend((strip.start_distance, strip.end_distance))
+        for x in edges:
+            boundary = math.atan2(H+x*math.tan(b), x-H*math.tan(a))
+            angles.update(v for v in (boundary-eps, boundary, boundary+eps) if lo < v < hi)
+        grid = sorted(float(t) for t in angles)
+        scores = [score(v) for v in grid]
+        for i in range(1, len(grid)-1):
+            if math.isfinite(scores[i]) and scores[i] <= min(scores[i-1], scores[i+1]):
+                angles.add(_refine(score, grid[i-1], grid[i+1]))
+        theta = min(angles, key=score)
+        peak = trial(theta)
+        force = peak[tag]
+        if not math.isfinite(score(theta)) or force <= 0 or theta in (lo, hi):
+            raise ValueError("No finite positive interior wedge thrust. Check tension and geometry.")
+        warnings = []
+        if passive and (delta > phi/3 or slope != 0):
+            warnings.append("Planar passive resistance can be unsafe. Check a curved failure surface.")
+        horizontal = force * math.cos(wall_direction)
+        return {'trials': [trial(v) for v in sorted(angles)], 'theta0_deg': math.degrees(theta0),
+                'theta_critical_deg': peak['theta_deg'], tag+'_critical': force,
+                tag+'_h_effective': horizontal, tag+'_h_total': horizontal+water,
+                tag+'_v_effective': force*math.sin(wall_direction),
+                'P_water_on_wall_horizontal': water, 'delta_deg': delta,
+                'wall_batter_deg': batter, 'backfill_slope_deg': slope,
+                'gwt_depth': gwt_depth, 'gamma_sat': gamma_sat, 'gamma_w': gamma_w,
+                'h_w': hw, 'quadratic_fit': None, 'warnings': warnings}
 
-        if len(valid) < 3:
-            warnings.append("Fewer than 3 valid trials — skipping quadratic fit; "
-                            "reporting the extreme trial directly.")
-            fit = {'a': float('nan'), 'b': float('nan'), 'c': float('nan')}
-            return extreme_theta, extreme_force, fit, warnings
+    def _supports(self):
+        supports = sorted(self.struts, key=lambda s: s.depth)
+        last = 0.
+        for s in supports:
+            if not last < s.depth < self.wall_height or not 0 < s.spacing < math.inf:
+                raise ValueError("Use distinct support depths within the wall and positive spacing")
+            last = s.depth
+        return supports
 
-        a, b, c_const = np.polyfit(thetas_valid, forces_valid, 2)
-        fit = {'a': float(a), 'b': float(b), 'c': float(c_const)}
-
-        concavity_ok = (a < 0) if kind == 'max' else (a > 0)
-        if not concavity_ok:
-            warnings.append(
-                "Quadratic concavity does not bracket a true "
-                f"{'maximum' if kind == 'max' else 'minimum'}; "
-                "falling back to the extreme trial."
-            )
-            return extreme_theta, extreme_force, fit, warnings
-
-        theta_crit = float(-b / (2.0 * a))
-        if not (thetas_valid.min() <= theta_crit <= thetas_valid.max()):
-            warnings.append(
-                f"Interpolated vertex theta={theta_crit:.2f} deg falls outside the "
-                f"valid trial range [{thetas_valid.min():.2f}, {thetas_valid.max():.2f}]; "
-                "falling back to the extreme trial."
-            )
-            return extreme_theta, extreme_force, fit, warnings
-
-        force_crit = float(a * theta_crit ** 2 + b * theta_crit + c_const)
-        return theta_crit, force_crit, fit, warnings
-
-    def _wedge_geometry(self, H: float, theta_rad: float,
-                        alpha_rad: float, beta_rad: float) -> Tuple[float, float, float, float]:
-        """
-        Compute trial-wedge geometry for a battered wall with sloped backfill.
-
-        Coordinate frame: wall heel at origin; +x into backfill; +y up.
-        Wall back runs from (0, 0) to (-H * tan alpha, H), so positive alpha
-        leans the wall AWAY from the backfill at the top. Backfill rises from
-        the top of the wall at angle beta from horizontal. The failure plane
-        leaves the heel at angle theta from horizontal.
-
-        Returns (x_top, y_top, area, L_failure) where (x_top, y_top) is the
-        intersection of the failure plane with the backfill surface.
-        """
-        tan_a = math.tan(alpha_rad)
-        tan_b = math.tan(beta_rad)
-        tan_t = math.tan(theta_rad)
-
-        denom = tan_t - tan_b
-        if denom <= 0:
-            raise ValueError(
-                f"Failure plane angle theta={math.degrees(theta_rad):.2f} deg must exceed "
-                f"backfill slope beta={math.degrees(beta_rad):.2f} deg"
-            )
-
-        x_top = H * (1.0 + tan_a * tan_b) / denom
-        y_top = x_top * tan_t
-
-        # Shoelace area for vertices (0,0), (-H*tan_a, H), (x_top, y_top).
-        area = 0.5 * abs(H * (x_top + tan_a * y_top))
-        L_failure = math.hypot(x_top, y_top)
-
-        return x_top, y_top, area, L_failure
-
-    def calculate_coulomb_active_wedge(self, wall_height: float, gamma: float,
-                                       phi: float, c: float = 0.0,
-                                       delta: Optional[float] = None,
-                                       wall_batter_deg: float = 0.0,
-                                       backfill_slope_deg: float = 0.0,
-                                       gwt_depth: Optional[float] = None,
-                                       gamma_sat: Optional[float] = None,
-                                       gamma_w: float = 62.4) -> dict:
-        """
-        Compute the active earth thrust using a trial-wedge force-polygon method.
-
-        Geometry (see _wedge_geometry for the full coordinate convention):
-          - Vertical retained height H.
-          - wall_batter_deg (alpha): wall-back angle from vertical;
-              positive => wall leans away from backfill at the top.
-          - backfill_slope_deg (beta): backfill angle from horizontal;
-              positive => rising backfill.
-
-        Five trial failure surfaces are rotated through the soil starting from
-        the Rankine angle theta0 = 45 + phi/2 (measured CCW from horizontal at
-        the heel) at offsets -10, -5, 0, +5, +10 degrees.
-
-        Forces on the wedge (per linear foot of wall):
-            W   : self-weight; below the water table the soil contributes
-                  gamma_sat (TOTAL unit weight, not buoyant), so
-                  W = gamma * A_above_wt + gamma_sat * A_below_wt        [down]
-            C   : cohesion along failure plane, c * L                    [up-slope]
-            R   : effective reaction on failure plane, inclined phi from the
-                  failure-plane normal on the up-slope side
-                  (direction known, magnitude unknown)
-            Pa  : effective reaction from wall on wedge, inclined delta above the
-                  wall's outward normal (so at angle alpha + delta from horizontal)
-                  (direction known, magnitude unknown)
-            U_w : hydrostatic water force on the wall-face boundary of the wedge,
-                  perpendicular to the wall, pointing INTO the wedge,
-                  magnitude 0.5 * gamma_w * h_w^2 / cos(alpha)
-            U_f : hydrostatic water force on the failure-plane boundary of the
-                  wedge, perpendicular to that plane, pointing INTO the wedge,
-                  magnitude 0.5 * gamma_w * h_w^2 / sin(theta)
-          where h_w = max(0, H - gwt_depth) is the water column at the heel.
-
-        Closing the polygon (x- and y-equilibrium) yields, in closed form:
-            Pa = [W sin(theta - phi) - C cos(phi)
-                  + U_f sin(phi) - U_w cos(theta - phi - alpha)]
-                 / cos(theta - phi - delta - alpha)
-
-        As theta varies, Pa(theta) traces a curve whose peak is the critical
-        active wedge (largest force the wall must resist). A quadratic is fit
-        through the 5 trial points and the vertex (dPa/dtheta = 0) is taken as
-        the interpolated critical wedge.
-
-        Pa is the EFFECTIVE soil thrust on the wall. The hydrostatic water
-        thrust on the wall, 0.5 * gamma_w * h_w^2 (horizontal component), is
-        reported separately and must be added to Pa for total design force.
-
-        Args:
-            wall_height:        H, vertical retained height
-            gamma:              moist soil unit weight (above water table)
-            phi:                internal friction angle (degrees)
-            c:                  cohesion on failure plane
-            delta:              wall friction angle (degrees); default (2/3)*phi
-            wall_batter_deg:    alpha (degrees), default 0 (vertical wall)
-            backfill_slope_deg: beta (degrees), default 0 (horizontal backfill)
-            gwt_depth:          depth from top of wall to water table.
-                                None or >= wall_height disables groundwater effects.
-            gamma_sat:          saturated unit weight (required if water table is
-                                within the wall, i.e. gwt_depth < wall_height)
-            gamma_w:            unit weight of water; default 62.4 pcf
-                                (use 9.81 kN/m^3 for SI)
-
-        Returns:
-            Dict with each trial's geometry/forces, the initial Rankine angle,
-            the interpolated critical wedge angle and Pa, plus the input geometry
-            and groundwater terms for traceability.
-        """
-        H = wall_height
-        phi_rad = math.radians(phi)
-        if delta is None:
-            delta = (2.0 / 3.0) * phi
-        delta_rad = math.radians(delta)
-        alpha_rad = math.radians(wall_batter_deg)
-        beta_rad = math.radians(backfill_slope_deg)
-
-        has_water = gwt_depth is not None and gwt_depth < H
-        if has_water:
-            if gwt_depth < 0:
-                raise ValueError("gwt_depth must be >= 0 (water table above top of wall not supported)")
-            if gamma_sat is None:
-                raise ValueError("gamma_sat is required when gwt_depth < wall_height")
-            h_w = H - gwt_depth
-        else:
-            h_w = 0.0
-
-        theta0_rad = math.radians(45.0) + phi_rad / 2.0
-
-        trials = []
-        for offset_deg in (-10, -5, 0, 5, 10):
-            theta_rad = theta0_rad + math.radians(offset_deg)
-            x_top, y_top, area, L = self._wedge_geometry(H, theta_rad, alpha_rad, beta_rad)
-
-            if has_water:
-                # Below-WT sub-triangle vertices: heel (0,0), wall@WT (-h_w tan a, h_w),
-                # failure@WT (h_w / tan theta, h_w). Independent of backfill slope.
-                area_below = 0.5 * h_w ** 2 * (math.tan(alpha_rad) + 1.0 / math.tan(theta_rad))
-                area_above = area - area_below
-                W = gamma * area_above + gamma_sat * area_below
-                U_w = 0.5 * gamma_w * h_w ** 2 / math.cos(alpha_rad)
-                U_f = 0.5 * gamma_w * h_w ** 2 / math.sin(theta_rad)
-            else:
-                area_below = 0.0
-                area_above = area
-                W = gamma * area
-                U_w = 0.0
-                U_f = 0.0
-
-            Cf = c * L
-
-            # Active thrust Pa from force-polygon closure -- Coulomb (1776)
-            num = (W * math.sin(theta_rad - phi_rad)
-                   - Cf * math.cos(phi_rad)
-                   + U_f * math.sin(phi_rad)
-                   - U_w * math.cos(theta_rad - phi_rad - alpha_rad))
-            den = math.cos(theta_rad - phi_rad - delta_rad - alpha_rad)
-            Pa = num / den if abs(den) > 1e-9 else float('inf')
-
-            # R from x-equilibrium:
-            # R sin(theta - phi) = Pa cos(alpha + delta) + Cf cos(theta)
-            #                      + U_w cos(alpha) - U_f sin(theta)
-            sin_tp = math.sin(theta_rad - phi_rad)
-            R = ((Pa * math.cos(alpha_rad + delta_rad)
-                  + Cf * math.cos(theta_rad)
-                  + U_w * math.cos(alpha_rad)
-                  - U_f * math.sin(theta_rad)) / sin_tp
-                 if sin_tp != 0 and math.isfinite(Pa) else float('inf'))
-
-            trials.append({
-                'offset_deg': offset_deg,
-                'theta_deg': math.degrees(theta_rad),
-                'L_failure': L,
-                'wedge_area': area,
-                'wedge_area_below_wt': area_below,
-                'wedge_weight': W,
-                'cohesion_force': Cf,
-                'U_wall': U_w,
-                'U_failure': U_f,
-                'R': R,
-                'Pa': Pa,
-            })
-
-        theta_crit_deg, pa_crit, fit, warns = self._interpolate_critical_wedge(
-            trials, force_key='Pa', kind='max')
-
-        # Horizontal water thrust on wall is independent of the trial wedge.
-        P_water_horizontal = 0.5 * gamma_w * h_w ** 2 if has_water else 0.0
-        Pa_h_effective = (pa_crit * math.cos(alpha_rad + delta_rad)
-                          if pa_crit is not None and math.isfinite(pa_crit) else None)
-        Pa_h_total = (Pa_h_effective + P_water_horizontal
-                      if Pa_h_effective is not None else None)
-
-        return {
-            'trials': trials,
-            'theta0_deg': math.degrees(theta0_rad),
-            'theta_critical_deg': theta_crit_deg,
-            'Pa_critical': pa_crit,
-            'Pa_h_effective': Pa_h_effective,
-            'P_water_on_wall_horizontal': P_water_horizontal,
-            'Pa_h_total': Pa_h_total,
-            'delta_deg': delta,
-            'wall_batter_deg': wall_batter_deg,
-            'backfill_slope_deg': backfill_slope_deg,
-            'gwt_depth': gwt_depth,
-            'gamma_sat': gamma_sat,
-            'gamma_w': gamma_w,
-            'h_w': h_w,
-            'quadratic_fit': fit,
-            'warnings': warns,
-        }
-
-    def calculate_coulomb_passive_wedge(self, wall_height: float, gamma: float,
-                                        phi: float, c: float = 0.0,
-                                        delta: Optional[float] = None,
-                                        wall_batter_deg: float = 0.0,
-                                        backfill_slope_deg: float = 0.0,
-                                        gwt_depth: Optional[float] = None,
-                                        gamma_sat: Optional[float] = None,
-                                        gamma_w: float = 62.4) -> dict:
-        """
-        Compute the passive earth thrust using a trial-wedge force-polygon method.
-
-        Geometry conventions match calculate_coulomb_active_wedge.
-
-        For passive failure the wedge slides UP the failure plane (away from the
-        wall), so friction on the failure plane and on the wall both reverse
-        direction relative to the active case. The reaction R is now inclined phi
-        from the failure-plane normal on the DOWN-slope side, and Pp is inclined
-        delta BELOW the wall's outward normal (at angle alpha - delta from
-        horizontal). Cohesion still opposes wedge motion, so it now points
-        down-slope (and adds to the resisting force).
-
-        Trial failure surfaces are rotated through the soil starting from the
-        Rankine passive angle theta0 = 45 - phi/2, at offsets -10, -5, 0, +5, +10
-        degrees.
-
-        Groundwater (see calculate_coulomb_active_wedge for the geometry of the
-        wedge force system):
-            W   = gamma * A_above_wt + gamma_sat * A_below_wt (total weight)
-            U_w = 0.5 * gamma_w * h_w^2 / cos(alpha), perpendicular to wall
-            U_f = 0.5 * gamma_w * h_w^2 / sin(theta), perpendicular to failure
-                  plane (both pointing INTO the wedge)
-        with h_w = max(0, H - gwt_depth). The polygon then closes for:
-            Pp = [W sin(theta + phi) + C cos(phi)
-                  - U_f sin(phi) - U_w cos(theta + phi - alpha)]
-                 / cos(theta + phi + delta - alpha)
-
-        The critical passive wedge MINIMISES Pp (smallest force the wall can
-        mobilise to resist motion). A quadratic is fit through the 5 trial
-        points; the vertex of the upward-opening parabola is the interpolated
-        critical wedge.
-
-        Pp is the EFFECTIVE soil reaction. The horizontal water thrust on the
-        wall, 0.5 * gamma_w * h_w^2, is reported separately and adds to the
-        total resistance.
-
-        Returns:
-            Dict with each trial's geometry/forces, theta0, theta_critical, the
-            critical (effective) Pp, the horizontal water thrust, and the input
-            geometry for traceability.
-        """
-        H = wall_height
-        phi_rad = math.radians(phi)
-        if delta is None:
-            delta = (2.0 / 3.0) * phi
-        delta_rad = math.radians(delta)
-        alpha_rad = math.radians(wall_batter_deg)
-        beta_rad = math.radians(backfill_slope_deg)
-
-        has_water = gwt_depth is not None and gwt_depth < H
-        if has_water:
-            if gwt_depth < 0:
-                raise ValueError("gwt_depth must be >= 0 (water table above top of wall not supported)")
-            if gamma_sat is None:
-                raise ValueError("gamma_sat is required when gwt_depth < wall_height")
-            h_w = H - gwt_depth
-        else:
-            h_w = 0.0
-
-        theta0_rad = math.radians(45.0) - phi_rad / 2.0
-
-        trials = []
-        for offset_deg in (-10, -5, 0, 5, 10):
-            theta_rad = theta0_rad + math.radians(offset_deg)
-            x_top, y_top, area, L = self._wedge_geometry(H, theta_rad, alpha_rad, beta_rad)
-
-            if has_water:
-                area_below = 0.5 * h_w ** 2 * (math.tan(alpha_rad) + 1.0 / math.tan(theta_rad))
-                area_above = area - area_below
-                W = gamma * area_above + gamma_sat * area_below
-                U_w = 0.5 * gamma_w * h_w ** 2 / math.cos(alpha_rad)
-                U_f = 0.5 * gamma_w * h_w ** 2 / math.sin(theta_rad)
-            else:
-                area_below = 0.0
-                area_above = area
-                W = gamma * area
-                U_w = 0.0
-                U_f = 0.0
-
-            Cf = c * L
-
-            # Passive thrust Pp from force-polygon closure -- Coulomb (1776)
-            num = (W * math.sin(theta_rad + phi_rad)
-                   + Cf * math.cos(phi_rad)
-                   - U_f * math.sin(phi_rad)
-                   - U_w * math.cos(theta_rad + phi_rad - alpha_rad))
-            den = math.cos(theta_rad + phi_rad + delta_rad - alpha_rad)
-            Pp = num / den if abs(den) > 1e-9 else float('inf')
-
-            # R from x-equilibrium:
-            # R sin(theta + phi) = Pp cos(alpha - delta) - Cf cos(theta)
-            #                      + U_w cos(alpha) - U_f sin(theta)
-            sin_tp = math.sin(theta_rad + phi_rad)
-            R = ((Pp * math.cos(alpha_rad - delta_rad)
-                  - Cf * math.cos(theta_rad)
-                  + U_w * math.cos(alpha_rad)
-                  - U_f * math.sin(theta_rad)) / sin_tp
-                 if sin_tp != 0 and math.isfinite(Pp) else float('inf'))
-
-            trials.append({
-                'offset_deg': offset_deg,
-                'theta_deg': math.degrees(theta_rad),
-                'L_failure': L,
-                'wedge_area': area,
-                'wedge_area_below_wt': area_below,
-                'wedge_weight': W,
-                'cohesion_force': Cf,
-                'U_wall': U_w,
-                'U_failure': U_f,
-                'R': R,
-                'Pp': Pp,
-            })
-
-        theta_crit_deg, pp_crit, fit, warns = self._interpolate_critical_wedge(
-            trials, force_key='Pp', kind='min')
-
-        P_water_horizontal = 0.5 * gamma_w * h_w ** 2 if has_water else 0.0
-        Pp_h_effective = (pp_crit * math.cos(alpha_rad - delta_rad)
-                          if pp_crit is not None and math.isfinite(pp_crit) else None)
-        Pp_h_total = (Pp_h_effective + P_water_horizontal
-                      if Pp_h_effective is not None else None)
-
-        return {
-            'trials': trials,
-            'theta0_deg': math.degrees(theta0_rad),
-            'theta_critical_deg': theta_crit_deg,
-            'Pp_critical': pp_crit,
-            'Pp_h_effective': Pp_h_effective,
-            'P_water_on_wall_horizontal': P_water_horizontal,
-            'Pp_h_total': Pp_h_total,
-            'delta_deg': delta,
-            'wall_batter_deg': wall_batter_deg,
-            'backfill_slope_deg': backfill_slope_deg,
-            'gwt_depth': gwt_depth,
-            'gamma_sat': gamma_sat,
-            'gamma_w': gamma_w,
-            'h_w': h_w,
-            'quadratic_fit': fit,
-            'warnings': warns,
-        }
+    def _ramps(self):
+        supports = self._supports()
+        if not supports:
+            raise ValueError("Specify anchor depths for the FHWA anchored-wall envelope")
+        return 2*supports[0].depth/3, 2*(self.wall_height-supports[-1].depth)/3
 
     def calculate_fhwa_envelope(self, depth: float, soil_type: str = 'sand') -> float:
-        """Calculate FHWA apparent earth pressure envelope.
-        -- Sabatini, Pass & Bachus (1999), FHWA-IF-99-015."""
+        """GEC 4 Fig. 24 sand diagram, normalized to 0.65 Ka gamma H²."""
         H = self.excavation_depth
-
-        if soil_type == 'sand':
-            gamma = self.get_average_unit_weight()
-            phi = self.get_average_friction_angle()
-            Ka = self.calculate_rankine_ka(phi)
-
-            if depth <= 0.25 * H:
-                pressure = 0.65 * Ka * gamma * H * (depth / (0.25 * H))
-            else:
-                pressure = 0.65 * Ka * gamma * H
-        else:  # clay
-            gamma = self.get_average_unit_weight()
-            c = self.get_average_cohesion()
-            pressure = max(0, gamma * H - 4 * c)
-
-        return pressure
+        gamma = self.get_average_unit_weight()
+        if not 0 <= depth <= H:
+            raise ValueError("Depth outside excavation")
+        if soil_type == 'clay':
+            return max(0, gamma * H - 4 * self.get_average_cohesion())
+        if soil_type != 'sand':
+            raise ValueError("Unknown soil type")
+        upper, lower = self._ramps()
+        ka = self.calculate_rankine_ka(self.get_average_friction_angle())
+        peak = 0.65 * ka * gamma * H**2 / (H - (upper + lower)/2)
+        return peak * min(1., depth/upper, (H-depth)/lower)
 
     def calculate_peck_envelope(self, depth: float, soil_type: str = 'sand') -> float:
         """Calculate Peck's apparent earth pressure envelope. -- Peck (1969)."""
@@ -762,7 +410,7 @@ class LateralEarthPressure:
             pressure = Ka * gamma * H
         else:  # clay
             c = self.get_average_cohesion()
-            m = min(1.0, 4 / (self.excavation_depth / (2 * c / gamma)))
+            m = min(1.0, 8*c/(gamma*H))
             pressure = gamma * H * m
 
         return pressure
@@ -792,486 +440,294 @@ class LateralEarthPressure:
         total_depth = sum(layer.thickness for layer in self.soil_layers)
         weighted_sum = sum(layer.cohesion * layer.thickness
                            for layer in self.soil_layers)
-        return weighted_sum / total_depth
+        return self._c_scale * weighted_sum / total_depth
 
-    def boussinesq_line_load(self, load: float, distance: float, depth: float) -> float:
-        """Calculate horizontal stress from line load using Boussinesq theory.
-        -- Boussinesq (1885)."""
-        if depth <= 0:
-            return 0
+    def boussinesq_line_load(self, load, distance, depth):
+        """Caltrans 5-1-3/4 for a wall. Use surcharge_method='elastic' for free field."""
+        if not all(math.isfinite(x) and x >= 0 for x in (load, distance, depth)):
+            raise ValueError("Line load, offset and depth must be finite and nonnegative")
+        if depth == 0:
+            return 0.
+        m, n = distance/self.wall_height, depth/self.wall_height
+        if self.surcharge_method == 'caltrans' and m <= .4:
+            return load/self.wall_height * .2*n / (.16+n*n)**2
+        factor = 1.28 if self.surcharge_method == 'caltrans' else 2/math.pi
+        return factor * load/self.wall_height * m*m*n / (m*m+n*n)**2
 
-        Q = load
-        x = distance
-        z = depth
+    def boussinesq_distributed_load(self, load, start_dist, end_dist, depth):
+        """Horizontal strip pressure at depth below the load plane (Caltrans 5-1-2)."""
+        if (not all(math.isfinite(x) and x >= 0 for x in (load, start_dist, end_dist, depth))
+                or start_dist >= end_dist):
+            raise ValueError("Use nonnegative load and depth, with 0 <= near edge < far edge")
+        near, far = math.atan2(start_dist, depth), math.atan2(end_dist, depth)
+        beta = far - near
+        factor = 2 if self.surcharge_method == 'caltrans' else 1
+        return factor * load / math.pi * (beta - math.sin(beta)*math.cos(near+far))
 
-        r_squared = x ** 2 + z ** 2
-        sigma_h = (2 * Q * x ** 2 * z) / (np.pi * r_squared ** 2)
+    def calculate_pressure_profile(self, side='active', num_points=100, soil_type='sand',
+                                   *, construction_minimum=None):
+        """Horizontal pressure, vertical wall and level layers. Use consistent units.
 
-        return sigma_h
-
-    def boussinesq_distributed_load(self, load: float, start_dist: float,
-                                    end_dist: float, depth: float) -> float:
-        """Calculate horizontal stress from distributed load using Boussinesq theory.
-        -- Boussinesq (1885)."""
-        if depth <= 0:
-            return 0
-
-        q = load
-        z = depth
-
-        beta1 = np.arctan2(start_dist, z)
-        beta2 = np.arctan2(end_dist, z)
-
-        sigma_h = (q / np.pi) * (beta2 - beta1 +
-                                 0.5 * (np.sin(2 * beta2) - np.sin(2 * beta1)))
-
-        return sigma_h
-
-    def calculate_pressure_profile(self, side: str = 'active',
-                                   num_points: int = 100) -> Tuple[np.ndarray, np.ndarray]:
+        Layer cohesion is a stress in the same units as gamma times depth.
+        Uniform q uses Kq, line and strip pressures are separate wall increments.
+        FHWA/Peck apparent diagrams apply only to the loaded face.
         """
-        Calculate lateral earth pressure profile.
-
-        Args:
-            side: 'active' or 'passive'
-            num_points: Number of points in profile
-
-        Returns:
-            Tuple of (depths, pressures) arrays
-        """
+        if side not in ('active', 'passive') or num_points < 2 or not self.soil_layers:
+            raise ValueError("Specify active or passive, soil layers and at least two points")
+        passive = side == 'passive'
+        apparent = self.theory in ('fhwa', 'peck')
+        if apparent and (passive or soil_type not in ('sand', 'clay')):
+            raise ValueError("Select the loaded face and sand or clay for apparent pressure")
+        if self.theory == 'caquot_kerisel':
+            if (not passive or len(self.soil_layers) != 1 or self.soil_layers[0].cohesion
+                    or self.uniform_surcharge or self.distributed_loads or self.line_loads):
+                raise ValueError("Caquot–Kerisel needs a single passive granular layer without surcharge")
+        if self.theory == 'fhwa' and soil_type == 'sand':
+            self._ramps()
         depths = np.linspace(0, self.wall_height, num_points)
-        pressures = np.zeros(num_points)
-
-        for i, depth in enumerate(depths):
-            pressure = 0
-
-            if self.theory == 'fhwa':
-                pressure = self.calculate_fhwa_envelope(depth, 'sand')
-            elif self.theory == 'peck':
-                pressure = self.calculate_peck_envelope(depth, 'sand')
-            else:
-                # Rankine or Coulomb
-                cumulative_depth = 0
-                sigma_v = 0
-
-                for layer in self.soil_layers:
-                    if depth > cumulative_depth and depth <= cumulative_depth + layer.thickness:
-                        depth_in_layer = depth - cumulative_depth
-                        sigma_v += layer.unit_weight * depth_in_layer
-
-                        # Coulomb is now computed as a total-thrust trial-wedge analysis
-                        # via calculate_coulomb_active_wedge(); the per-layer K profile
-                        # uses Rankine.
-                        if side == 'active':
-                            K = self.calculate_rankine_ka(layer.phi)
-                        else:
-                            K = self.calculate_rankine_kp(layer.phi)
-
-                        pressure = K * sigma_v - 2 * layer.cohesion * np.sqrt(K)
-                        break
-                    elif depth > cumulative_depth + layer.thickness:
-                        sigma_v += layer.unit_weight * layer.thickness
-                        cumulative_depth += layer.thickness
-
-            # Add surcharge from line loads
-            for line_load in self.line_loads:
-                pressure += self.boussinesq_line_load(
-                    line_load.magnitude, line_load.distance, depth)
-
-            # Add surcharge from distributed loads
-            for dist_load in self.distributed_loads:
-                pressure += self.boussinesq_distributed_load(
-                    dist_load.magnitude, dist_load.start_distance,
-                    dist_load.end_distance, depth)
-
-            pressures[i] = max(0, pressure)
-
-        return depths, pressures
-
-    def calculate_strut_reactions(self, depths: np.ndarray,
-                                  pressures: np.ndarray) -> List[Dict]:
-        """
-        Calculate reactions at strut locations.
-
-        Args:
-            depths: Depth array from pressure profile
-            pressures: Pressure array from pressure profile
-
-        Returns:
-            List of dicts with 'depth' and 'reaction' keys
-        """
-        reactions = []
-
-        sorted_struts = sorted(self.struts, key=lambda s: s.depth)
-
-        for i, strut in enumerate(sorted_struts):
-            strut_depth = strut.depth
-            spacing = strut.spacing
-
-            # Interpolate pressure at strut depth
-            pressure_at_strut = np.interp(strut_depth, depths, pressures)
-
-            # Calculate tributary height
-            if i == 0:
-                if len(sorted_struts) > 1:
-                    tributary_height = ((sorted_struts[1].depth - strut_depth) / 2 +
-                                        strut_depth)
+        pressures = np.zeros_like(depths)
+        if apparent:
+            for layer in self.soil_layers:
+                _check_soil(layer.thickness, layer.unit_weight, layer.phi, cohesion=layer.cohesion)
+            fn = self.calculate_fhwa_envelope if self.theory == 'fhwa' else self.calculate_peck_envelope
+            k = self.calculate_rankine_ka(self.get_average_friction_angle()) if soil_type == 'sand' else 1.
+            pressures[:] = [fn(z, soil_type) + k*self.uniform_surcharge for z in depths]
+        else:
+            top, overburden = 0., self.uniform_surcharge
+            for layer in self.soil_layers:
+                _check_soil(layer.thickness, layer.unit_weight, layer.phi, cohesion=layer.cohesion)
+                bottom = top + layer.thickness
+                mask = (depths >= top if top == 0 else depths > top) & (depths <= bottom)
+                stress = overburden + layer.unit_weight*(depths[mask]-top)
+                if self.theory == 'caquot_kerisel':
+                    k = caquot_kerisel(layer.phi, layer.delta).kph
+                elif self.theory == 'coulomb':
+                    if layer.cohesion and layer.delta:
+                        raise ValueError("Use the wedge method for frictional walls with cohesion")
+                    if passive and layer.delta > layer.phi/3:
+                        warnings.warn("High wall friction. Check passive pressure using a log spiral.",
+                                      UserWarning, stacklevel=2)
+                    k = _coulomb_coefficient(layer.phi, layer.delta, passive)
+                    k *= math.cos(math.radians(layer.delta))
                 else:
-                    tributary_height = self.wall_height
-            elif i == len(sorted_struts) - 1:
-                tributary_height = ((strut_depth - sorted_struts[i - 1].depth) / 2 +
-                                    (self.wall_height - strut_depth))
-            else:
-                tributary_height = ((strut_depth - sorted_struts[i - 1].depth) / 2 +
-                                    (sorted_struts[i + 1].depth - strut_depth) / 2)
-
-            # Calculate average pressure over tributary area
-            start_depth = max(0, strut_depth - tributary_height / 2)
-            end_depth = min(self.wall_height, strut_depth + tributary_height / 2)
-
-            mask = (depths >= start_depth) & (depths <= end_depth)
-            avg_pressure = np.mean(pressures[mask]) if np.any(mask) else 0
-
-            reaction = avg_pressure * tributary_height * spacing
-
-            reactions.append({
-                'depth': strut_depth,
-                'reaction': reaction
-            })
-
-        return reactions
-
-    def calculate_shear_moment(self, depths: np.ndarray, pressures: np.ndarray,
-                               strut_reactions: List[Dict]) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Calculate shear and moment diagrams.
-
-        Args:
-            depths: Depth array from pressure profile
-            pressures: Pressure array from pressure profile
-            strut_reactions: List of strut reactions
-
-        Returns:
-            Tuple of (shear, moment) arrays
-        """
-        num_points = len(depths)
-        shear = np.zeros(num_points)
-        moment = np.zeros(num_points)
-
-        dz = self.wall_height / (num_points - 1)
-
-        for i in range(num_points):
-            depth = depths[i]
-            pressure = pressures[i]
-
-            # Check for strut at this depth
-            strut_at_depth = None
-            for strut_reaction in strut_reactions:
-                if abs(strut_reaction['depth'] - depth) < dz / 2:
-                    strut_at_depth = strut_reaction
+                    k = (self.calculate_rankine_kp if passive else self.calculate_rankine_ka)(layer.phi)
+                sign = 1 if passive else -1
+                pressures[mask] = np.maximum(0., k*stress + sign*2*self._c_scale*layer.cohesion*math.sqrt(k))
+                overburden += layer.unit_weight * layer.thickness
+                top = bottom
+                if top >= self.wall_height:
                     break
+            if top < self.wall_height:
+                raise ValueError("Soil layers do not cover the wall")
+        lateral = np.zeros_like(depths)
+        for line in self.line_loads:
+            lateral += [self.boussinesq_line_load(line.magnitude, line.distance, z) for z in depths]
+        for strip in self.distributed_loads:
+            lateral += [self.boussinesq_distributed_load(strip.magnitude, strip.start_distance,
+                                                          strip.end_distance, z+strip.elevation)
+                          for z in depths]
+        if construction_minimum is not None:
+            # Caltrans 5-1.01. The specified floor replaces smaller live load
+            # increments. Uniform q is treated separately as a permanent load.
+            minimum, extent = construction_minimum
+            if passive or not (0 <= minimum < math.inf and 0 < extent < math.inf):
+                raise ValueError("Specify an active construction minimum and positive depth")
+            lateral = np.maximum(lateral, np.where(depths <= extent, minimum, 0.))
+        return depths, pressures + lateral
 
-            # Calculate incremental load
-            if i > 0:
-                avg_pressure = (pressures[i - 1] + pressure) / 2
-                incremental_load = avg_pressure * dz
+    def calculate_strut_reactions(self, depths, pressures, *, toe_support=None):
+        """FHWA Figs. 33–34 tributary integration, per support and per wall width.
 
-                shear[i] = shear[i - 1] + incremental_load
-                moment[i] = moment[i - 1] + shear[i - 1] * dz + incremental_load * dz / 2
+        FHWA defaults to a toe support at the cut. Disable if the ground cannot
+        carry this load. The separate toe row has unit spacing.
+        """
+        supports = self._supports()
+        if not supports:
+            return []
+        if depths[0] != 0 or depths[-1] != self.wall_height:
+            raise ValueError("Provide pressures over the full supported height")
+        if toe_support is None:
+            toe_support = self.theory == 'fhwa'
+        if toe_support:
+            supports.append(Strut(self.wall_height))
+        result = []
+        lo = 0.
+        for i, support in enumerate(supports):
+            hi = ((support.depth + supports[i+1].depth)/2
+                  if i+1 < len(supports) else self.wall_height)
+            force, _ = integrate_pressure(depths, pressures, lo, hi)
+            result.append({'depth': support.depth, 'spacing': support.spacing,
+                           'reaction': force * support.spacing, 'reaction_per_width': force,
+                           'kind': 'toe' if support.depth == self.wall_height else 'strut',
+                           'start_depth': lo, 'end_depth': hi})
+            lo = hi
+        return result
 
-            # Apply strut reaction
-            if strut_at_depth:
-                shear[i] -= strut_at_depth['reaction']
-
+    def calculate_shear_moment(self, depths, pressures, strut_reactions):
+        """Section resultants per unit width, including reactions at their exact depths."""
+        integrate_pressure(depths, pressures)
+        z, p = np.asarray(depths, float), np.asarray(pressures, float)
+        dz = np.diff(z)
+        load = dz * (p[:-1]+p[1:])/2
+        shear = np.r_[0., np.cumsum(load)]
+        moment = np.r_[0., np.cumsum(shear[:-1]*dz + dz**2*(2*p[:-1]+p[1:])/6)]
+        for row in strut_reactions:
+            depth = row['depth']
+            if not z[0] <= depth <= z[-1]:
+                raise ValueError("Reaction outside pressure diagram")
+            force = row['reaction']/row.get('spacing', 1.)
+            shear[z >= depth] -= force
+            moment -= force*np.maximum(z-depth, 0.)
         return shear, moment
 
+
 class LogSpiralEarthPressure:
+    """Passive composite spiral and Rankine zone, moment equilibrium.
 
-    """
-    Passive earth pressure via a log-spiral failure surface.
-
-    Geometry (passive case, vertical wall, horizontal ground):
-      - Top of wall at A=(0, 0) (ground level); bottom at B=(0, -H).
-      - Soil in +x. The Rankine line through A is rotated (45 - phi/2)
-        clockwise from horizontal — into the soil it has direction
-        (cos α, -sin α), α = 45° - phi/2. The trial spiral centers are
-        placed on the OPPOSITE side of A (above ground, behind the wall),
-        i.e. at parameter d along direction (-cos α, sin α):
-            O = (-d cos α, d sin α),  d >= 0.
-      - Trials start at d = 0.10*H and step outward by 0.05*H per trial,
-        moving O further away from the wall along that line, out to a
-        maximum of d = 3.0*H (default num_trials = 59).
-      - The spiral passes through B and is extended CCW until it intersects
-        the Rankine line at R, on the soil side of O. The wedge is closed by
-        the vertical line from R up to the ground at D=(x_R, 0), then back
-        along the ground to A.
-
-    Forces on the wedge (per unit wall length):
-      Pp : passive thrust on the wall face, inclined δ BELOW horizontal,
-           resultant applied H/3 above the wall bottom (triangular soil
-           pressure assumption).
-      W  : self-weight γ * Area, applied at the wedge centroid.
-      PR : Rankine ACTIVE thrust on the vertical RD line (height h = |y_R|):
-             PR = 0.5 γ h² Ka + q h Ka - 2 c h sqrt(Ka),
-             Ka = (1-sinφ)/(1+sinφ);
-           horizontal, acting on the wedge toward the wall, at the centroid
-           of the active pressure distribution.
-      C  : cohesion along the spiral surface (closed-form moment about O:
-           M_c = -c (r_R² - r_B²) / (2 tan φ); degenerates to -c r² Δθ for
-           φ → 0).
-      Q  : surcharge q on the ground surface from x=0 to x=x_R, at midspan.
-      Normal + Mohr-Coulomb friction on the spiral surface have a resultant
-      passing through O (log-spiral property), contributing zero moment.
-
-    Moment equilibrium about O (CCW positive) solves Pp directly. The
-    critical wedge MINIMISES Pp across trials; a quadratic fit interpolates
-    the minimum (falling back to the smallest trial Pp if the fit isn't
-    upward-opening or the vertex falls outside the trial range).
-
-    References:
-    - Log-spiral passive failure surface  : Terzaghi (1943)
-    - Passive pressure coefficients basis : Caquot & Kérisel (1948)
-    - Rankine active thrust PR on the RD boundary, Ka = (1-sinφ)/(1+sinφ)
-                                           : Rankine (1857)
+    Vertical wall. Caltrans Appendix A, Figs. A-3, A-4 and A-13. The center
+    is on the radial line through the crest, normal to the Rankine failure
+    plane after allowance for spiral pitch. Positive beta rises into the soil.
+    Inclined surfaces are limited to homogeneous dry cohesionless ground.
     """
 
+    def __init__(self, wall_height, gamma, phi, cohesion=0., wall_friction_delta=None,
+                 surcharge=0., num_trials=59, d_init_frac=.10, d_step_frac=.05,
+                 spiral_segments=60, backfill_slope_deg=0.):
+        self.H, self.gamma, self.phi = wall_height, gamma, phi
+        self.delta = 2*phi/3 if wall_friction_delta is None else wall_friction_delta
+        self.c, self.q = cohesion, surcharge
+        _check_soil(self.H, gamma, phi, self.delta, backfill_slope_deg, cohesion, surcharge)
+        if backfill_slope_deg and (cohesion or surcharge or abs(backfill_slope_deg) >= phi):
+            raise ValueError("Sloping spiral requires c=q=0 and absolute slope below phi")
+        if (not isinstance(num_trials, int) or num_trials < 3 or
+                not isinstance(spiral_segments, int) or spiral_segments < 10
+                or not 0 < d_step_frac < math.inf or not 0 <= d_init_frac < math.inf):
+            raise ValueError("Use at least 3 centers, 10 segments and a positive center step")
+        self.num_trials, self.spiral_segments = num_trials, spiral_segments
+        self.d_init, self.d_step = d_init_frac*self.H, d_step_frac*self.H
+        p, b = math.radians(phi), math.radians(backfill_slope_deg)
+        self.phi_rad, self.beta_rad, self.delta_rad = p, b, math.radians(self.delta)
+        # Caltrans 4-3-19 and 4-3-21 for the closing zone only. The
+        # tangent leaving the arc is at pi/2 - phi - alpha.
+        cb = math.cos(b)
+        root = math.sqrt(max(0., cb**2 - math.cos(p)**2))
+        self.Kp = cb * ((cb+root)/math.cos(p))**2
+        turn = math.asin(math.sin(b)/math.sin(p)) if b else 0.
+        self.alpha_rad = (math.pi/2 - p - turn - b)/2
 
-    def __init__(self,
-                 wall_height: float,
-                 gamma: float,
-                 phi: float,
-                 cohesion: float = 0.0,
-                 wall_friction_delta: Optional[float] = None,
-                 surcharge: float = 0.0,
-                 num_trials: int = 59,
-                 d_init_frac: float = 0.10,
-                 d_step_frac: float = 0.05,
-                 spiral_segments: int = 60):
-        """
-        Args:
-            wall_height: H (ft or m)
-            gamma: soil unit weight (pcf or kN/m³)
-            phi: internal friction angle (degrees)
-            cohesion: c (psf or kPa)
-            wall_friction_delta: δ (degrees); default = (2/3) phi
-            surcharge: q on ground surface (psf or kPa)
-            num_trials: number of trial wedges
-            d_init_frac: first trial d as fraction of H (default 0.10).
-                d is measured along the Rankine line in the direction
-                opposite the soil (above ground, behind the wall).
-            d_step_frac: increment between trials as fraction of H (default 0.05).
-                Each step moves O further away from the wall along that line.
-            spiral_segments: spiral discretisation for area/centroid
-        """
-        self.H = wall_height
-        self.gamma = gamma
-        self.phi = phi
-        self.c = cohesion
-        self.delta = wall_friction_delta if wall_friction_delta is not None else (2.0/3.0) * phi
-        self.q = surcharge
-        self.num_trials = num_trials
-        self.d_init = d_init_frac * wall_height
-        self.d_step = d_step_frac * wall_height
-        self.spiral_segments = spiral_segments
+    def _passive_trial(self, d):
+        """Balance the actual arc. A negative d gives reverse curvature on falling ground."""
+        H, b, p = self.H, self.beta_rad, self.phi_rad
+        ca, sa = math.cos(self.alpha_rad), math.sin(self.alpha_rad)
+        ox, oy = -d*ca, d*sa
+        direction = -1 if d < 0 else 1
+        start = math.atan2(-H-oy, -ox)
+        sweep = math.atan2(direction*H*ca, direction*(d+H*sa))
+        radius = math.hypot(ox, H+oy)
+        cd, sd = math.cos(self.delta_rad), math.sin(self.delta_rad)
+        arm = (2*H/3+oy)*cd + ox*sd
+        uniform_arm = (.5*H+oy)*cd + ox*sd
+        if direction*arm <= 0 or ((self.c or self.q) and uniform_arm <= 0):
+            raise ValueError("Non-resisting lever arm")
+        # Polygon A, B, spiral, R, top of vertical Rankine section, A.
+        # Accumulate twice area and first moments including the actual slope.
+        pitch = math.tan(p)
+        x, y = 0., -H
+        twice_area = mx = my = 0.
+        for i in range(1, self.spiral_segments+1):
+            angle = sweep*i/self.spiral_segments
+            r = radius*math.exp(angle*pitch)
+            X, Y = ox+r*math.cos(start+angle), oy+r*math.sin(start+angle)
+            if X < x - 1e-10*H or Y >= X*math.tan(b):
+                raise ValueError("Spiral crosses the ground or folds back")
+            cross = x*Y - X*y
+            twice_area += cross
+            mx += (x+X)*cross
+            my += (y+Y)*cross
+            x, y = X, Y
+        top = x*math.tan(b)
+        h = top-y
+        twice_area += x*h
+        if twice_area <= 0:
+            raise ValueError("Nonpositive wedge area")
+        cx = (mx+2*x*x*h)/(3*twice_area)
+        cy = (my+(y+top)*x*h)/(3*twice_area)
+        weight = .5*self.gamma*twice_area
+        # Passive traction on RD is parallel to the surface and points
+        # toward the wall. Triangular and uniform loads have different arms.
+        soil = .5*self.gamma*h*h*self.Kp
+        uniform = h*(self.q*self.Kp + 2*self.c*math.sqrt(self.Kp))
+        depth = (soil*2*h/3 + uniform*h/2)/(soil+uniform)
+        mw = -weight*(cx-ox)
+        normal_offset = oy*math.cos(b)-ox*math.sin(b)
+        mr = -soil*(normal_offset+2*h*math.cos(b)/3)
+        mu = -uniform*(normal_offset+h*math.cos(b)/2)
+        mc = -self.c * radius**2 * (math.expm1(2*sweep*pitch)/(2*pitch) if pitch else sweep)
+        mq = -self.q*x*(x/2-ox)
+        pp = -(mw+mr)/arm
+        if self.q or self.c:
+            pp -= (mc+mq+mu)/uniform_arm
+        if not math.isfinite(pp) or pp <= 0:
+            raise ValueError("Nonphysical spiral force")
+        return {'d': d, 'O': (ox,oy), 'r_B': radius, 'r_R': r,
+                'theta_B_deg': math.degrees(start), 'theta_R_deg': math.degrees(start+sweep),
+                'spiral_sweep_deg': math.degrees(sweep), 'intersection': (x,y),
+                'rankine_height': h, 'wedge_area': twice_area/2, 'centroid': (cx,cy),
+                'W': weight, 'PR': soil+uniform, 'PR_depth': depth, 'M_W': mw,
+                'M_PR': mr+mu, 'M_c': mc, 'M_q': mq, 'Pp_arm': arm,
+                'uniform_arm': uniform_arm, 'Pp': pp}
 
-        self.phi_rad = math.radians(phi)
-        self.delta_rad = math.radians(self.delta)
-        self.alpha_rad = math.radians(45.0) - self.phi_rad / 2.0
-        self.Ka = (1.0 - math.sin(self.phi_rad)) / (1.0 + math.sin(self.phi_rad))
-
-    def _passive_trial(self, d: float) -> dict:
-        """Compute Pp for one trial wedge with spiral center O at parameter d on Rankine line."""
-        H = self.H
-        phi_rad = self.phi_rad
-        delta_rad = self.delta_rad
-        alpha = self.alpha_rad
-        gamma = self.gamma
-        c = self.c
-        q = self.q
-
-        cos_a = math.cos(alpha)
-        sin_a = math.sin(alpha)
-
-        # Spiral center on Rankine line, OPPOSITE direction from the soil
-        # (above ground, behind the wall). Each trial steps O further away.
-        Ox = -d * cos_a
-        Oy = d * sin_a
-
-        # Radius and angle from O to wall bottom B = (0, -H)
-        dx0 = -Ox
-        dy0 = -H - Oy
-        r_start = math.hypot(dx0, dy0)
-        theta_start = math.atan2(dy0, dx0)
-
-        # Rankine line crosses A and continues into the soil on the far side
-        # of O at polar angle theta = -alpha (from O). Reach it CCW from B.
-        theta_R = -alpha
-        delta_theta = theta_R - theta_start
-        if delta_theta <= 0:
-            delta_theta += 2.0 * math.pi
-
-        # Intersection point R lies along the Rankine direction at parameter
-        # t_R = r_R - d from A (since O is at -d along the Rankine line).
-
-        # Log-spiral radius growth r = r0·e^(Δθ·tanφ) -- Terzaghi (1943)
-        tan_phi = math.tan(phi_rad)
-        if abs(tan_phi) < 1e-9:
-            r_R = r_start
+    def calculate_critical_passive(self):
+        """Bracket the minimum, extend the center range and refine by direct evaluation."""
+        turn = self.beta_rad + self.delta_rad
+        warnings = []
+        if self.beta_rad:
+            warnings.append("Inclined-ground composite solution. Check against the project chart.")
+        if self.c or self.q:
+            warnings.append("Cohesion and surcharge contributions require independent verification.")
+        # With matching Rankine traction the spiral becomes a straight line
+        # at infinite radius. Do not substitute a finite end-of-grid value.
+        if abs(turn) < 1.e-12:
+            pp = self.H * ((.5*self.gamma*self.H+self.q)*self.Kp+2*self.c*math.sqrt(self.Kp))
+            trials = []
+            critical = math.inf
         else:
-            r_R = r_start * math.exp(delta_theta * tan_phi)
+            direction = -1 if turn < 0 else 1
+            trials = []
 
-        # With O at -d along the Rankine line, R = O + r_R*(cos α, -sin α),
-        # which lies at parameter t_R = r_R - d from A along the soil side.
-        t_R = r_R - d
-        x_R = t_R * cos_a
-        y_R = -t_R * sin_a
-        h = -y_R   # height of Rankine zone (y_R is negative below ground)
+            def score(distance):
+                try:
+                    return self._passive_trial(direction*distance)['Pp']
+                except ValueError:
+                    return math.inf
 
-        # Discretise spiral from B to R; build closed wedge polygon CCW:
-        #   A=(0,0) -> B=(0,-H) -> spiral arc -> R=(x_R,y_R) -> D=(x_R,0) -> A
-        N = self.spiral_segments
-        spiral_pts = []
-        for i in range(N + 1):
-            th = theta_start + delta_theta * (i / N)
-            r_i = r_start if abs(tan_phi) < 1e-9 else r_start * math.exp((th - theta_start) * tan_phi)
-            spiral_pts.append((Ox + r_i * math.cos(th), Oy + r_i * math.sin(th)))
-
-        poly = [(0.0, 0.0)]
-        poly.extend(spiral_pts)   # spiral_pts[0] ≈ B, spiral_pts[-1] = R
-        poly.append((x_R, 0.0))   # D
-
-        # Shoelace area + centroid
-        cross_sum = 0.0
-        cx_num = 0.0
-        cy_num = 0.0
-        n_poly = len(poly)
-        for i in range(n_poly):
-            x1, y1 = poly[i]
-            x2, y2 = poly[(i + 1) % n_poly]
-            cross = x1 * y2 - x2 * y1
-            cross_sum += cross
-            cx_num += (x1 + x2) * cross
-            cy_num += (y1 + y2) * cross
-        area_signed = cross_sum / 2.0
-        if abs(area_signed) < 1e-12:
-            raise ValueError(f"Degenerate wedge at d={d}")
-        Cx = cx_num / (6.0 * area_signed)
-        Cy = cy_num / (6.0 * area_signed)
-        area = abs(area_signed)
-
-        W = gamma * area
-
-        # Rankine active force on vertical line RD (height h) -- Rankine (1857)
-        Ka = self.Ka
-        sqrt_Ka = math.sqrt(Ka)
-        PR = 0.5 * gamma * h * h * Ka + q * h * Ka - 2.0 * c * h * sqrt_Ka
-
-        # Centroid of active pressure distribution (depth below ground = positive)
-        M_about_top = (0.5 * q * Ka * h * h
-                       + gamma * Ka * h * h * h / 3.0
-                       - c * sqrt_Ka * h * h)
-        depth_PR = M_about_top / PR if abs(PR) > 1e-9 else h / 2.0
-        y_PR = -depth_PR
-
-        # Moments about O, CCW positive
-        # Pp at (0, -2H/3), F = (Pp cos δ, -Pp sin δ)
-        Pp_arm = Ox * math.sin(delta_rad) + (2.0 * H / 3.0 + Oy) * math.cos(delta_rad)
-        M_W = -W * (Cx - Ox)
-        M_PR = PR * (y_PR - Oy)
-        # Closed-form cohesion moment about O along the spiral -- Terzaghi (1943)
-        if abs(tan_phi) < 1e-9:
-            M_c = -c * r_start * r_start * delta_theta
-        else:
-            M_c = -c * (r_R * r_R - r_start * r_start) / (2.0 * tan_phi)
-        M_q = -q * x_R * (x_R / 2.0 - Ox)
-
-        if abs(Pp_arm) < 1e-9:
-            Pp = float('inf')
-        else:
-            Pp = -(M_W + M_PR + M_c + M_q) / Pp_arm
-
-        return {
-            'd': d,
-            'O': (Ox, Oy),
-            'r_B': r_start,
-            'r_R': r_R,
-            'theta_B_deg': math.degrees(theta_start),
-            'theta_R_deg': math.degrees(theta_R),
-            'spiral_sweep_deg': math.degrees(delta_theta),
-            'intersection': (x_R, y_R),
-            'rankine_height': h,
-            'wedge_area': area,
-            'centroid': (Cx, Cy),
-            'W': W,
-            'PR': PR,
-            'PR_depth': depth_PR,
-            'M_W': M_W,
-            'M_PR': M_PR,
-            'M_c': M_c,
-            'M_q': M_q,
-            'Pp_arm': Pp_arm,
-            'Pp': Pp,
-        }
-
-    def calculate_critical_passive(self) -> dict:
-        """Run trial wedges and interpolate the critical (minimum-Pp) wedge."""
-        trials = []
-        for i in range(self.num_trials):
-            d = self.d_init + i * self.d_step
-            try:
-                trials.append(self._passive_trial(d))
-            except (ValueError, ZeroDivisionError) as e:
-                trials.append({'d': d, 'error': str(e), 'Pp': float('inf')})
-
-        valid = [t for t in trials
-                 if 'error' not in t and math.isfinite(t['Pp']) and t['Pp'] > 0]
-        warnings: List[str] = []
-        if not valid:
-            return {
-                'trials': trials,
-                'critical_d': None,
-                'Pp_critical': None,
-                'quadratic_fit': None,
-                'warnings': ['No valid trials produced a finite, positive Pp.'],
-            }
-
-        d_arr = np.array([t['d'] for t in valid])
-        Pp_arr = np.array([t['Pp'] for t in valid])
-        idx = int(np.argmin(Pp_arr))
-        d_min = float(d_arr[idx])
-        Pp_min = float(Pp_arr[idx])
-
-        if len(valid) < 3:
-            warnings.append("Fewer than 3 valid trials; reporting the minimum trial Pp.")
-            return {'trials': trials, 'critical_d': d_min, 'Pp_critical': Pp_min,
-                    'quadratic_fit': None, 'warnings': warnings}
-
-        a, b, c_fit = np.polyfit(d_arr, Pp_arr, 2)
-        fit = {'a': float(a), 'b': float(b), 'c': float(c_fit)}
-
-        if a <= 0:
-            warnings.append("Quadratic fit is not upward-opening; falling back to minimum trial.")
-            return {'trials': trials, 'critical_d': d_min, 'Pp_critical': Pp_min,
-                    'quadratic_fit': fit, 'warnings': warnings}
-
-        d_crit = -b / (2.0 * a)
-        if not (d_arr.min() <= d_crit <= d_arr.max()):
-            warnings.append(
-                f"Interpolated vertex d={d_crit:.3f} outside trial range "
-                f"[{d_arr.min():.3f}, {d_arr.max():.3f}]; using minimum trial.")
-            return {'trials': trials, 'critical_d': d_min, 'Pp_critical': Pp_min,
-                    'quadratic_fit': fit, 'warnings': warnings}
-
-        Pp_crit = float(a * d_crit * d_crit + b * d_crit + c_fit)
-        if Pp_crit <= 0 or Pp_crit < 0.5 * Pp_min:
-            warnings.append(
-                f"Interpolated vertex Pp={Pp_crit:.2f} is below the data envelope "
-                f"(min trial Pp={Pp_min:.2f}); trial range likely doesn't bracket a "
-                "minimum (Pp(d) appears monotonic). Falling back to minimum trial.")
-            return {'trials': trials, 'critical_d': d_min, 'Pp_critical': Pp_min,
-                    'quadratic_fit': fit, 'warnings': warnings}
-        return {'trials': trials, 'critical_d': float(d_crit),
-                'Pp_critical': Pp_crit, 'quadratic_fit': fit, 'warnings': warnings}
+            # Include a complete normalized search even for a short user grid.
+            grid = {self.d_init+i*self.d_step for i in range(self.num_trials)}
+            grid.update(self.H*i/20 for i in range(41))
+            grid = sorted(grid)
+            values = [score(x) for x in grid]
+            while (not math.isfinite(min(values)) or values[-1] == min(values)):
+                if grid[-1] >= 1.e7*self.H:
+                    raise ValueError("Could not bracket the spiral minimum. Check geometry.")
+                grid.append(grid[-1]*1.6)
+                values.append(score(grid[-1]))
+            i = int(np.argmin(values))
+            if i == 0:
+                raise ValueError("Spiral minimum is on the search boundary")
+            opt = _refine(score, grid[i-1], grid[i+1])
+            if score(opt) > values[i]:
+                opt = grid[i]
+            critical = direction*opt
+            pp = self._passive_trial(critical)['Pp']
+            for x in sorted(set(grid + [opt])):
+                try:
+                    trials.append(self._passive_trial(direction*x))
+                except ValueError as exc:
+                    trials.append({'d': direction*x, 'error': str(exc), 'Pp': math.inf})
+        horizontal = pp*math.cos(self.delta_rad)
+        return {'trials': trials, 'critical_d': critical, 'Pp_critical': pp,
+                'Pp_h_effective': horizontal, 'Kph': 2*horizontal/(self.gamma*self.H**2),
+                'quadratic_fit': None, 'warnings': warnings}
 
     def print_report(self) -> dict:
         result = self.calculate_critical_passive()
@@ -1285,7 +741,7 @@ class LogSpiralEarthPressure:
         print(f"  Wall friction delta      : {self.delta:.2f} deg")
         print(f"  Surcharge q              : {self.q:.2f}")
         print(f"  Rankine angle 45 - phi/2 : {math.degrees(self.alpha_rad):.2f} deg")
-        print(f"  Ka                       : {self.Ka:.4f}")
+        print(f"  Kp (closing section)    : {self.Kp:.4f}")
         print(f"  Trials                   : {self.num_trials}, d_start={self.d_init:.3f}, "
               f"step={self.d_step:.3f}")
         print("-" * 110)

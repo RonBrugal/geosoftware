@@ -35,9 +35,17 @@ def draw_logspiral(ax, lp, result, n_show=12):
         for t in result["trials"]
         if "error" not in t and math.isfinite(t["Pp"]) and t["Pp"] > 0
     ]
+    grade = math.tan(lp.beta_rad)
     if not trials:
-        ax.text(0.5, 0.5, "No valid trial wedges", ha="center", va="center",
-                transform=ax.transAxes)
+        theta = math.pi/2 - lp.phi_rad - lp.alpha_rad
+        x = H_wall / (math.tan(theta) - grade)
+        ax.plot([0, 0], [0, -H_wall], color="black", lw=3)
+        ax.plot([0, x], [0, x*grade], color="saddlebrown")
+        ax.fill([0, 0, x], [0, -H_wall, x*grade], color="tan", alpha=.35)
+        ax.plot([0, x], [-H_wall, x*grade], color="royalblue", label="Failure plane")
+        ax.set_title("Straight Rankine limit")
+        ax.set_aspect("equal")
+        ax.legend()
         return
 
     # Sample ~n_show trials evenly across the range plus the critical trial,
@@ -85,16 +93,17 @@ def draw_logspiral(ax, lp, result, n_show=12):
     y_min, y_max = min(all_y), max(all_y)
 
     # Rankine line extended both directions (above ground + into soil)
-    t_pos = max(tr["intersection"][0] for tr in sampled) / math.cos(alpha) * 1.05
-    t_neg = max(tr["d"] for tr in sampled) * 1.10
+    t_pos = x_max / math.cos(alpha) * 1.05
+    t_neg = max(0., max(tr["d"] for tr in sampled)) * 1.10
     rk_xs = [-t_neg * math.cos(alpha), t_pos * math.cos(alpha)]
     rk_ys = [t_neg * math.sin(alpha), -t_pos * math.sin(alpha)]
 
     # Ground surface + hatch
-    ax.axhline(0.0, color="saddlebrown", lw=1.2, zorder=2)
-    gx = [x_min - 1, x_max + 2]
-    ax.fill_between(gx, [0, 0], [0.6, 0.6], color="none", edgecolor="saddlebrown",
-                    hatch="///", linewidth=0.0, zorder=2)
+    gx = np.array([0., max(tr["intersection"][0] for tr in sampled)*1.1])
+    ax.plot(gx, gx*grade, color="saddlebrown", lw=1.2)
+    ax.fill_between(gx, gx*grade, gx*grade+.03*H_wall, color="none",
+                    edgecolor="saddlebrown", hatch="///", linewidth=0.)
+    y_min, y_max = min(y_min, gx[-1]*grade), max(y_max, gx[-1]*grade)
 
     # Wall
     ax.plot([0, 0], [0, -H_wall], color="black", lw=4, zorder=6, label="Wall")
@@ -123,7 +132,7 @@ def draw_logspiral(ax, lp, result, n_show=12):
         )
 
         ax.plot(xs, ys, color=color, lw=lw, alpha=alpha_ln, label=label, zorder=4)
-        ax.plot([x_R, x_R], [y_R, 0.0], color=color, lw=0.9, ls=":", alpha=0.6, zorder=3)
+        ax.plot([x_R, x_R], [y_R, x_R*grade], color=color, lw=0.9, ls=":", alpha=0.6, zorder=3)
         ax.plot([Ox], [Oy], "o", color=color, ms=4, zorder=5)
         ax.plot([x_R], [y_R], "o", color=color, ms=4, zorder=5)
 
@@ -147,7 +156,7 @@ def draw_logspiral(ax, lp, result, n_show=12):
     xs_c, ys_c = spiral_xy(crit)
     x_R_c, y_R_c = crit["intersection"]
     wedge_x = [0.0, 0.0] + xs_c + [x_R_c, 0.0]
-    wedge_y = [0.0, -H_wall] + ys_c + [0.0, 0.0]
+    wedge_y = [0.0, -H_wall] + ys_c + [x_R_c*grade, 0.0]
     ax.fill(wedge_x, wedge_y, color="tan", alpha=0.20, zorder=1, label="Critical wedge")
 
     # Wall key points
@@ -159,15 +168,16 @@ def draw_logspiral(ax, lp, result, n_show=12):
                 fontsize=11, fontweight="bold")
 
     ax.plot([0], [y_Pp], "s", color="black", ms=6, zorder=7)
-    ax.annotate("Pp at H/3 above B", xy=(0, y_Pp), xytext=(0.4, y_Pp + 0.2),
+    ax.annotate("Soil weight component at H/3", xy=(0, y_Pp), xytext=(0.4, y_Pp + 0.2),
                 fontsize=9, color="black")
 
-    # Surcharge q arrows along ground
-    for xq in np.arange(0.5, x_max - 0.5, max(1.5, (x_max - 0.5) / 12)):
-        ax.annotate("", xy=(xq, 0), xytext=(xq, 0.9),
-                    arrowprops=dict(arrowstyle="->", color="gray", lw=0.6, alpha=0.55))
-    ax.text(x_max / 2 - 1.5, 1.15, f"q = {lp.q:g} (surcharge)", color="gray",
-            fontsize=10)
+    if lp.q:
+        # Surcharge q arrows along ground
+        for xq in np.arange(0.5, x_max - 0.5, max(1.5, (x_max - 0.5) / 12)):
+            ax.annotate("", xy=(xq, 0), xytext=(xq, 0.9),
+                        arrowprops=dict(arrowstyle="->", color="gray", lw=0.6, alpha=0.55))
+        ax.text(x_max / 2 - 1.5, 1.15, f"q = {lp.q:g} (surcharge)", color="gray",
+                fontsize=10)
 
     # Info box
     info_text = (
@@ -176,8 +186,7 @@ def draw_logspiral(ax, lp, result, n_show=12):
         f"  c={lp.c:g},  $\\delta$={lp.delta:g}$^\\circ$,  q={lp.q:g}\n\n"
         f"SEARCH SWEEP\n"
         f"  trials  : {len(trials)}  (showing {len(sampled)})\n"
-        f"  d range : {trials[0]['d']:.2f} -> {trials[-1]['d']:.2f}\n"
-        f"  step    : {lp.d_step:.2f}\n\n"
+        f"  d range : {trials[0]['d']:.2f} to {trials[-1]['d']:.2f}\n"
         f"Pp envelope across sweep:\n"
         f"  min Pp = {min(tr['Pp'] for tr in trials):>10,.0f}\n"
         f"  max Pp = {max(tr['Pp'] for tr in trials):>10,.0f}\n\n"
@@ -197,7 +206,7 @@ def draw_logspiral(ax, lp, result, n_show=12):
     ax.set_ylabel("y")
     ax.set_title(
         f"Log-spiral passive wedges — {len(trials)} trials swept "
-        f"({trials[0]['d']:.2f} <= d <= {trials[-1]['d']:.2f}), showing "
+        f"(d from {trials[0]['d']:.2f} to {trials[-1]['d']:.2f}), showing "
         f"{len(sampled)} (H={H_wall:g}, $\\varphi$={phi:g}$^\\circ$, "
         f"$\\delta$={lp.delta:g}$^\\circ$)"
     )
@@ -309,7 +318,7 @@ def draw_lateral_pressure(ax, depths, pressures, mode, resultant, z_crit):
     ax.axhline(0.0, color="saddlebrown", lw=1.5)
     ax.axvline(0.0, color="black", lw=1.0)
 
-    if z_crit:
+    if z_crit and z_crit < max(depths):
         ax.axhline(-z_crit, color="gray", ls=":", lw=1.2)
         ax.text(0, -z_crit, f"  z_crit = {z_crit:.2f}", color="gray",
                 va="bottom", fontsize=9)
@@ -324,7 +333,9 @@ def draw_lateral_pressure(ax, depths, pressures, mode, resultant, z_crit):
 
     ax.set_xlabel("lateral pressure σ (psf)")
     ax.set_ylabel("elevation below top of wall (ft)")
-    ax.set_title(f"Rankine {mode} earth pressure distribution")
+    labels = {"shoring": "Caltrans apparent active pressure",
+              "strip": "Caltrans strip surcharge", "fhwa": "FHWA anchored sand"}
+    ax.set_title(labels.get(mode, f"Rankine {mode} earth pressure distribution"))
     ax.legend(loc="lower right", fontsize=9)
     ax.grid(True, ls=":", alpha=0.4)
 
@@ -511,7 +522,7 @@ def draw_liquefaction(ax, result, fs_cap=3.0):
     Args:
         ax: matplotlib Axes.
         result: dict from Liquefaction.analyze_boring().
-        fs_cap: x-axis cap so the FS=99 sentinel doesn't flatten the plot.
+        fs_cap: clip large calculated values and show their numeric label.
     """
     rows = result.get("rows", [])
     status_color = {"liquefiable": "crimson", "marginal": "darkorange", "safe": "green"}
@@ -527,13 +538,13 @@ def draw_liquefaction(ax, result, fs_cap=3.0):
         x = min(fs, fs_cap)
         ax.plot([x], [-z], "o", color=color, ms=8, zorder=5)
         if fs > fs_cap:
-            ax.annotate(f"{fs:.0f}", (x, -z), xytext=(-12, 0),
+            ax.annotate(f"{fs:.2f}", (x, -z), xytext=(-12, 0),
                         textcoords="offset points", fontsize=8, color="gray",
                         va="center")
         plotted = True
 
     if not plotted:
-        ax.text(0.5, 0.5, "No analyzable (saturated, susceptible) layers",
+        ax.text(0.5, 0.5, "No calculated safety factors",
                 ha="center", va="center", transform=ax.transAxes)
 
     ax.axvline(1.0, color="crimson", ls="--", lw=1.3, label="FS = 1.0 (trigger)")
@@ -546,8 +557,8 @@ def draw_liquefaction(ax, result, fs_cap=3.0):
     ax.set_xlim(0, fs_cap * 1.05)
     ax.set_xlabel("factor of safety against triggering")
     ax.set_ylabel("depth below ground (ft)")
-    ax.set_title(f"Liquefaction FS — boring {result.get('boring_id', '')} "
-                 f"(M={result.get('M_w', 0):.1f}, a_max={result.get('amax_g', 0):.2f}g)")
+    method = "imported stresses" if result.get("stress_source") else f"PGA={result['amax_g']:.3f}g"
+    ax.set_title(f"Liquefaction FS — {result.get('boring_id', '')} (M={result['M_w']:.1f}, {method})")
     ax.legend(loc="lower right", fontsize=8.5)
     ax.grid(True, ls=":", alpha=0.4)
 

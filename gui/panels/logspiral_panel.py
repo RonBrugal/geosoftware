@@ -28,6 +28,7 @@ class LogSpiralPanel(BasePanel):
                   minimum=0.0, maximum=45.0, step=1.0),
             Field("surcharge", "Surcharge q", 250.0, "psf",
                   minimum=0.0, maximum=1.0e5, step=50.0),
+            Field("slope", "Slope (+ rises, c = q = 0)", 0., "deg", minimum=-50., maximum=50.),
             Field("spiral_segments", "Spiral segments", 200, "",
                   kind="int", minimum=10, maximum=1000, step=10),
         ]
@@ -40,13 +41,16 @@ class LogSpiralPanel(BasePanel):
             cohesion=v["cohesion"],
             wall_friction_delta=v["wall_friction_delta"],
             surcharge=v["surcharge"],
+            backfill_slope_deg=v.get("slope", 0.),
             spiral_segments=v["spiral_segments"],
         )
         result = lp.calculate_critical_passive()
 
         lines = [
+            f"Horizontal thrust = {result['Pp_h_effective']:,.1f} lb/ft",
+            f"Horizontal force / (0.5 γH²) = {result['Kph']:.4f}",
             f"Critical passive thrust  Pp = {result['Pp_critical']:,.1f}  /unit length",
-            f"Critical d                  = {result['critical_d']:.3f}",
+            f"Critical d = {result['critical_d']:.3f} ft" if result["trials"] else "Straight Rankine limit",
             f"Trials swept                = {len(result['trials'])}",
         ]
         for w in result.get("warnings", []):

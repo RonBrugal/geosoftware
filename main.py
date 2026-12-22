@@ -10,6 +10,7 @@ from cli import *
 from soil_properties import *
 from settlements import *
 from lateral_earth_pressures import *
+from retaining_wall import *
 from liquefaction import *
 from bearing_capacity import *
 from slope_stability import *
@@ -44,6 +45,7 @@ def run_rigid_settlement():
 
 def main_menu():
     """Display the terminal main menu and dispatch to calculators."""
+    spt = SPT()
     while True:
         print_header("SPT Calculator - Main Menu")
         print("\nSelect an option:")
@@ -63,19 +65,20 @@ def main_menu():
         print("  14. Lateral Pile Capacity (p-y method)")
         print("  15. Consolidation Settlement of Clay (primary + secondary)")
         print("  17. Rigid Foundation Settlement (rectangle or circle)")
+        print("  18. Retaining Wall Stability (gravity or cantilever)")
         print("  16. Exit")
         choice = input("Enter choice: ").strip()
 
         if choice == '1':
-            SPT().run()
+            spt.run()
         elif choice == '2':
-            N60().run()
+            N60(spt.borings_data).run()
         elif choice == '3':
             DrainedModulus().run()
         elif choice == '4':
             FootingSettlementSand({}).run()
         elif choice == '5':
-            Liquefaction({}, magnitude=7.5, peak_acceleration_g=0.20, gwt_depth=5.0).run()
+            Liquefaction(spt.borings_data, magnitude=7.5, peak_acceleration_g=0.20).run()
         elif choice == '6':
             OrdinaryMethodOfSlices(slope_height=20.0, slope_angle_deg=30.0).run()
         elif choice == '7':
@@ -100,6 +103,9 @@ def main_menu():
                                     e0=0.9, Cc=0.30, delta_sigma=1500.0).run()
         elif choice == '17':
             run_rigid_settlement()
+        elif choice == '18':
+            from retaining_wall import run_wall
+            run_wall()
         elif choice == '16':
             print("Exiting...")
             return

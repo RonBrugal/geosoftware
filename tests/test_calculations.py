@@ -169,7 +169,7 @@ def test_calculate_n60_does_not_duplicate_on_rerun(monkeypatch, capsys):
 # could not even be instantiated.
 # --------------------------------------------------------------------------- #
 def _terzaghi():
-    return main.TerzaghiBearingCapacity(
+    return main.BearingCapacity(
         cohesion=0.0, friction_angle=30.0, unit_weight=120.0,
         foundation_depth=3.0, foundation_width=5.0, gwt_depth=2.0,
         foundation_length=5.0, load_inclination=0.0, gamma_sat=125.0,
@@ -184,7 +184,7 @@ def test_terzaghi_constructs_and_sets_gamma_eff():
 
 
 def test_terzaghi_gamma_sat_defaults_to_moist_unit_weight():
-    t = main.TerzaghiBearingCapacity(
+    t = main.BearingCapacity(
         cohesion=100.0, friction_angle=0.0, unit_weight=110.0,
         foundation_depth=4.0, foundation_width=6.0, gwt_depth=1.0,
     )
@@ -195,9 +195,10 @@ def test_terzaghi_gamma_sat_defaults_to_moist_unit_weight():
 def test_terzaghi_bearing_capacity_factors():
     nc, nq, ng = _terzaghi().calculate_bearing_capacity_factors()
     # Nc = (Nq - 1) * cot(phi); for phi = 30 deg this is the textbook 30.14.
+    # Nq is unchanged; Ng now uses Brinch Hansen Ng = 1.5*(Nq-1)*tan(phi).
     assert nc == pytest.approx(30.13962779151908, rel=REL)
     assert nq == pytest.approx(18.40112221870866, rel=REL)
-    assert ng == pytest.approx(22.402486271104543, rel=REL)
+    assert ng == pytest.approx(15.06981389575953, rel=REL)
 
 
 def test_terzaghi_ultimate_and_allowable_capacity():
@@ -205,14 +206,14 @@ def test_terzaghi_ultimate_and_allowable_capacity():
     res = t.calculate_ultimate_bearing_capacity()
     # q is the effective surcharge: gamma*gwt + gamma_eff*(D-gwt) = 120*2 + 62.6*1
     assert t.q == pytest.approx(302.6, rel=REL)
-    assert res['qu'] == pytest.approx(12407.817978345822, rel=REL)
+    assert res['qu'] == pytest.approx(11213.980391496281, rel=REL)
     assert _terzaghi().calculate_allowable_bearing_capacity(3.0) == pytest.approx(
-        4135.939326115274, rel=REL
+        3737.9934638320938, rel=REL
     )
 
 
 def _terzaghi_gwt(gwt_depth):
-    return main.TerzaghiBearingCapacity(
+    return main.BearingCapacity(
         cohesion=0.0, friction_angle=30.0, unit_weight=120.0,
         foundation_depth=3.0, foundation_width=5.0, gwt_depth=gwt_depth,
         foundation_length=5.0, load_inclination=0.0, gamma_sat=125.0,
@@ -226,7 +227,7 @@ def test_terzaghi_deep_water_table_sets_surcharge():
     res = t.calculate_ultimate_bearing_capacity()
     assert t.q == pytest.approx(360.0, rel=REL)
     assert t.gamma == pytest.approx(120.0, rel=REL)
-    assert res['qu'] == pytest.approx(16291.273788865168, rel=REL)
+    assert res['qu'] == pytest.approx(14370.24314369014, rel=REL)
 
 
 def test_terzaghi_water_table_within_failure_zone():
@@ -236,7 +237,7 @@ def test_terzaghi_water_table_within_failure_zone():
     res = t.calculate_ultimate_bearing_capacity()
     assert t.q == pytest.approx(360.0, rel=REL)
     assert t.gamma == pytest.approx(85.56, rel=REL)
-    assert res['qu'] == pytest.approx(15133.961348099907, rel=REL)
+    assert res['qu'] == pytest.approx(13591.736557835204, rel=REL)
 
 
 # --------------------------------------------------------------------------- #
@@ -391,3 +392,216 @@ def test_slope_stability_fixed_circle_fs(cls, expected_fs):
     obj = cls(slope_height=20.0, slope_angle_deg=30.0)
     result = obj.analyze_circle(*FIXED_CIRCLE)
     assert result['FS'] == pytest.approx(expected_fs, rel=1e-6)
+
+
+# --------------------------------------------------------------------------- #
+# Pile geotechnical capacity - alpha/beta methods
+# --------------------------------------------------------------------------- #
+def test_pile_sand_skin_and_end_bearing():
+    # Homogeneous dense sand, driven 1-ft circular pile, 40 ft embedment, dry.
+    pile = main.PileGeotechnicalCapacity(
+        pile_diameter=1.0, embedded_length=40.0, phi=32.0, gamma=120.0)
+    r = pile.calculate_capacity()
+    assert r['Q_s'] == pytest.approx(144499.1037066987, rel=REL)
+    assert r['Q_p'] == pytest.approx(12034.215952996003, rel=REL)
+    assert r['Q_ult_comp'] == pytest.approx(151820.93067931, rel=REL)
+    assert r['Q_allow_comp'] == pytest.approx(50606.97689310333, rel=REL)
+    # Component bookkeeping invariants
+    assert r['Q_ult_comp'] == pytest.approx(r['Q_s'] + r['Q_p'] - r['W'], rel=REL)
+    assert r['Q_ult_tension'] == pytest.approx(r['Q_s'] + r['W'], rel=REL)
+
+
+def test_pile_clay_end_bearing_is_nine_cu():
+    # Pure clay (phi = 0) uses the alpha-method and q_p = 9 * c_u.
+    cu = 1000.0
+    pile = main.PileGeotechnicalCapacity(
+        pile_diameter=1.0, embedded_length=40.0, phi=0.0, cohesion=cu, gamma=120.0)
+    r = pile.calculate_capacity()
+    tip_area = math.pi / 4.0
+    assert r['Q_p'] == pytest.approx(9.0 * cu * tip_area, rel=REL)
+    assert r['Q_s'] == pytest.approx(104719.75511965978, rel=REL)
+
+
+def test_pile_tension_excludes_end_bearing():
+    # Uplift cannot mobilize point bearing, so skin-only < skin + end bearing.
+    pile = main.PileGeotechnicalCapacity(
+        pile_diameter=1.0, embedded_length=40.0, phi=32.0, gamma=120.0)
+    r = pile.calculate_capacity()
+    assert r['Q_s'] < (r['Q_s'] + r['Q_p'])
+    assert r['Q_p'] > 0.0
+
+
+def test_pile_drilled_K0_below_driven_skin_friction():
+    # Drilled/bored piles relax K toward K0 = 1 - sin(phi) < K_driven, so skin
+    # friction is lower than an identical driven pile.
+    common = dict(pile_diameter=1.0, embedded_length=40.0, phi=32.0, gamma=120.0)
+    driven = main.PileGeotechnicalCapacity(pile_type='driven', **common)
+    drilled = main.PileGeotechnicalCapacity(pile_type='drilled', **common)
+    assert drilled.calculate_capacity()['Q_s'] < driven.calculate_capacity()['Q_s']
+    assert drilled.calculate_capacity()['Q_s'] == pytest.approx(
+        67926.24498808736, rel=REL)
+
+
+def test_pile_from_borings_data_builds_layers():
+    borings = {'B-1': {'depths': [10.0, 25.0, 40.0],
+                       'n_values': [15, 20, 25],
+                       'soil types': [1, 4, 3]}}
+    pile = main.PileGeotechnicalCapacity.from_borings_data(
+        borings, 'B-1', pile_diameter=1.0, embedded_length=35.0)
+    assert len(pile.layers) == 3
+    assert [round(l['top'], 3) for l in pile.layers] == [0.0, 10.0, 25.0]
+    # Tip at 35 ft sits in the third layer, so all three layers add skin friction.
+    assert len(pile.skin_friction_capacity()['layers']) == 3
+
+
+def test_pile_invalid_geometry_raises():
+    with pytest.raises(ValueError):
+        main.PileGeotechnicalCapacity(pile_diameter=0.0, embedded_length=40.0)
+    with pytest.raises(ValueError):
+        main.PileGeotechnicalCapacity(pile_diameter=1.0, embedded_length=-5.0)
+
+
+# --------------------------------------------------------------------------- #
+# Lateral pile capacity - p-y (nonlinear Winkler) finite-difference solver
+# --------------------------------------------------------------------------- #
+LAT_COMMON = dict(pile_diameter=1.0, pile_length=40.0, lateral_load=10000.0,
+                  EI=2.0e8, phi=35.0, gamma=120.0, gwt_depth=5.0, n_nodes=121)
+
+
+def test_lateral_pile_free_head_boundary_conditions():
+    r = main.LateralPileCapacity(head_fixity='free', applied_moment=0.0,
+                                 **LAT_COMMON).solve()
+    assert r['converged']
+    # Free head: applied moment is honored at the top, and the head shear equals
+    # the applied lateral load.
+    assert r['moment'][0] == pytest.approx(0.0, abs=1.0)
+    assert r['shear'][0] == pytest.approx(LAT_COMMON['lateral_load'], rel=1e-3)
+    # Tip is a free end.
+    assert r['moment'][-1] == pytest.approx(0.0, abs=1.0)
+    assert r['shear'][-1] == pytest.approx(0.0, abs=1.0)
+    # Frozen response values (deterministic FD solve).
+    assert r['y_head_in'] == pytest.approx(0.11946545686431952, rel=1e-4)
+    assert r['M_max'] == pytest.approx(32495.097503715875, rel=1e-4)
+
+
+def test_lateral_pile_free_head_honors_applied_moment():
+    r = main.LateralPileCapacity(head_fixity='free', applied_moment=15000.0,
+                                 **LAT_COMMON).solve()
+    assert r['moment'][0] == pytest.approx(15000.0, rel=1e-3)
+
+
+def test_lateral_pile_fixed_head_zero_slope_and_restraint():
+    r = main.LateralPileCapacity(head_fixity='fixed', **LAT_COMMON).solve()
+    assert r['converged']
+    # Fixed head: zero rotation at the cap and a restraining moment develops.
+    assert r['slope'][0] == pytest.approx(0.0, abs=1e-4)
+    assert abs(r['M_head']) > 1.0e3
+    assert r['M_head'] == pytest.approx(-39182.073695578474, rel=1e-4)
+
+
+def test_lateral_pile_fixed_head_deflects_less_than_free():
+    free = main.LateralPileCapacity(head_fixity='free', **LAT_COMMON).solve()
+    fixed = main.LateralPileCapacity(head_fixity='fixed', **LAT_COMMON).solve()
+    assert abs(fixed['y_head']) < abs(free['y_head'])
+
+
+def test_lateral_pile_from_borings_data():
+    borings = {'B-1': {'depths': [10.0, 25.0, 40.0],
+                       'n_values': [12, 18, 30],
+                       'soil types': [1, 4, 3]}}
+    pile = main.LateralPileCapacity.from_borings_data(
+        borings, 'B-1', pile_diameter=1.5, pile_length=35.0,
+        lateral_load=20000.0)
+    r = pile.solve()
+    assert r['converged']
+    assert len(r['z']) == pile.n_nodes
+    assert r['p_y_curves']  # p-y curves are produced
+
+
+def test_lateral_pile_invalid_inputs_raise():
+    with pytest.raises(ValueError):
+        main.LateralPileCapacity(pile_diameter=1.0, pile_length=40.0,
+                                 lateral_load=1.0, head_fixity='bogus')
+    with pytest.raises(ValueError):
+        main.LateralPileCapacity(pile_diameter=1.0, pile_length=40.0,
+                                 lateral_load=1.0, n_nodes=5)
+
+
+# --------------------------------------------------------------------------- #
+# Consolidation settlement of clay - primary (Terzaghi) and secondary (creep)
+# --------------------------------------------------------------------------- #
+def _clay(**kw):
+    base = dict(clay_top_depth=10.0, clay_thickness=10.0, e0=0.9, Cc=0.3,
+                gamma_clay=110.0, gamma_above=120.0, gwt_depth=0.0,
+                delta_sigma=1000.0, n_sublayers=1)
+    base.update(kw)
+    return main.ConsolidationSettlement(**base)
+
+
+def test_consolidation_primary_nc():
+    # Normally consolidated: virgin compression Cc only.
+    r = _clay().primary_settlement()
+    assert r['S_primary_in'] == pytest.approx(6.593928211608164, rel=1e-9)
+    assert r['sublayers'][0]['state'] == 'NC'
+
+
+def test_consolidation_primary_oc_recompression_plus_virgin():
+    # sigma_p between sigma0 and sigma_f -> Cr leg then Cc leg.
+    s0 = _clay()._sigma0_at(15.0)
+    r = _clay(Cr=0.05, sigma_p_psf=s0 + 400.0).primary_settlement()
+    assert r['sublayers'][0]['state'] == 'OC (recompression + virgin)'
+    assert r['S_primary_in'] == pytest.approx(3.8529658666075695, rel=1e-9)
+
+
+def test_consolidation_primary_oc_recompression_only():
+    # sigma_p above sigma_f -> stays on the recompression line (Cr only).
+    s0 = _clay()._sigma0_at(15.0)
+    r = _clay(Cr=0.05, sigma_p_psf=s0 + 5000.0).primary_settlement()
+    assert r['sublayers'][0]['state'] == 'OC (recompression)'
+    assert r['S_primary_in'] == pytest.approx(1.0989880352680275, rel=1e-9)
+
+
+def test_consolidation_oc_settles_less_than_nc():
+    nc = _clay().primary_settlement()['S_primary_in']
+    s0 = _clay()._sigma0_at(15.0)
+    oc = _clay(Cr=0.05, sigma_p_psf=s0 + 5000.0).primary_settlement()['S_primary_in']
+    assert oc < nc
+
+
+def test_consolidation_terzaghi_time_factor_round_trip():
+    CS = main.ConsolidationSettlement
+    assert CS.time_factor_for_U(0.50) == pytest.approx(0.1963, abs=1e-3)
+    assert CS.time_factor_for_U(0.90) == pytest.approx(0.848, abs=1e-3)
+    assert CS.U_for_time_factor(CS.time_factor_for_U(0.50)) == pytest.approx(0.50, abs=1e-3)
+    assert CS.U_for_time_factor(CS.time_factor_for_U(0.90)) == pytest.approx(0.90, abs=1e-3)
+
+
+def test_consolidation_secondary_and_total():
+    r = _clay(Calpha=0.012, Cv=0.05, drainage='double',
+              service_time_years=50.0, n_sublayers=5).calculate()
+    assert r['t_primary_years'] == pytest.approx(1.5453264694791153, rel=1e-9)
+    assert r['S_primary_in'] == pytest.approx(6.6864231633186035, rel=1e-9)
+    assert r['S_secondary_in'] == pytest.approx(1.2119108850212088, rel=1e-9)
+    assert r['S_total_in'] == pytest.approx(7.898334048339812, rel=1e-9)
+
+
+def test_consolidation_secondary_needs_cv():
+    # Without Cv there is no end-of-primary time, so secondary is reported n/a.
+    sec = _clay().calculate()['S_secondary_in']
+    assert sec is None
+
+
+def test_consolidation_footing_2to1_stress():
+    clay = _clay(delta_sigma=None, applied_pressure=2000.0,
+                 footing_B=10.0, footing_L=20.0, footing_depth=0.0)
+    # 2:1 method at z=15 ft: q*B*L / ((B+z)(L+z)).
+    assert clay._delta_sigma_at(15.0) == pytest.approx(457.14285714285717, rel=1e-9)
+
+
+def test_consolidation_invalid_inputs_raise():
+    with pytest.raises(ValueError):
+        main.ConsolidationSettlement(clay_top_depth=5.0, clay_thickness=0.0,
+                                     e0=0.9, Cc=0.3, delta_sigma=1000.0)
+    with pytest.raises(ValueError):  # neither delta_sigma nor footing load
+        main.ConsolidationSettlement(clay_top_depth=5.0, clay_thickness=10.0,
+                                     e0=0.9, Cc=0.3)

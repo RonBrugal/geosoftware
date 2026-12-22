@@ -13,6 +13,8 @@ from lateral_earth_pressures import *
 from liquefaction import *
 from bearing_capacity import *
 from slope_stability import *
+from pile_capacity import *
+from lateral_pile import *
 
 
 def main_menu():
@@ -32,7 +34,10 @@ def main_menu():
         print("  10. Slope Stability (Morgenstern-Price Method)")
         print("  11. Slope Stability (Modified Swedish Method - USACE)")
         print("  12. Tieback Anchor Capacity")
-        print("  13. Exit")
+        print("  13. Pile Geotechnical Capacity")
+        print("  14. Lateral Pile Capacity (p-y method)")
+        print("  15. Consolidation Settlement of Clay (primary + secondary)")
+        print("  16. Exit")
         choice = input("Enter choice: ").strip()
 
         if choice == '1':
@@ -60,6 +65,14 @@ def main_menu():
         elif choice == '12':
             TiebackAnchorCapacity(bond_length=25.0, bond_diameter=6.0, soil_type=4).run()
         elif choice == '13':
+            PileGeotechnicalCapacity(pile_diameter=1.0, embedded_length=40.0).run()
+        elif choice == '14':
+            LateralPileCapacity(pile_diameter=1.0, pile_length=40.0,
+                                lateral_load=10000.0).run()
+        elif choice == '15':
+            ConsolidationSettlement(clay_top_depth=10.0, clay_thickness=20.0,
+                                    e0=0.9, Cc=0.30, delta_sigma=1500.0).run()
+        elif choice == '16':
             print("Exiting...")
             return
         else:

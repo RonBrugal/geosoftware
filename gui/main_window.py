@@ -6,12 +6,15 @@ liquefaction) will read once the SPT entry panel is added in a later phase.
 from gui.qt import QtWidgets
 
 from gui.panels.bearing_panel import BearingPanel
+from gui.panels.consolidation_panel import ConsolidationPanel
 from gui.panels.footing_settlement_panel import FootingSettlementPanel
 from gui.panels.lateral_panel import LateralPanel
 from gui.panels.liquefaction_panel import LiquefactionPanel
 from gui.panels.logspiral_panel import LogSpiralPanel
 from gui.panels.settlement_panel import SettlementPanel
 from gui.panels.slope_panel import SlopePanel
+from gui.panels.lateral_pile_panel import LateralPilePanel
+from gui.panels.pile_capacity_panel import PileCapacityPanel
 from gui.panels.spt_panel import SPTPanel
 from gui.panels.tieback_panel import TiebackPanel
 
@@ -35,8 +38,11 @@ class MainWindow(QtWidgets.QMainWindow):
             ("Slope Stability", SlopePanel),
             ("Settlement (Mat)", SettlementPanel),
             ("Settlement (Footing/Sand)", FootingSettlementPanel),
+            ("Consolidation (Clay)", ConsolidationPanel),
             ("Liquefaction", LiquefactionPanel),
             ("Tieback Anchor", TiebackPanel),
+            ("Pile Capacity", PileCapacityPanel),
+            ("Lateral Pile (p-y)", LateralPilePanel),
         ]
 
         self.nav = QtWidgets.QListWidget()

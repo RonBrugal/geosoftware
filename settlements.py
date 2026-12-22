@@ -9,7 +9,8 @@ from typing import List, Optional, Tuple
 from cli import print_header, prompt_float, parse_number_list
 from soil_properties import Stratums_and_SoilProps
 
-__all__ = ["MatFoundationSettlement", "FootingSettlementSand"]
+__all__ = ["MatFoundationSettlement", "FootingSettlementSand",
+           "ConsolidationSettlement"]
 
 
 class MatFoundationSettlement:
@@ -690,4 +691,437 @@ class FootingSettlementSand:
             return
 
         self.print_report()
+
+
+class ConsolidationSettlement:
+    """Primary (Terzaghi 1-D) and secondary (creep) consolidation settlement of clay.
+
+    A saturated clay layer settles in two stages under an applied stress:
+
+      1. PRIMARY consolidation  - pore water is slowly squeezed out and the
+         effective stress rises. The magnitude is read off the e-log(sigma')
+         curve (compression index Cc on the virgin line, recompression index Cr
+         on the reload line); its rate is governed by Terzaghi's 1-D theory
+         through the coefficient of consolidation Cv.
+      2. SECONDARY consolidation (creep) - the clay continues to compress at
+         essentially constant effective stress after primary is complete,
+         proportional to the secondary compression index C_alpha and the
+         logarithm of elapsed time.
+
+    The clay layer is divided into n_sublayers; for each sublayer the initial
+    effective overburden sigma'0 and the stress increase delta-sigma' are taken
+    at the sublayer mid-depth. The NC/OC state is set by the preconsolidation
+    pressure sigma'c (None => normally consolidated):
+
+      NC (sigma'c <= sigma'0):
+          Sc = Cc/(1+e0) * H * log10((sigma'0 + d_sigma)/sigma'0)
+      OC, final stress stays below sigma'c:
+          Sc = Cr/(1+e0) * H * log10((sigma'0 + d_sigma)/sigma'0)
+      OC, final stress exceeds sigma'c (recompression + virgin):
+          Sc = Cr/(1+e0) * H * log10(sigma'c/sigma'0)
+             + Cc/(1+e0) * H * log10((sigma'0 + d_sigma)/sigma'c)
+
+    Secondary settlement uses the void ratio at the end of primary
+    ep = e0 - delta_e:
+          Ss = C_alpha/(1+ep) * H * log10(t_service / t_primary)
+
+    where t_primary ("end of primary") is the time to reach a chosen degree of
+    consolidation (default U = 95%) from the Terzaghi time-rate solution.
+
+    Units: lengths/depths ft, stresses psf, unit weight pcf, Cv ft^2/day, time
+    years; settlement reported in inches.
+
+    References (analysis methods, author and year):
+    - One-dimensional consolidation theory, time factor Tv and U(Tv) :
+        Terzaghi, K. (1943), "Theoretical Soil Mechanics", Wiley.
+    - Primary settlement from Cc / Cr on the e-log(sigma') curve :
+        Terzaghi, K. & Peck, R.B. (1967), "Soil Mechanics in Engineering
+        Practice", 2nd ed., Wiley; Das, B.M. (2016), 8th ed.
+    - Secondary compression S = C_alpha/(1+ep)*H*log10(t2/t1) :
+        Buisman, A.S.K. (1936); Mesri, G. & Godlewski, P.M. (1977),
+        "Time- and stress-compressibility interrelationship", JGED, ASCE,
+        103(GT5), pp. 417-430 (C_alpha/Cc ~ 0.04 for inorganic clays).
+    """
+
+    GAMMA_W = 62.4   # unit weight of water (pcf)
+
+    def __init__(self, clay_top_depth, clay_thickness, e0, Cc,
+                 Cr: Optional[float] = None, Calpha: Optional[float] = None,
+                 gamma_clay: float = 110.0, gamma_above: float = 120.0,
+                 sigma_p_psf: Optional[float] = None, gwt_depth: float = 0.0,
+                 delta_sigma: Optional[float] = None,
+                 applied_pressure: Optional[float] = None,
+                 footing_B: Optional[float] = None,
+                 footing_L: Optional[float] = None,
+                 footing_depth: float = 0.0,
+                 Cv: Optional[float] = None, drainage: str = 'double',
+                 service_time_years: float = 50.0,
+                 t_primary_years: Optional[float] = None,
+                 primary_done_U: float = 0.95, n_sublayers: int = 10):
+        """Initialize a clay consolidation settlement calculation.
+
+        Parameters
+        ----------
+        clay_top_depth : float
+            Depth to the top of the clay layer below ground surface (ft).
+        clay_thickness : float
+            Total thickness H of the compressible clay layer (ft).
+        e0 : float
+            Initial (in-situ) void ratio of the clay.
+        Cc : float
+            Compression index (virgin line slope on the e-log sigma' plot).
+        Cr : float, optional
+            Recompression/swell index. Defaults to Cc/6 (typical 1/5-1/10 of Cc).
+        Calpha : float, optional
+            Secondary compression index. Defaults to 0.04*Cc (Mesri & Godlewski).
+        gamma_clay, gamma_above : float
+            Total unit weights of the clay and of the soil above it (pcf).
+        sigma_p_psf : float, optional
+            Preconsolidation pressure (psf). None => normally consolidated.
+        gwt_depth : float
+            Depth to the water table (ft); buoyant unit weight applies below it.
+        delta_sigma : float, optional
+            Uniform applied stress increase (psf) across the clay (e.g. a wide
+            fill). Overrides the footing 2:1 distribution if given.
+        applied_pressure, footing_B, footing_L, footing_depth : float, optional
+            Net footing pressure (psf) and geometry; the stress increase at each
+            sublayer is then computed by the 2:1 (2V:1H) method. footing_L=None
+            with footing_B set is treated as a strip footing.
+        Cv : float, optional
+            Coefficient of consolidation (ft^2/day) for the time-rate solution.
+            Required for time-rate output and for computing t_primary.
+        drainage : str
+            'double' (drains both faces, H_dr = H/2) or 'single' (H_dr = H).
+        service_time_years : float
+            Service life used for the secondary settlement (t2).
+        t_primary_years : float, optional
+            Override for the end-of-primary time t1. If None, computed from Cv
+            and primary_done_U.
+        primary_done_U : float
+            Degree of consolidation defining "end of primary" (default 0.95).
+        n_sublayers : int
+            Number of sublayers the clay is divided into (>= 1).
+        """
+        if clay_thickness <= 0:
+            raise ValueError("clay_thickness must be > 0")
+        if e0 <= 0:
+            raise ValueError("e0 must be > 0")
+        if n_sublayers < 1:
+            raise ValueError("n_sublayers must be >= 1")
+        if delta_sigma is None and applied_pressure is None:
+            raise ValueError("Provide either delta_sigma or applied_pressure "
+                             "with footing geometry.")
+        drainage = drainage.lower()
+        if drainage not in ('double', 'single'):
+            raise ValueError("drainage must be 'double' or 'single'")
+
+        self.clay_top = clay_top_depth
+        self.H = clay_thickness
+        self.e0 = e0
+        self.Cc = Cc
+        self.Cr = Cr if Cr is not None else Cc / 6.0
+        self.Calpha = Calpha if Calpha is not None else 0.04 * Cc
+        self.gamma_clay = gamma_clay
+        self.gamma_above = gamma_above
+        self.sigma_p = sigma_p_psf
+        self.gwt_depth = gwt_depth
+        self.delta_sigma = delta_sigma
+        self.q = applied_pressure
+        self.B = footing_B
+        self.Lf = footing_L
+        self.footing_depth = footing_depth
+        self.Cv = Cv
+        self.drainage = drainage
+        self.t_service = service_time_years
+        self.t_primary_override = t_primary_years
+        self.primary_done_U = primary_done_U
+        self.n_sublayers = n_sublayers
+
+        self.H_dr = self.H / 2.0 if drainage == 'double' else self.H
+
+    # ------------------------------------------------------------------ #
+    # Stress state
+    # ------------------------------------------------------------------ #
+    def _sigma0_at(self, z):
+        """Initial effective vertical stress sigma'0 (psf) at depth z (ft)."""
+        gw = self.gwt_depth
+        sigma = 0.0
+        # soil above the clay
+        top_seg = min(z, self.clay_top)
+        if top_seg > 0:
+            a = min(top_seg, gw)
+            if a > 0:
+                sigma += self.gamma_above * a
+            b = top_seg - max(gw, 0.0)
+            if b > 0:
+                sigma += (self.gamma_above - self.GAMMA_W) * b
+        # clay
+        if z > self.clay_top:
+            seg_top = self.clay_top
+            seg_bot = z
+            a_top, a_bot = seg_top, min(seg_bot, gw)
+            if a_bot > a_top:
+                sigma += self.gamma_clay * (a_bot - a_top)
+            b_top, b_bot = max(seg_top, gw), seg_bot
+            if b_bot > b_top:
+                sigma += (self.gamma_clay - self.GAMMA_W) * (b_bot - b_top)
+        return sigma
+
+    def _delta_sigma_at(self, z):
+        """Applied stress increase delta-sigma' (psf) at depth z (ft)."""
+        if self.delta_sigma is not None:
+            return self.delta_sigma
+        # 2:1 (2V:1H) stress distribution below the footing base
+        zp = z - self.footing_depth
+        if zp <= 0:
+            return self.q
+        if self.Lf is None:           # strip footing (plane strain)
+            return self.q * self.B / (self.B + zp)
+        return self.q * (self.B * self.Lf) / ((self.B + zp) * (self.Lf + zp))
+
+    # ------------------------------------------------------------------ #
+    # Primary consolidation settlement
+    # ------------------------------------------------------------------ #
+    def primary_settlement(self):
+        """Primary consolidation settlement, summed over sublayers."""
+        dz = self.H / self.n_sublayers
+        sublayers = []
+        S_total = 0.0
+        de_weighted = 0.0   # for an average end-of-primary void ratio
+        for i in range(self.n_sublayers):
+            z_mid = self.clay_top + (i + 0.5) * dz
+            s0 = self._sigma0_at(z_mid)
+            d_sig = self._delta_sigma_at(z_mid)
+            sf = s0 + d_sig
+            sigma_c = self.sigma_p if self.sigma_p is not None else s0
+
+            if sigma_c <= s0 * (1.0 + 1e-9):
+                # Normally consolidated (virgin compression only)
+                de = self.Cc * math.log10(sf / s0)
+                state = 'NC'
+            elif sf <= sigma_c:
+                # Overconsolidated, stays on the recompression line
+                de = self.Cr * math.log10(sf / s0)
+                state = 'OC (recompression)'
+            else:
+                # Overconsolidated, recompression then virgin
+                de = (self.Cr * math.log10(sigma_c / s0)
+                      + self.Cc * math.log10(sf / sigma_c))
+                state = 'OC (recompression + virgin)'
+
+            s_layer = de / (1.0 + self.e0) * dz   # settlement of this sublayer (ft)
+            S_total += s_layer
+            de_weighted += de * dz
+            sublayers.append({
+                'z_mid_ft': z_mid, 'dz_ft': dz, 'sigma0_psf': s0,
+                'delta_sigma_psf': d_sig, 'sigma_f_psf': sf,
+                'state': state, 'delta_e': de, 'settlement_ft': s_layer,
+            })
+
+        de_avg = de_weighted / self.H
+        ep = self.e0 - de_avg                     # average void ratio after primary
+        return {
+            'S_primary_ft': S_total,
+            'S_primary_in': S_total * 12.0,
+            'sublayers': sublayers,
+            'delta_e_avg': de_avg,
+            'ep': ep,
+        }
+
+    # ------------------------------------------------------------------ #
+    # Terzaghi time-rate of consolidation
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def time_factor_for_U(U):
+        """Time factor Tv for a degree of consolidation U (0-1) -- Terzaghi (1943)."""
+        U = min(max(U, 0.0), 0.999)
+        if U <= 0.60:
+            return math.pi / 4.0 * U ** 2
+        return 1.781 - 0.933 * math.log10(100.0 * (1.0 - U))
+
+    @staticmethod
+    def U_for_time_factor(Tv):
+        """Degree of consolidation U (0-1) for a time factor Tv -- Terzaghi (1943)."""
+        if Tv <= 0.0:
+            return 0.0
+        if Tv < 0.2827:                # U <= 0.60 branch
+            return math.sqrt(4.0 * Tv / math.pi)
+        U = 1.0 - 10.0 ** ((1.781 - Tv) / 0.933) / 100.0
+        return min(U, 0.999)
+
+    def time_for_U(self, U):
+        """Time (years) to reach degree of consolidation U; needs Cv."""
+        if self.Cv is None or self.Cv <= 0:
+            return None
+        Tv = self.time_factor_for_U(U)
+        t_days = Tv * self.H_dr ** 2 / self.Cv
+        return t_days / 365.25
+
+    def t_primary_years(self):
+        """End-of-primary time t1 (years): override, or from Cv and primary_done_U."""
+        if self.t_primary_override is not None:
+            return self.t_primary_override
+        return self.time_for_U(self.primary_done_U)
+
+    # ------------------------------------------------------------------ #
+    # Secondary consolidation settlement
+    # ------------------------------------------------------------------ #
+    def secondary_settlement(self, t_service=None, ep=None):
+        """Secondary (creep) settlement from end-of-primary to t_service."""
+        t2 = t_service if t_service is not None else self.t_service
+        t1 = self.t_primary_years()
+        if ep is None:
+            ep = self.primary_settlement()['ep']
+        if t1 is None:
+            return {'S_secondary_in': None, 't_primary_years': None,
+                    'note': 'Cv (or t_primary) required for secondary settlement.'}
+        if t2 <= t1:
+            S = 0.0
+        else:
+            S = self.Calpha / (1.0 + ep) * self.H * math.log10(t2 / t1)
+        return {
+            'S_secondary_ft': S, 'S_secondary_in': S * 12.0,
+            't_primary_years': t1, 't_service_years': t2, 'ep': ep,
+        }
+
+    # ------------------------------------------------------------------ #
+    # Orchestration
+    # ------------------------------------------------------------------ #
+    def settlement_vs_time(self, times_years=None):
+        """Combined settlement (in) at each time: U(t)*S_primary + secondary."""
+        if self.Cv is None or self.Cv <= 0:
+            return []
+        prim = self.primary_settlement()
+        t1 = self.t_primary_years()
+        Sp = prim['S_primary_ft']
+        ep = prim['ep']
+        if times_years is None:
+            times_years = (0.1, 1.0, 5.0, 10.0, 25.0, self.t_service)
+        rows = []
+        for t in times_years:
+            Tv = self.Cv * (t * 365.25) / self.H_dr ** 2
+            U = self.U_for_time_factor(Tv)
+            s_prim = U * Sp
+            s_sec = 0.0
+            if t1 is not None and t > t1:
+                s_sec = self.Calpha / (1.0 + ep) * self.H * math.log10(t / t1)
+            rows.append({
+                'time_years': t, 'Tv': Tv, 'U': U,
+                'S_primary_in': s_prim * 12.0,
+                'S_secondary_in': s_sec * 12.0,
+                'S_total_in': (s_prim + s_sec) * 12.0,
+            })
+        return rows
+
+    def calculate(self):
+        """Full result dict: primary, secondary, time-rate, and totals."""
+        prim = self.primary_settlement()
+        sec = self.secondary_settlement(ep=prim['ep'])
+        total_in = prim['S_primary_in'] + (sec.get('S_secondary_in') or 0.0)
+        return {
+            'primary': prim,
+            'secondary': sec,
+            'time_history': self.settlement_vs_time(),
+            'S_primary_in': prim['S_primary_in'],
+            'S_secondary_in': sec.get('S_secondary_in'),
+            'S_total_in': total_in,
+            't_primary_years': sec.get('t_primary_years'),
+            'H_dr_ft': self.H_dr, 'drainage': self.drainage,
+        }
+
+    def print_results(self):
+        r = self.calculate()
+        prim, sec = r['primary'], r['secondary']
+        print("=" * 70)
+        print("CONSOLIDATION SETTLEMENT OF CLAY  (primary + secondary, Imperial)")
+        print("=" * 70)
+        print("\nClay layer & soil state:")
+        print(f"  Depth to clay top:          {self.clay_top:.2f} ft")
+        print(f"  Clay thickness (H):         {self.H:.2f} ft")
+        print(f"  Initial void ratio (e0):    {self.e0:.3f}")
+        print(f"  Cc / Cr / C_alpha:          {self.Cc:.3f} / {self.Cr:.3f} / {self.Calpha:.4f}")
+        state = "NC" if self.sigma_p is None else f"OC (sigma_p = {self.sigma_p:,.0f} psf)"
+        print(f"  Consolidation state:        {state}")
+        gwt = "at surface" if self.gwt_depth == 0 else f"{self.gwt_depth:.1f} ft"
+        print(f"  Groundwater table:          {gwt}")
+        print(f"  Drainage / H_dr:            {self.drainage} / {self.H_dr:.2f} ft")
+
+        print("\nSublayers (mid-depth):")
+        print(f"  {'z(ft)':>7} {'sig0':>9} {'dsig':>9} {'sigf':>9}  {'state':<28} {'S(in)':>8}")
+        for s in prim['sublayers']:
+            print(f"  {s['z_mid_ft']:7.2f} {s['sigma0_psf']:9.0f} "
+                  f"{s['delta_sigma_psf']:9.0f} {s['sigma_f_psf']:9.0f}  "
+                  f"{s['state']:<28} {s['settlement_ft'] * 12.0:8.3f}")
+
+        print("\nResults:")
+        print(f"  PRIMARY settlement:         {prim['S_primary_in']:.3f} in")
+        if sec.get('S_secondary_in') is None:
+            print(f"  SECONDARY settlement:       n/a ({sec.get('note', '')})")
+        else:
+            print(f"  End of primary (t1):        {sec['t_primary_years']:.3f} yr "
+                  f"(U = {self.primary_done_U * 100:.0f}%)")
+            print(f"  SECONDARY (to {sec['t_service_years']:.0f} yr):     "
+                  f"{sec['S_secondary_in']:.3f} in")
+        print(f"  TOTAL settlement:           {r['S_total_in']:.3f} in")
+
+        if r['time_history']:
+            print("\nSettlement vs time:")
+            print(f"  {'t(yr)':>8} {'U':>7} {'S_prim(in)':>12} {'S_sec(in)':>11} "
+                  f"{'S_tot(in)':>11}")
+            for h in r['time_history']:
+                print(f"  {h['time_years']:8.2f} {h['U'] * 100:6.1f}% "
+                      f"{h['S_primary_in']:12.3f} {h['S_secondary_in']:11.3f} "
+                      f"{h['S_total_in']:11.3f}")
+        print("=" * 70)
+
+    def run(self):
+        """Interactive terminal flow for a single clay layer."""
+        print_header("Consolidation Settlement of Clay")
+        try:
+            clay_top = prompt_float("Depth to top of clay (ft) [10]: ", '10')
+            H = prompt_float("Clay thickness H (ft) [20]: ", '20')
+            e0 = prompt_float("Initial void ratio e0 [0.9]: ", '0.9')
+            Cc = prompt_float("Compression index Cc [0.30]: ", '0.30')
+            Cr_in = input("Recompression index Cr [blank = Cc/6]: ").strip()
+            Cr = float(Cr_in) if Cr_in else None
+            Ca_in = input("Secondary index C_alpha [blank = 0.04*Cc]: ").strip()
+            Calpha = float(Ca_in) if Ca_in else None
+            gamma_clay = prompt_float("Clay unit weight (pcf) [110]: ", '110')
+            gamma_above = prompt_float("Unit weight above clay (pcf) [120]: ", '120')
+            gwt = prompt_float("Groundwater depth (ft) [0]: ", '0')
+
+            oc_in = (input("State (n=NC, o=OC) [n]: ").strip().lower() or 'n')
+            sigma_p = None
+            if oc_in.startswith('o'):
+                sigma_p = float(input("Preconsolidation pressure sigma_p (psf): ").strip())
+
+            load_in = (input("Load input (1=uniform d_sigma, 2=footing 2:1) [1]: ").strip() or '1')
+            delta_sigma = applied_pressure = footing_B = footing_L = None
+            footing_depth = 0.0
+            if load_in == '2':
+                applied_pressure = prompt_float("  Net footing pressure q (psf) [2000]: ", '2000')
+                footing_B = prompt_float("  Footing width B (ft) [10]: ", '10')
+                L_in = input("  Footing length L (ft) [blank = strip]: ").strip()
+                footing_L = float(L_in) if L_in else None
+                footing_depth = prompt_float("  Footing depth (ft) [0]: ", '0')
+            else:
+                delta_sigma = prompt_float("  Uniform stress increase d_sigma (psf) [1500]: ", '1500')
+
+            cv_in = input("Coeff. of consolidation Cv (ft^2/day) [blank = skip time-rate]: ").strip()
+            Cv = float(cv_in) if cv_in else None
+            drainage = (input("Drainage (d=double, s=single) [d]: ").strip().lower() or 'd')
+            drainage = 'single' if drainage.startswith('s') else 'double'
+            t_service = prompt_float("Service life for secondary (yr) [50]: ", '50')
+        except ValueError as e:
+            print(f"Error: invalid input ({e})")
+            return
+
+        self.__init__(clay_top_depth=clay_top, clay_thickness=H, e0=e0, Cc=Cc,
+                      Cr=Cr, Calpha=Calpha, gamma_clay=gamma_clay,
+                      gamma_above=gamma_above, sigma_p_psf=sigma_p, gwt_depth=gwt,
+                      delta_sigma=delta_sigma, applied_pressure=applied_pressure,
+                      footing_B=footing_B, footing_L=footing_L,
+                      footing_depth=footing_depth, Cv=Cv, drainage=drainage,
+                      service_time_years=t_service)
+        self.print_results()
 

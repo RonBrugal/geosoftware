@@ -52,8 +52,8 @@ class ConsolidationPanel(BasePanel):
                   minimum=0.0, maximum=10.0, decimals=4, step=0.01),
             Field("drainage", "Drainage", kind="choice",
                   choices=[("Double", "double"), ("Single", "single")]),
-            Field("service_time", "Service life (secondary)", 50.0, "yr",
-                  minimum=1.0, maximum=200.0, step=5.0),
+            Field("service_time", "Service time after loading", 50.0, "yr",
+                  minimum=0.0, maximum=200.0, step=1.0),
             Field("n_sublayers", "Sublayers", 10, "", kind="int",
                   minimum=1, maximum=50, step=1),
         ]
@@ -85,14 +85,7 @@ class ConsolidationPanel(BasePanel):
         state = "NC" if sigma_p is None else f"OC (σ'p={sigma_p:,.0f} psf)"
         lines = [f"Clay {v['clay_thickness']:.0f} ft, {state}, "
                  f"{v['n_sublayers']} sublayers"]
-        lines.append(f"PRIMARY settlement   = {r['S_primary_in']:.3f} in")
-        if r["S_secondary_in"] is None:
-            lines.append("SECONDARY settlement = n/a (supply Cv)")
-        else:
-            lines.append(f"End of primary t1    = {r['t_primary_years']:.3g} yr")
-            lines.append(f"SECONDARY (to {clay.t_service:.0f} yr) = "
-                         f"{r['S_secondary_in']:.3f} in")
-        lines.append(f"TOTAL settlement     = {r['S_total_in']:.3f} in")
+        lines.extend(clay.summary_lines(r))
         return r, lines
 
     def draw(self, ax, v, ctx):

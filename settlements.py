@@ -8,208 +8,167 @@ from typing import List, Optional, Tuple
 
 from cli import print_header, prompt_float, parse_number_list
 from soil_properties import Stratums_and_SoilProps
+from rigid_foundation import RigidFoundationSettlement
 
-__all__ = ["MatFoundationSettlement", "FootingSettlementSand",
+__all__ = ["MatFoundationSettlement", "RigidFoundationSettlement", "FootingSettlementSand",
            "ConsolidationSettlement"]
 
 
 class MatFoundationSettlement:
+    """Centerline response beneath a flexible rectangular mat.
+
+    Depths in ft are measured from grade. For settlement, depths are layer
+    bottoms and E is Young's modulus in ksf for the interval ending there.
+    Compression stops at the last logged depth. Net pressure acts at the base,
+    treated as the surface of an elastic half-space. Results are in ft.
+
+    Settle3 Settlement and Consolidation Theory Manual §3.1, eqs. 12–17:
+    'constrained' converts E to the 1-D modulus M and integrates sigma_z/M.
+    'elastic' includes lateral strains via Boussinesq vertical displacement.
+    Both use the homogeneous half-space influence functions in each layer;
+    stiffness contrasts do not redistribute stress across interfaces.
     """
-    Calculate settlement under a mat foundation using Boussinesq's theory
-    and geotechnical soil parameters.
 
-    References:
-    - Vertical-stress influence factor I_c     : Fadum (1948)
-    - Elastic 1-D layer compression δ = σ·H/E  : elastic compression (Hooke);
-      no single author (TODO: confirm source)
-    """
-
-    def __init__(self, width, length, depth, borings_data):
-        """
-        Initialize the mat foundation settlement calculator.
-
-        Parameters:
-        -----------
-        width : float
-            Width of mat foundation (ft)
-        length : float
-            Length of mat foundation (ft)
-        depth : float
-            Depth of mat foundation below ground surface (ft)
-        borings_data : dict
-            Dictionary with boring_id as key and dict containing 'depth', 'E' and 'n60' lists
-            Example: {'B-1': {'depth': [5, 10, 15], 'n60': [10, 15, 20]}}
-            Example: {'B-1': {'E': [1000, 1500, 2000]}}
-        """
+    def __init__(self, width, length, depth, borings_data, *,
+                 poisson_ratio=0.30, method='constrained'):
+        if not all(math.isfinite(v) and v > 0 for v in (width, length)):
+            raise ValueError("Mat dimensions must be positive and finite.")
+        if not math.isfinite(depth) or depth < 0:
+            raise ValueError("Foundation depth must be nonnegative and finite.")
+        if method not in ('constrained', 'elastic'):
+            raise ValueError("Choose 'constrained' or 'elastic'.")
+        if not 0 <= poisson_ratio <= 0.5 or (poisson_ratio == 0.5 and method == 'constrained'):
+            raise ValueError("Use 0 <= Poisson ratio < 0.5 (0.5 allowed for elastic only).")
         self.width = width
         self.length = length
         self.depth = depth
         self.borings_data = borings_data
+        self.poisson_ratio = poisson_ratio
+        self.method = method
+        self.uniform_load = 2000.0  # net psf
+        self.point_load = 0.0      # lb
+        self.contact = None
 
-        # Storage for loading conditions
-        self.point_load = 0  # lbs
-        self.uniform_load = 2000  # psf
+    def add_point_load(self, p, *, contact_width=None, contact_length=None):
+        """Set additional central force P (lb), optionally on a uniform patch (ft).
 
-    def add_point_load(self, p):
+        An ideal point has finite axial stress only below the loaded plane.
+        For settlement specify both contact dimensions, using the mat dimensions
+        if the additional force is distributed over the entire mat.
         """
-        Add a point load to the center of the mat foundation.
-
-        Parameters:
-        -----------
-        P : float
-            Point load magnitude (lbs)
-        """
+        if not math.isfinite(p) or p < 0:
+            raise ValueError("Force must be nonnegative and finite.")
+        contact = None
+        if contact_width is not None or contact_length is not None:
+            if (contact_width is None or contact_length is None
+                    or not 0 < contact_width <= self.width
+                    or not 0 < contact_length <= self.length):
+                raise ValueError("Specify both contact dimensions within the mat.")
+            contact = (contact_width, contact_length)
+        self.contact = contact
         self.point_load = p
 
     def set_uniform_load(self, q):
-        """
-        Set uniform distributed load on the mat foundation.
-
-        Parameters:
-        -----------
-        q : float
-            Uniform distributed load (psf)
-        """
+        """Set net uniform pressure (psf) over the whole mat."""
+        if not math.isfinite(q):
+            raise ValueError("Pressure must be finite.")
         self.uniform_load = q
 
-    def _boussinesq_total_load(self, q, B, L, z):
-        """
-        Calculate vertical stress at depth z below center of rectangular area
-        with uniform load using influence factor approximation.
+    def _areas(self):
+        yield self.uniform_load, self.width, self.length
+        if self.point_load and self.contact:
+            B, L = self.contact
+            yield self.point_load / (B * L), B, L
 
-        Parameters:
-        -----------
-        q : float
-            Uniform load (psf)
-        B : float
-            Width of loaded area (ft)
-        L : float
-            Length of loaded area (ft)
-        z : float
-            Depth below foundation (ft)
-
-        Returns:
-        --------
-        sigma_z : float
-            Vertical stress at depth z (psf)
-        """
-        if z <= 0:
+    @staticmethod
+    def _rectangle_stress(q, B, L, z):
+        """Integrated Boussinesq stress at center, four identical quadrants."""
+        if z == 0:
             return q
+        a, b = B / 2, L / 2
+        r = math.hypot(a, b, z)
+        angle = math.atan2(a * b, z * r)
+        radial = a * b * z / r * (1 / (a**2 + z**2) + 1 / (b**2 + z**2))
+        return q * (2 / math.pi) * (angle + radial)
 
-        # Simplified influence factor for rectangular loaded area
-        # Using approximate formula for center point
-        m1 = L / B
-        n1 = z / (B / 2)
-        #Influence factor I at center of rectangular area (Fadum's chart approximation) -- Fadum (1948)
+    def _stress_at(self, z):
+        if z < 0:
+            return 0.0
+        stress = sum(self._rectangle_stress(q, B, L, z) for q, B, L in self._areas())
+        if self.point_load and not self.contact:
+            if z == 0:
+                raise ValueError("Point stress is singular at the base. Supply a contact area.")
+            stress += 3 * self.point_load / (2 * math.pi * z**2)
+        return stress
 
-        term1 = (m1 * n1) / (math.sqrt(1 + m1 ** 2 + n1 ** 2) * (1 + n1 ** 2) * (m1 ** 2 + n1 ** 2))
-        term2 = (1 + m1 ** 2 + 2 * n1 ** 2) / ((1 + n1 ** 2) * (m1 ** 2 + n1 ** 2))
-        term3 = math.asin(m1 / (math.sqrt(m1 ** 2 + n1 ** 2) * math.sqrt(1 + n1 ** 2)))
-        I_c = (2 / math.pi) * (term1 * term2 + term3)
-        sigma_z_pl = self.point_load / (self.length * self.width)
-        sigma_z_tot = (q+sigma_z_pl) * I_c
-        return sigma_z_tot
+    def _boring(self, boring_id):
+        if boring_id not in self.borings_data:
+            raise ValueError(f"Boring ID '{boring_id}' not found in borings_data")
+        return self.borings_data[boring_id]
 
     def calculate_stress_under_footing(self, boring_id):
+        """Vertical stress increase (psf) at each requested depth from grade."""
+        return [self._stress_at(d - self.depth) for d in self._boring(boring_id)['depths']]
+
+    def _displacement_factor(self, z, nu):
+        """Return E*w(z) in psf ft for the stress field beneath all rectangles.
+
+        Integrate the point-load displacement kernel (1+nu)/(2*pi) times
+        [2(1-nu)/R + z²/R³] over the plan area. At nu=0 the result is also
+        the integral of vertical stress from z to infinity. Differences at
+        layer boundaries avoid a depth-step approximation to the strain.
         """
-        Calculate stress at all depths.
-
-        Parameters:
-        -----------
-        boring_id : str
-            Boring identifier
-
-        Returns:
-        --------
-        stress_profile : list
-            List of stresses at each sampled depth (psf)
-        """
-        if boring_id not in self.borings_data:
-            raise ValueError(f"Boring ID '{boring_id}' not found in borings_data")
-
-        depths = self.borings_data[boring_id]['depths']
-        stress_profile = []
-
-        for depth in depths:
-            # Adjust depth to account for foundation depth
-            z = depth - self.depth
-
-            if z <= 0:
-                stress_profile.append(0)
-                continue
-
-            # Calculate stress from uniform load
-            sigma_total = self._boussinesq_total_load(
-                self.uniform_load, self.width, self.length, z)
-
-            # Total stress
-            stress_profile.append(sigma_total)
-
-        return stress_profile
+        result = 0.0
+        for q, B, L in self._areas():
+            a, b = B / 2, L / 2
+            angle = math.atan2(a * b, z * math.hypot(a, b, z))
+            edges = (a * math.asinh(b / math.hypot(a, z))
+                     + b * math.asinh(a / math.hypot(b, z)))
+            result += q * (2 * (1 - nu) * edges - (1 - 2 * nu) * z * angle)
+        return 2 * (1 + nu) / math.pi * result
 
     def calculate_settlement(self, boring_id):
-        """
-        Calculate immediate settlement.
-
-        Parameters:
-        -----------
-        boring_id : str
-            Boring identifier
-        Returns:
-        --------
-        settlement_profile : list
-            List of tuples (depth, stress, n60, E, settlement) for each layer
-        """
-        if boring_id not in self.borings_data:
-            raise ValueError(f"Boring ID '{boring_id}' not found in borings_data")
-        depths = self.borings_data[boring_id]['depths']
-        n60_values = self.borings_data[boring_id]['n60_values']
-        E_values = self.borings_data[boring_id]['E']
-        stress_profile = self.calculate_stress_under_footing(boring_id)
-
-        settlement_profile = []
-
-        for i, (depth, stress, n60, E) in enumerate(zip(depths, stress_profile, n60_values, E_values)):
-
-            # Determine layer thickness (distance to next depth or assumed increment)
-            if i < len(depths) - 1:
-                layer_thickness = depths[i + 1] - depth
-            else:
-                layer_thickness = 5  # Assume 5 ft for last layer
-
-            # Elastic compression of the layer: delta = sigma * H / E.
-            # Elastic 1-D compression (Hooke); no single author (TODO: confirm source).
-            # stress (psf) * thickness (ft) / (E ksf -> psf) gives feet directly,
-            # matching get_total_settlement's documented (ft) result.
-            settlement = (stress * layer_thickness) / (E * 1000)
-
-            settlement_profile.append({
-                'depth': depth,
-                'stress': stress,
-                'n60': n60,
-                'E': E,
-                'settlement': settlement
-            })
-
-        return settlement_profile
+        """Return contributions (ft) for logged intervals below the base."""
+        data = self._boring(boring_id)
+        depths, moduli = data['depths'], data['E']
+        n60 = data.get('n60_values', [None] * len(depths))
+        if not depths or len(moduli) != len(depths) or len(n60) != len(depths):
+            raise ValueError("Supply one E and, if provided, one N60 per depth.")
+        if self.point_load and not self.contact:
+            raise ValueError("Point displacement is singular. Supply a finite contact area.")
+        nu = self.poisson_ratio
+        constrained = self.method == 'constrained'
+        kernel_nu = 0.0 if constrained else nu
+        # M/E for isotropic uniaxial strain. The elastic kernel already
+        # includes Poisson effects and uses Young's modulus directly.
+        multiplier = (1 - nu) / ((1 + nu) * (1 - 2 * nu)) if constrained else 1.0
+        top_factor = self._displacement_factor(0.0, kernel_nu)
+        profile = []
+        previous = 0.0
+        for i, (bottom, E, n) in enumerate(zip(depths, moduli, n60)):
+            if not math.isfinite(bottom) or bottom < 0 or (i and bottom <= previous):
+                raise ValueError("Depths must be finite, nonnegative and strictly increasing.")
+            top = max(previous, self.depth)
+            previous = bottom
+            if bottom <= self.depth:
+                continue
+            if E is None or not math.isfinite(E) or E <= 0:
+                raise ValueError(f"Positive finite Young's modulus required at {bottom:g} ft.")
+            z = bottom - self.depth
+            bottom_factor = self._displacement_factor(z, kernel_nu)
+            settlement = (top_factor - bottom_factor) / (1000 * E * multiplier)
+            profile.append(dict(top_depth=top, depth=bottom, thickness=bottom - top,
+                                stress=self._stress_at(z), n60=n, E=E,
+                                settlement=settlement))
+            top_factor = bottom_factor
+        if not profile:
+            raise ValueError("Extend the boring below the mat base.")
+        return profile
 
     def get_total_settlement(self, boring_id):
-        """
-        Get total settlement by summing all layers.
+        """Center settlement (ft) relative to the bottom of the logged profile."""
+        return math.fsum(row['settlement'] for row in self.calculate_settlement(boring_id))
 
-        Parameters:
-        -----------
-        boring_id : str
-            Boring identifier
-
-        Returns:
-        --------
-        total_settlement : float
-            Total immediate settlement (ft)
-        """
-        settlement_profile = self.calculate_settlement(boring_id)
-        total_settlement = sum(layer['settlement'] for layer in settlement_profile)
-        return total_settlement
 
 class FootingSettlementSand:
     """
@@ -793,7 +752,7 @@ class ConsolidationSettlement:
         drainage : str
             'double' (drains both faces, H_dr = H/2) or 'single' (H_dr = H).
         service_time_years : float
-            Service life used for the secondary settlement (t2).
+            Time after loading for primary and secondary settlement (t2).
         t_primary_years : float, optional
             Override for the end-of-primary time t1. If None, computed from Cv
             and primary_done_U.
@@ -811,6 +770,14 @@ class ConsolidationSettlement:
         if delta_sigma is None and applied_pressure is None:
             raise ValueError("Provide either delta_sigma or applied_pressure "
                              "with footing geometry.")
+        if not math.isfinite(service_time_years) or service_time_years < 0:
+            raise ValueError("Service time must be finite and nonnegative.")
+        if Cv is not None and (not math.isfinite(Cv) or Cv < 0):
+            raise ValueError("Cv must be finite and nonnegative.")
+        if t_primary_years is not None and (not math.isfinite(t_primary_years) or t_primary_years <= 0):
+            raise ValueError("Creep start time must be finite and positive.")
+        if not 0 < primary_done_U < 1:
+            raise ValueError("primary_done_U must lie between 0 and 1.")
         drainage = drainage.lower()
         if drainage not in ('double', 'single'):
             raise ValueError("drainage must be 'double' or 'single'")
@@ -934,7 +901,9 @@ class ConsolidationSettlement:
     @staticmethod
     def time_factor_for_U(U):
         """Time factor Tv for a degree of consolidation U (0-1) -- Terzaghi (1943)."""
-        U = min(max(U, 0.0), 0.999)
+        if U >= 1.0:
+            return math.inf
+        U = max(U, 0.0)
         if U <= 0.60:
             return math.pi / 4.0 * U ** 2
         return 1.781 - 0.933 * math.log10(100.0 * (1.0 - U))
@@ -947,7 +916,7 @@ class ConsolidationSettlement:
         if Tv < 0.2827:                # U <= 0.60 branch
             return math.sqrt(4.0 * Tv / math.pi)
         U = 1.0 - 10.0 ** ((1.781 - Tv) / 0.933) / 100.0
-        return min(U, 0.999)
+        return min(U, 1.0)
 
     def time_for_U(self, U):
         """Time (years) to reach degree of consolidation U; needs Cv."""
@@ -987,51 +956,78 @@ class ConsolidationSettlement:
     # ------------------------------------------------------------------ #
     # Orchestration
     # ------------------------------------------------------------------ #
-    def settlement_vs_time(self, times_years=None):
-        """Combined settlement (in) at each time: U(t)*S_primary + secondary."""
-        if self.Cv is None or self.Cv <= 0:
+    def _history(self, prim, times_years):
+        if not self.Cv:
             return []
-        prim = self.primary_settlement()
-        t1 = self.t_primary_years()
-        Sp = prim['S_primary_ft']
-        ep = prim['ep']
         if times_years is None:
-            times_years = (0.1, 1.0, 5.0, 10.0, 25.0, self.t_service)
+            times_years = [t for t in (0.1, 1.0, 5.0, 10.0, 25.0) if t < self.t_service]
+            times_years.append(self.t_service)
         rows = []
         for t in times_years:
+            if not math.isfinite(t) or t < 0:
+                raise ValueError("History times must be finite and nonnegative.")
             Tv = self.Cv * (t * 365.25) / self.H_dr ** 2
             U = self.U_for_time_factor(Tv)
-            s_prim = U * Sp
-            s_sec = 0.0
-            if t1 is not None and t > t1:
-                s_sec = self.Calpha / (1.0 + ep) * self.H * math.log10(t / t1)
+            primary_in = U * prim['S_primary_in']
+            secondary_in = self.secondary_settlement(t, prim['ep'])['S_secondary_in']
             rows.append({
                 'time_years': t, 'Tv': Tv, 'U': U,
-                'S_primary_in': s_prim * 12.0,
-                'S_secondary_in': s_sec * 12.0,
-                'S_total_in': (s_prim + s_sec) * 12.0,
+                'S_primary_in': primary_in,
+                'S_secondary_in': secondary_in,
+                'S_total_in': primary_in + secondary_in,
             })
         return rows
 
+    def settlement_vs_time(self, times_years=None):
+        """Settlement in inches. Default history ends at the requested service time."""
+        return self._history(self.primary_settlement(), times_years)
+
     def calculate(self):
-        """Full result dict: primary, secondary, time-rate, and totals."""
+        """Keep S_primary_in as ultimate. S_total_in is the service-time total.
+
+        Without Cv the degree of consolidation and service total are unknown,
+        even if an explicit creep start time allows secondary settlement alone.
+        """
         prim = self.primary_settlement()
         sec = self.secondary_settlement(ep=prim['ep'])
-        total_in = prim['S_primary_in'] + (sec.get('S_secondary_in') or 0.0)
+        history = self._history(prim, None)
+        service = history[-1] if history else {}
         return {
             'primary': prim,
             'secondary': sec,
-            'time_history': self.settlement_vs_time(),
+            'time_history': history,
+            'service_time_years': self.t_service,
+            'U_service': service.get('U'),
             'S_primary_in': prim['S_primary_in'],
-            'S_secondary_in': sec.get('S_secondary_in'),
-            'S_total_in': total_in,
-            't_primary_years': sec.get('t_primary_years'),
+            'S_primary_ultimate_in': prim['S_primary_in'],
+            'S_primary_service_in': service.get('S_primary_in'),
+            'S_secondary_in': sec['S_secondary_in'],
+            'S_total_in': service.get('S_total_in'),
+            't_primary_years': sec['t_primary_years'],
             'H_dr_ft': self.H_dr, 'drainage': self.drainage,
         }
 
+    @staticmethod
+    def summary_lines(result):
+        """Shared service-time labels for the CLI and desktop panel."""
+        lines = [f"Ultimate primary = {result['S_primary_ultimate_in']:.3f} in"]
+        if result['t_primary_years'] is not None:
+            lines.append(f"Creep starts at {result['t_primary_years']:.4g} yr")
+        lines.append(f"At {result['service_time_years']:g} yr:")
+        if result['U_service'] is not None:
+            lines.append(f"  Primary = {result['S_primary_service_in']:.3f} in "
+                         f"(U = {result['U_service']:.2%})")
+        if result['S_secondary_in'] is not None:
+            lines.append(f"  Secondary = {result['S_secondary_in']:.3f} in")
+        if result['S_total_in'] is None:
+            lines.append("  Service total unavailable (supply Cv)")
+        else:
+            lines.append(f"  Service total = {result['S_total_in']:.3f} in")
+        return lines
+
     def print_results(self):
         r = self.calculate()
-        prim, sec = r['primary'], r['secondary']
+        prim = r['primary']
         print("=" * 70)
         print("CONSOLIDATION SETTLEMENT OF CLAY  (primary + secondary, Imperial)")
         print("=" * 70)
@@ -1046,7 +1042,7 @@ class ConsolidationSettlement:
         print(f"  Groundwater table:          {gwt}")
         print(f"  Drainage / H_dr:            {self.drainage} / {self.H_dr:.2f} ft")
 
-        print("\nSublayers (mid-depth):")
+        print("\nUltimate primary by sublayer (mid-depth):")
         print(f"  {'z(ft)':>7} {'sig0':>9} {'dsig':>9} {'sigf':>9}  {'state':<28} {'S(in)':>8}")
         for s in prim['sublayers']:
             print(f"  {s['z_mid_ft']:7.2f} {s['sigma0_psf']:9.0f} "
@@ -1054,15 +1050,8 @@ class ConsolidationSettlement:
                   f"{s['state']:<28} {s['settlement_ft'] * 12.0:8.3f}")
 
         print("\nResults:")
-        print(f"  PRIMARY settlement:         {prim['S_primary_in']:.3f} in")
-        if sec.get('S_secondary_in') is None:
-            print(f"  SECONDARY settlement:       n/a ({sec.get('note', '')})")
-        else:
-            print(f"  End of primary (t1):        {sec['t_primary_years']:.3f} yr "
-                  f"(U = {self.primary_done_U * 100:.0f}%)")
-            print(f"  SECONDARY (to {sec['t_service_years']:.0f} yr):     "
-                  f"{sec['S_secondary_in']:.3f} in")
-        print(f"  TOTAL settlement:           {r['S_total_in']:.3f} in")
+        for line in self.summary_lines(r):
+            print("  " + line)
 
         if r['time_history']:
             print("\nSettlement vs time:")
@@ -1111,7 +1100,7 @@ class ConsolidationSettlement:
             Cv = float(cv_in) if cv_in else None
             drainage = (input("Drainage (d=double, s=single) [d]: ").strip().lower() or 'd')
             drainage = 'single' if drainage.startswith('s') else 'double'
-            t_service = prompt_float("Service life for secondary (yr) [50]: ", '50')
+            t_service = prompt_float("Service time after loading (yr) [50]: ", '50')
         except ValueError as e:
             print(f"Error: invalid input ({e})")
             return

@@ -449,9 +449,9 @@ def draw_settlement(ax, profile, total_ft):
                 transform=ax.transAxes)
         return
 
-    depths = [p["depth"] for p in profile]
+    depths = [profile[0]["top_depth"]] + [p["depth"] for p in profile]
     per_layer_in = [p["settlement"] * 12.0 for p in profile]  # ft -> in
-    cum_in = []
+    cum_in = [0.0]
     running = 0.0
     for s in per_layer_in:
         running += s
@@ -474,6 +474,35 @@ def draw_settlement(ax, profile, total_ft):
     ax.set_title("Mat foundation — immediate (elastic) settlement")
     ax.grid(True, ls=":", alpha=0.4)
     ax.legend(loc="lower left", fontsize=9)
+
+
+def draw_rigid_settlement(ax, footing, result):
+    """Transverse section through the center. Downward movement is positive."""
+    span = footing.span_ft
+    # Concentrate samples near the edge where the surface slope is steep.
+    edge = span / 2
+    right = edge + span * np.linspace(0, 1, 101)**2
+    x = np.r_[-right[::-1], right]
+    w = result["settlement_in"]
+    y = w * footing.surface_ratios(x)
+    ax.axhline(0, color="#738496", ls="--", lw=1, label="Initial surface")
+    ax.fill_between(x, 0, y, color="#e5f0f5")
+    ax.plot(x, y, color="#25728a", lw=2, label="Soil surface")
+    ax.plot([-edge, edge], [w, w], color="#173451", lw=6, solid_capstyle="butt",
+            label="Rigid base")
+    for side in (-edge, edge):
+        ax.plot([side, side], [0, w], color="#738496", ls=":", lw=1)
+    ax.annotate(f"{w:.4g} in", (0, w), xytext=(0, -17), textcoords="offset points",
+                ha="center", color="#173451", weight="bold")
+    scale = w or 1
+    ax.set_ylim(scale * 1.23, -scale * 0.08)
+    ax.set_xlim(x[0], x[-1])
+    ax.set_xlabel("Distance from center along short axis (ft)" if footing.radius_ft is None
+                  else "Distance from center along diameter (ft)")
+    ax.set_ylabel("Downward movement (in)")
+    ax.set_title("Rigid footing — surface settlement")
+    ax.legend(loc="upper center", ncol=3, fontsize=8)
+    ax.grid(axis="y", ls=":", alpha=0.4)
 
 
 def draw_liquefaction(ax, result, fs_cap=3.0):
@@ -717,8 +746,7 @@ def draw_lateral_pile(ax, result):
 def draw_consolidation(ax, result):
     """Clay consolidation settlement vs log-time: primary, secondary, total.
 
-    Falls back to a primary/secondary/total bar chart when no time history is
-    available (no Cv supplied).
+    Shows only the ultimate primary bar when no time history is available.
 
     Args:
         ax: matplotlib Axes.
@@ -727,15 +755,9 @@ def draw_consolidation(ax, result):
     hist = result.get("time_history") or []
 
     if not hist:
-        # No time-rate data: simple magnitude bar chart.
-        prim = result["S_primary_in"]
-        sec = result.get("S_secondary_in") or 0.0
-        labels = ["Primary", "Secondary", "Total"]
-        vals = [prim, sec, result["S_total_in"]]
-        colors = ["steelblue", "darkorange", "firebrick"]
-        ax.bar(labels, vals, color=colors, zorder=3)
-        for i, v in enumerate(vals):
-            ax.text(i, v, f" {v:.2f}", ha="center", va="bottom", fontsize=9)
+        prim = result["S_primary_ultimate_in"]
+        ax.bar(["Ultimate primary"], [prim], color="steelblue", zorder=3)
+        ax.text(0, prim, f"{prim:.2f}", ha="center", va="bottom", fontsize=9)
         ax.set_ylabel("settlement (in)")
         ax.set_title("Consolidation settlement (no time-rate; supply Cv)")
         ax.grid(True, axis="y", ls=":", alpha=0.4)
@@ -754,21 +776,23 @@ def draw_consolidation(ax, result):
             label="Total")
 
     t1 = result.get("t_primary_years")
-    if t1:
+    if t1 and t1 <= t[-1]:
         ax.axvline(t1, color="gray", ls="--", lw=1.2)
         ax.text(t1, ax.get_ylim()[0], f" end of primary\n t1 = {t1:.2g} yr",
                 color="gray", fontsize=8, va="bottom")
 
-    ax.set_xscale("log")
+    if t[0] > 0:
+        ax.set_xscale("log")
     ax.invert_yaxis()  # settlement grows downward
-    ax.set_xlabel("time since loading (years, log scale)")
+    ax.set_xlabel("time since loading (years)")
     ax.set_ylabel("settlement (in)")
     ax.set_title("Clay consolidation — settlement vs time")
     ax.legend(loc="upper right", fontsize=9)
     ax.grid(True, which="both", ls=":", alpha=0.4)
-    info = (f"S_primary  = {result['S_primary_in']:.2f} in\n"
-            f"S_secondary= {result.get('S_secondary_in') or 0.0:.2f} in\n"
-            f"S_total    = {result['S_total_in']:.2f} in")
+    info = (f"At {result['service_time_years']:g} yr\n"
+            f"Primary   = {result['S_primary_service_in']:.2f} in\n"
+            f"Secondary = {result['S_secondary_in']:.2f} in\n"
+            f"Total     = {result['S_total_in']:.2f} in")
     ax.text(0.012, 0.02, info, transform=ax.transAxes, fontsize=9, va="bottom",
             ha="left", family="monospace",
             bbox=dict(boxstyle="round,pad=0.5", facecolor="lightyellow",

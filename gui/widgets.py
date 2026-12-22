@@ -71,6 +71,13 @@ class FormBuilder(QtWidgets.QWidget):
         sb.setValue(float(f.default))
         return sb
 
+    def set_row_visible(self, key, visible):
+        """Show or hide a field and its label, preserving the input value."""
+        self.layout().setRowVisible(self._editors[key][1], visible)
+
+    def on_choice_changed(self, key, callback):
+        self._editors[key][1].currentIndexChanged.connect(lambda *_: callback())
+
     def values(self):
         out = {}
         for key, (f, editor) in self._editors.items():

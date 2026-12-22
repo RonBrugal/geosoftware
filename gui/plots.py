@@ -623,71 +623,52 @@ def draw_pile_capacity(ax, result):
         result: dict from PileGeotechnicalCapacity.calculate_capacity(), whose
             'skin_friction' carries per-layer rows and 'end_bearing' the tip data.
     """
+    if "transfer" in result:
+        t = result["transfer"]
+        fig = ax.figure
+        fig.clear()
+        left, right = fig.subplots(1, 2, sharey=True)
+        left.plot([f/1000 for f in t["force"]], t["depth"], color="teal")
+        right.plot([u*12 for u in t["displacement"]], t["depth"], color="darkorange")
+        left.set_ylabel("Depth (ft)")
+        left.invert_yaxis()
+        left.set_xlabel("Internal compression (kip)")
+        right.set_xlabel("Downward displacement (in)")
+        for panel in (left,right):
+            panel.grid(alpha=.3)
+        return
+    if "plates" in result:
+        plates = result["plates"]
+        for row in plates:
+            z = row["depth"]
+            ax.barh(z, row["compression"]/1000, height=.3, color="teal")
+            ax.barh(z, -row["uplift"]/1000, height=.3, color="darkorange")
+        ax.axvline(0, color="black", lw=.8)
+        ax.set_yticks([row["depth"] for row in plates])
+        ax.invert_yaxis()
+        ax.set_title("Governing plate or interplate cylinder force")
+        ax.set_xlabel("Uplift (−) and compression (+), kip")
+        ax.set_ylabel("Helix depth (ft)")
+        return
     rows = result["skin_friction"]["layers"]
     if not rows:
-        ax.text(0.5, 0.5, "No embedded layers", ha="center", va="center",
-                transform=ax.transAxes)
         return
-
     L = rows[-1]["bot"]
-    half = max(L * 0.10, 1.0)            # half-width of the pile glyph (drawing only)
-    x_view = max(L * 0.45, 4.0)
-    KIP = 1000.0
-
-    # Soil block + ground line + hatched surface
-    ax.fill_between([-x_view, x_view], [0, 0], [-1.15 * L, -1.15 * L],
-                    color="navajowhite", alpha=0.5, zorder=0)
-    ax.axhline(0.0, color="saddlebrown", lw=1.5, zorder=2)
-
-    # Layer interfaces along the shaft
-    for ly in rows:
-        ax.axhline(-ly["bot"], color="burlywood", lw=0.8, ls=":", zorder=1)
-        ax.text(-x_view * 0.98, -0.5 * (ly["top"] + ly["bot"]),
-                ly["method"].split()[0], color="sienna", fontsize=8,
-                va="center", ha="left")
-
-    # Pile shaft
-    ax.add_patch(Rectangle((-half, -L), 2 * half, L, facecolor="lightgray",
-                           edgecolor="black", lw=1.6, zorder=4))
-
-    # Skin-friction arrows (both flanks), sized by per-layer Q share
-    qmax = max((ly["Q"] for ly in rows), default=1.0) or 1.0
-    for ly in rows:
-        z = -0.5 * (ly["top"] + ly["bot"])
-        frac = 0.4 + 0.6 * (ly["Q"] / qmax)
-        for sign in (-1, 1):
-            x0 = sign * half
-            ax.annotate("", xy=(x0, z + 0.06 * L * frac),
-                        xytext=(x0, z - 0.06 * L * frac),
-                        arrowprops=dict(arrowstyle="->", color="seagreen", lw=1.4))
-
-    # End-bearing arrow at the tip
-    ax.annotate("", xy=(0, -L - 0.12 * L), xytext=(0, -L),
-                arrowprops=dict(arrowstyle="->", color="firebrick", lw=2.2))
-
-    # Groundwater table
-    info_lines = []
-    info_lines.append(f"Q_s = {result['Q_s'] / KIP:,.1f} kip")
-    info_lines.append(f"Q_p = {result['Q_p'] / KIP:,.1f} kip")
-    info_lines.append(f"W   = {result['W'] / KIP:,.1f} kip")
-    info_lines.append("")
-    info_lines.append(f"Q_allow (comp) = {result['Q_allow_comp'] / KIP:,.1f} kip")
-    info_lines.append(f"Q_allow (tens) = {result['Q_allow_tension'] / KIP:,.1f} kip")
-    info_lines.append(f"FS = {result['fs']:g}")
-    ax.text(0.012, 0.015, "\n".join(info_lines), transform=ax.transAxes,
-            fontsize=9, va="bottom", ha="left", family="monospace",
-            bbox=dict(boxstyle="round,pad=0.5", facecolor="lightyellow",
-                      edgecolor="goldenrod"))
-
-    ax.text(half * 1.4, -L, " Q_p", color="firebrick", va="center", fontsize=9)
-    ax.text(half * 1.4, -0.4 * L, " Q_s", color="seagreen", va="center", fontsize=9)
-
-    ax.set_xlim(-x_view, x_view)
-    ax.set_ylim(-1.2 * L, 0.12 * L)
-    ax.set_xlabel("x (ft)")
-    ax.set_ylabel("depth below ground (ft)")
-    ax.set_title("Single pile — axial geotechnical capacity")
-    ax.grid(True, ls=":", alpha=0.3)
+    # Plot the signed unit resistance so thin sublayers and drag remain legible.
+    for row in rows:
+        a,b = row["top"],row["bot"]
+        color="firebrick" if row["f_s"]<0 else "teal"
+        ax.barh((a+b)/2, row["f_s"]/1000, height=b-a, color=color, edgecolor="white", linewidth=.6)
+    ax.axvline(0,color="black",lw=.9)
+    gw=result.get("gwt_depth")
+    if gw is not None and gw <= L:
+        ax.axhline(gw,color="royalblue",ls="--",label="Groundwater")
+        ax.legend()
+    ax.set_ylim(L*1.03,-.03*L)
+    ax.set_xlabel("Unit shaft resistance (ksf)  •  Negative values indicate drag")
+    ax.set_ylabel("Depth below grade (ft)")
+    ax.set_title(f"Axial resistance • {result['stage']}   |   Toe {result['Q_p']/1000:,.1f} kip")
+    ax.grid(axis="x",alpha=.3)
 
 
 def draw_lateral_pile(ax, result):

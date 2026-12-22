@@ -1,0 +1,20 @@
+{
+  "pile_diameter": 3.9370078740157473,
+  "embedded_length": 73.16272965879264,
+  "pile_type": "drilled",
+  "layers": [
+    {
+      "thickness": 73.16272965879264,
+      "gamma": 140.0493677938115,
+      "phi": 27,
+      "c": 0.0,
+      "loss": 0,
+      "kind": "rock",
+      "ucs": 41770.86846630026,
+      "rqd": 60,
+      "closed_joints": true
+    }
+  ],
+  "gwt_depth": 6.561679790026246,
+  "method": "ks_delta"
+}

@@ -1,0 +1,27 @@
+{
+  "pile_diameter": 1,
+  "embedded_length": 50,
+  "shape": "square",
+  "layers": [
+    {
+      "thickness": 25,
+      "gamma": 120,
+      "phi": 33,
+      "c": 0,
+      "loss": 0.1,
+      "phi_tip": 38
+    },
+    {
+      "thickness": 25,
+      "gamma": 110,
+      "phi": 0,
+      "c": 2800,
+      "loss": 0.4
+    }
+  ],
+  "stage": "ultimate",
+  "method": "nordlund",
+  "gwt_depth": 0,
+  "local_scour": 5,
+  "adhesion": "sand_over_clay"
+}

@@ -1,399 +1,714 @@
-"""Axial geotechnical capacity of single piles (alpha/beta methods, Imperial).
+"""Single axial pile capacity. Inputs in ft, pcf, degrees and psf. Forces in lb.
 
-Computes the ultimate and allowable axial capacity of a single driven or
-drilled/bored pile in a layered soil profile, in both compression and tension
-(uplift). The pile is "marched" down its embedded length, summing skin friction
-contributed by every layer it crosses and adding end (point) bearing at the tip:
-
-    Compression:  Q_ult = Q_s + Q_p - W_pile      ->  Q_allow = Q_ult / FS
-    Tension:      Q_up  = Q_s + W_pile            ->  Q_allow = Q_up  / FS
-
-Skin friction is the sum of an alpha-method (cohesive) and a beta/K-method
-(cohesionless) contribution per layer:
-
-    f_s = alpha * c  +  K * sigma_v' * tan(delta)
-
-and end bearing follows the soil behavior of the tip layer:
-
-    cohesionless:  q_p = sigma_v' * Nq*   (capped by Meyerhof's limiting value)
-    cohesive:      q_p = Nc* * c_u        (Nc* = 9)
-
-Units (Imperial, consistent with bearing_capacity.py / slope_stability.py):
-    lengths     ft
-    diameters   ft
-    stresses    psf  (cohesion c and undrained strength c_u are in psf)
-    unit weight pcf
-    forces      reported in kips (1 kip = 1000 lb)
-
-References (analysis methods, author and year):
-- alpha-method skin friction f_s = alpha*c_u :
-    Tomlinson, M.J. (1957), "The adhesion of piles driven in clay soils", Proc.
-    4th ICSMFE, Vol. 2, pp. 66-71; with the alpha-vs-c_u correlation of API RP
-    2A-WSD (2000), 21st ed.
-- beta/K-method skin friction f_s = K*sigma_v'*tan(delta) :
-    Burland, J.B. (1973), "Shaft friction of piles in clay - a simple
-    fundamental approach", Ground Engineering, 6(3), pp. 30-42.
-- Earth-pressure coefficient K (driven vs drilled) and delta/phi interface ratio :
-    Meyerhof, G.G. (1976), "Bearing capacity and settlement of pile foundations"
-    (11th Terzaghi Lecture), J. Geotech. Eng. Div., ASCE, 102(GT3), pp. 197-228;
-    summarized in Das, B.M. (2016), "Principles of Foundation Engineering", 8th ed.
-- Point-bearing factor Nq* and limiting unit end bearing q_l = 0.5*pa*Nq**tan(phi) :
-    Meyerhof, G.G. (1976), as above.
-- Point bearing in clay q_p = Nc**c_u with Nc* = 9 :
-    Skempton, A.W. (1951), "The bearing capacity of clays", Proc. Building
-    Research Congress, Vol. 1, pp. 180-189.
-
-Simplifications (documented, not applied): the critical-depth limit on sigma_v'
-and a limiting unit skin friction are NOT imposed; only the Meyerhof limiting
-unit end bearing is applied. Mixed c-phi layers contribute both an alpha*c and a
-K*sigma_v'*tan(delta) term.
+See PILE_CAPACITY.md for soil definitions, stage conventions, input examples,
+method domains and source manuals. This module does not check structural strength.
 """
+
 import math
-from typing import List, Optional
+from bisect import bisect_right
+from math import pi, radians, sin, tan
 
 from cli import print_header, prompt_float
-from soil_properties import Stratums_and_SoilProps
+from pile_methods import (
+    aashto_shaft,
+    aashto_toe,
+    bearing_factor,
+    checked,
+    interpolate,
+    nordlund_shaft,
+    nordlund_toe,
+    peck,
+    rock_shaft,
+    rock_toe,
+    tomlinson,
+)
 
 __all__ = ["PileGeotechnicalCapacity"]
 
 
 class PileGeotechnicalCapacity:
-    """Single-pile axial capacity by the alpha (clay) / beta-K (sand) methods."""
+    """Layer depths measured down from grade. L is toe depth below grade."""
 
-    GAMMA_W = 62.4          # unit weight of water (pcf)
-    PA = 2116.0             # atmospheric pressure (psf) for Meyerhof's q_l limit
-    NC_STAR = 9.0           # point-bearing factor for clay (Skempton 1951)
-    GAMMA_CONCRETE = 150.0  # pile self-weight unit weight (pcf)
-    COHESIVE_PHI = 1.0      # phi below this (deg) => treat layer as cohesive (clay)
-
-    # Default earth-pressure coefficient K by installation type. Driven displacement
-    # piles densify and laterally stress the soil (K ~ 1.0-1.8); drilled/bored piles
-    # relax it toward at-rest K0 = 1 - sin(phi). These are conservative defaults and
-    # are overridable via the K argument.
+    GAMMA_W = 62.4
+    PA = 2116.0
+    NC_STAR = 9.0
+    GAMMA_CONCRETE = 150.0
     K_DRIVEN = 1.0
+    COHESIVE_PHI = 1.0
 
-    def __init__(self, pile_diameter, embedded_length,
-                 layers: Optional[List[dict]] = None,
-                 pile_type: str = 'driven', shape: str = 'circular',
-                 gamma: float = 120.0, phi: float = 30.0, cohesion: float = 0.0,
-                 gamma_sat: Optional[float] = None, gwt_depth: Optional[float] = None,
-                 K: Optional[float] = None, delta_ratio: float = 0.8,
-                 alpha: Optional[float] = None, Nq_star: Optional[float] = None,
-                 fs: float = 3.0):
-        """Initialize a single-pile axial capacity check.
+    def __init__(
+        self,
+        pile_diameter,
+        embedded_length,
+        layers=None,
+        pile_type="driven",
+        shape="circular",
+        gamma=120.0,
+        phi=30.0,
+        cohesion=0.0,
+        gamma_sat=None,
+        gwt_depth=None,
+        K=None,
+        delta_ratio=None,
+        alpha=None,
+        Nq_star=None,
+        fs=3.0,
+        *,
+        method="classic",
+        stage="ultimate",
+        head_depth=0.0,
+        long_scour=0.0,
+        local_scour=0.0,
+        soft_depth=0.0,
+        drag_depth=0.0,
+        tip_side="below",
+        wall_thickness=None,
+        steel_area=None,
+        flange_width=None,
+        pile_gamma=None,
+        plug="auto",
+        uplift_ratio=1.0,
+        ks_ratio=1.0,
+        adhesion="general",
+        spt=None,
+        concrete_fc=None,
+        shaft_limit=None,
+        toe_limit=None,
+        helices=None,
+        helical_adhesion=True,
+        height_factor=2.0,
+        extend=True,
+    ):
+        self.warnings = []
+        self.D = checked(pile_diameter, "diameter", positive=True)
+        self.L = checked(embedded_length, "toe depth", positive=True)
+        self.head = checked(head_depth, "head depth")
+        if self.head >= self.L:
+            raise ValueError("Pile head must be above the toe")
+        self.shape, self.pile_type = shape.lower(), pile_type.lower()
+        self.method, self.stage = method, stage
+        if self.pile_type not in ("driven", "drilled", "bored"):
+            raise ValueError("Invalid installation type")
+        if method not in ("classic", "nordlund", "ks_delta", "aashto"):
+            raise ValueError("Unknown capacity method")
+        if stage not in ("ultimate", "restrike", "driving"):
+            raise ValueError("Unknown stage")
+        if self.pile_type != "driven" and (method == "nordlund" or stage != "ultimate"):
+            raise ValueError("Nordlund and driving stages require driven installation")
+        if self.pile_type == "driven" and method in ("ks_delta", "aashto"):
+            raise ValueError("Select drilled/bored installation for this method")
+        if tip_side not in ("above", "below"):
+            raise ValueError("Choose above or below for the toe at an interface")
+        self.tip_side = tip_side
+        self.fs = checked(fs, "safety factor", positive=True)
+        self.gwt_depth = None if gwt_depth is None else checked(gwt_depth, "water depth")
+        self.K = None if K is None else checked(K, "K", positive=True)
+        self.ratio = None if delta_ratio is None else checked(delta_ratio, "delta/phi", 0, 1.4)
+        self.delta_ratio = 0.8 if self.ratio is None else self.ratio
+        self.alpha = None if alpha is None else checked(alpha, "alpha", 0, 1)
+        self.Nq_star = None if Nq_star is None else checked(Nq_star, "Nq", positive=True)
+        self.ks_ratio = checked(ks_ratio, "Ks/K0", positive=True)
+        self.uplift_ratio = checked(uplift_ratio, "uplift shaft ratio", 0, 1)
+        self.adhesion = adhesion
+        self.shaft_limit = math.inf if shaft_limit is None else checked(shaft_limit, "shaft limit")
+        if concrete_fc is not None:
+            self.shaft_limit = min(
+                self.shaft_limit, 0.05 * checked(concrete_fc, "concrete strength", positive=True)
+            )
+        self.toe_limit = math.inf if toe_limit is None else checked(toe_limit, "toe limit")
+        long_scour = checked(long_scour, "long-term scour")
+        local_scour = checked(local_scour, "local scour")
+        soft_depth = checked(soft_depth, "soft depth")
+        drag_depth = checked(drag_depth, "drag depth")
+        if (long_scour or local_scour) and (soft_depth or drag_depth):
+            raise ValueError("Select either scour or soft soil / negative friction for a stage")
+        self.grade = long_scour if stage == "ultimate" else 0.0
+        self.scour = self.grade + (local_scour if stage == "ultimate" else 0.0)
+        self.soft = soft_depth if stage == "ultimate" else 0.0
+        self.drag = drag_depth if stage == "ultimate" else 0.0
+        if self.scour >= self.L or max(self.soft, self.drag) >= self.L:
+            raise ValueError("Toe must penetrate below the excluded or downdrag zone")
+        self._geometry(wall_thickness, steel_area, flange_width, pile_gamma, plug)
+        self.layers = self._normalize_layers(layers, gamma, phi, cohesion, gamma_sat, extend)
+        self.spt = []
+        for z, n in spt or []:
+            z, n = checked(z, "SPT depth"), checked(n, "SPT N60")
+            if self.spt and z <= self.spt[-1][0]:
+                raise ValueError("SPT depths must strictly increase")
+            self.spt.append((z, n))
+        if (
+            method == "aashto"
+            and not self.spt
+            and any(l["kind"] == "sand" and "n60" not in l for l in self.layers)
+        ):
+            raise ValueError("Provide SPT N60 samples or a layer N60 for AASHTO")
+        if method == "aashto" and (
+            any(n > 75 for _, n in self.spt) or any(l.get("n60", 0) > 75 for l in self.layers)
+        ):
+            self._warn(
+                "N60 above 75. Toe count limited to 75. Specify a project shaft limit for high counts."
+            )
+        if self.shape == "open_pipe":
+            self._warn(
+                "Preliminary open pipe estimate. Check plugging and internal shear independently before use."
+            )
+        if self.shape == "closed_pipe":
+            self._warn(
+                "Closed pipe weight assumes a sealed, unfilled pipe. Check flooding or infill."
+            )
+        self.helices = helices
+        self.helical_adhesion = helical_adhesion
+        self.height_factor = checked(height_factor, "height reduction", positive=True)
+        if helices is not None:
+            if (
+                not helices
+                or any([self.scour, self.drag, self.soft, self.head])
+                or stage != "ultimate"
+            ):
+                raise ValueError(
+                    "Helical analysis requires plates, grade-level head and no stage adjustments"
+                )
+            if method != "classic" or self.shape not in (
+                "circular",
+                "square",
+                "open_pipe",
+                "closed_pipe",
+            ):
+                raise ValueError(
+                    "Use the classic shaft option and a circular or square shaft for helices"
+                )
+            if any(l["kind"] not in ("sand", "clay") for l in self.layers):
+                raise ValueError("Helical analysis supports sand and undrained clay only")
 
-        Parameters
-        ----------
-        pile_diameter : float
-            Pile diameter (circular) or side width (square), D (ft).
-        embedded_length : float
-            Embedded length of the pile below ground, L (ft). The tip is at z = L.
-        layers : list of dict, optional
-            Soil profile from the ground surface down. Each dict may give
-            'thickness' (ft) and 'gamma' (pcf), 'phi' (deg), 'c' (psf), and an
-            optional 'gamma_sat' (pcf). When omitted, a single homogeneous layer
-            is built from gamma/phi/cohesion (same idiom as slope_stability).
-        pile_type : str
-            'driven' or 'drilled' (a.k.a. bored). Sets the default K and slightly
-            different behavior in interpretation only.
-        shape : str
-            'circular' or 'square' -- controls perimeter and tip area.
-        gamma, phi, cohesion : float
-            Homogeneous-layer fallback properties when `layers` is None.
-        gamma_sat : float, optional
-            Saturated unit weight used below the water table (defaults to gamma).
-        gwt_depth : float, optional
-            Depth to the groundwater table (ft); None => dry profile.
-        K : float, optional
-            Override earth-pressure coefficient for skin friction. Default depends
-            on pile_type (driven => K_DRIVEN; drilled => K0 = 1 - sin phi per layer).
-        delta_ratio : float
-            Soil-pile interface friction ratio delta/phi (default 0.8).
-        alpha : float, optional
-            Override adhesion factor for cohesive layers. Default from c_u
-            (Tomlinson/API piecewise).
-        Nq_star : float, optional
-            Override point-bearing factor for cohesionless tip. Default Meyerhof.
-        fs : float
-            Factor of safety on ultimate capacity (default 3.0).
-        """
-        if pile_diameter <= 0:
-            raise ValueError("pile_diameter must be > 0")
-        if embedded_length <= 0:
-            raise ValueError("embedded_length must be > 0")
-        shape = shape.lower()
-        if shape not in ('circular', 'square'):
-            raise ValueError("shape must be 'circular' or 'square'")
-        pile_type = pile_type.lower()
-        if pile_type not in ('driven', 'drilled', 'bored'):
-            raise ValueError("pile_type must be 'driven' or 'drilled'/'bored'")
+    def _warn(self, message):
+        if message not in self.warnings:
+            self.warnings.append(message)
 
-        self.D = pile_diameter
-        self.L = embedded_length
-        self.shape = shape
-        self.pile_type = pile_type
-        self.gwt_depth = gwt_depth
-        self.K = K
-        self.delta_ratio = delta_ratio
-        self.alpha = alpha
-        self.Nq_star = Nq_star
-        self.fs = fs
+    def _geometry(self, t, steel_area, flange, density, plug):
+        d, shape = self.D, self.shape
+        self.pipe = shape in ("open_pipe", "closed_pipe")
+        self.steel = self.pipe or shape == "h"
+        if plug not in ("auto", "plugged", "unplugged"):
+            raise ValueError("Unknown plug option")
+        if shape != "open_pipe" and plug != "auto":
+            raise ValueError("Plug option applies only to an open pipe")
+        self.plug = plug
+        self.pile_gamma = checked(
+            (490 if self.steel else self.GAMMA_CONCRETE) if density is None else density,
+            "material weight",
+            positive=True,
+        )
+        self.inner = 0.0
+        if shape == "h":
+            width = checked(flange, "flange width", positive=True)
+            self.perimeter = 2 * (d + width)
+            self.tip_area = d * width
+            self.material_area = checked(steel_area, "steel area", 0, self.tip_area, positive=True)
+            self._warn(
+                "H-section uses box perimeter and box toe. Verify effective areas for site conditions."
+            )
+        elif shape == "square":
+            self.perimeter, self.tip_area = 4 * d, d * d
+            self.material_area = self.tip_area
+        elif shape == "circular" or self.pipe:
+            self.perimeter, self.tip_area = pi * d, pi * d * d / 4
+            self.material_area = self.tip_area
+            if self.pipe:
+                t = checked(t, "pipe thickness", positive=True)
+                if 2 * t >= d:
+                    raise ValueError("Wall thickness must be less than radius")
+                self.inner = d - 2 * t
+                self.material_area -= pi * self.inner**2 / 4
+        else:
+            raise ValueError("Unknown pile cross section")
+        if not self.pipe and t is not None:
+            raise ValueError("Wall thickness applies only to pipe sections")
+        self.displaced_area = self.tip_area if shape == "closed_pipe" else self.material_area
 
-        # Cross-section geometry (ft and ft^2)
-        if shape == 'circular':
-            self.perimeter = math.pi * self.D
-            self.tip_area = math.pi / 4.0 * self.D ** 2
-        else:  # square
-            self.perimeter = 4.0 * self.D
-            self.tip_area = self.D ** 2
-
-        self.layers = self._normalize_layers(
-            layers, gamma, phi, cohesion, gamma_sat)
-
-    # ------------------------------------------------------------------ #
-    # Construction helpers
-    # ------------------------------------------------------------------ #
-    def _normalize_layers(self, layers, gamma, phi, cohesion, gamma_sat):
-        """Return layers as ordered dicts with cumulative top/bot depths (ft).
-
-        If the defined profile is shallower than the embedded length, the deepest
-        stratum is assumed to continue to the pile tip (common convention) so the
-        full embedded length contributes to capacity.
-        """
+    def _normalize_layers(self, layers, gamma, phi, cohesion, gamma_sat, extend):
+        if layers is None:
+            layers = [dict(thickness=self.L, gamma=gamma, phi=phi, c=cohesion)]
         if not layers:
-            layers = [{'thickness': self.L, 'gamma': gamma, 'phi': phi,
-                       'c': cohesion, 'gamma_sat': gamma_sat}]
-
-        out = []
-        top = 0.0
-        for lay in layers:
-            thickness = float(lay['thickness'])
-            if thickness <= 0:
-                raise ValueError("layer thickness must be > 0")
-            g = float(lay.get('gamma', gamma))
-            out.append({
-                'top': top,
-                'bot': top + thickness,
-                'thickness': thickness,
-                'gamma': g,
-                'phi': float(lay.get('phi', phi)),
-                'c': float(lay.get('c', cohesion)),
-                'gamma_sat': float(lay['gamma_sat']) if lay.get('gamma_sat') else g,
-            })
-            top += thickness
-
-        # Extend the deepest stratum to the tip if the profile is shorter than L.
-        if out[-1]['bot'] < self.L:
-            out[-1]['bot'] = self.L
-            out[-1]['thickness'] = out[-1]['bot'] - out[-1]['top']
+            raise ValueError("Supply at least one soil layer")
+        out, top = [], 0.0
+        for item in layers:
+            l = dict(item)
+            allowed = {
+                "thickness",
+                "kind",
+                "gamma",
+                "gamma_sat",
+                "phi",
+                "c",
+                "su",
+                "phi_tip",
+                "loss",
+                "K",
+                "alpha",
+                "Nq",
+                "Nc",
+                "beta",
+                "ks_ratio",
+                "delta_ratio",
+                "ocr",
+                "n60",
+                "unit_shaft",
+                "unit_toe",
+                "ucs",
+                "rqd",
+                "rock_factor",
+                "closed_joints",
+                "adhesion",
+            }
+            if set(l) - allowed:
+                raise ValueError(f"Unknown layer inputs: {sorted(set(l) - allowed)}")
+            h = checked(l["thickness"], "layer thickness", positive=True)
+            g = checked(l.get("gamma", gamma), "unit weight", positive=True)
+            gs = l.get("gamma_sat", gamma_sat)
+            gs = g if gs is None else checked(gs, "saturated weight", positive=True)
+            if (
+                self.gwt_depth is not None
+                and min(top + h, self.L) > max(self.gwt_depth, top)
+                and gs <= self.GAMMA_W
+            ):
+                raise ValueError("Saturated unit weight must exceed water weight")
+            kind = l.get("kind", "clay" if "su" in l else None)
+            a = checked(l.get("phi", 0 if kind in ("clay", "effective") else phi), "phi", 0, 55)
+            c = checked(l.get("su", l.get("c", cohesion)), "strength")
+            if kind is None:
+                kind = "clay" if a < self.COHESIVE_PHI else ("mixed" if c else "sand")
+            if "su" in l and ("c" in l or kind != "clay"):
+                raise ValueError("Su is only for undrained clay. Do not specify both Su and c.")
+            if kind not in ("clay", "sand", "effective", "mixed", "rock"):
+                raise ValueError("Unknown soil kind")
+            if kind == "clay" and (a >= 1 or c <= 0):
+                raise ValueError("Undrained clay requires positive Su and phi below one degree")
+            if kind == "sand" and (a < 1 or c):
+                raise ValueError("Use mixed or effective for soils with both friction and cohesion")
+            if kind == "mixed" and (a < 1 or not c):
+                raise ValueError("Mixed soil requires friction and adhesion input")
+            if kind == "rock":
+                if "phi" not in l and "rock_factor" not in l and "unit_toe" not in l:
+                    raise ValueError(
+                        "Specify the rock friction angle or an explicit rock toe model"
+                    )
+                l["ucs"] = checked(l.get("ucs"), "rock UCS", positive=True)
+                l["rqd"] = checked(l.get("rqd"), "RQD", 0, 100)
+                if "rock_factor" not in l and "unit_toe" not in l and not l.get("closed_joints"):
+                    raise ValueError(
+                        "Confirm closed/widely spaced joints or supply rock_factor or unit_toe"
+                    )
+            if kind == "effective":
+                if "c" not in l:
+                    raise ValueError(
+                        "Enter effective cohesion c explicitly for effective stress soil"
+                    )
+                for field in ("beta", "Nc", "Nq"):
+                    if field not in l:
+                        raise ValueError(f"Effective stress soil requires {field}")
+            for key in (
+                "beta",
+                "Nc",
+                "Nq",
+                "unit_shaft",
+                "unit_toe",
+                "n60",
+                "rock_factor",
+                "K",
+                "ks_ratio",
+            ):
+                if key in l:
+                    l[key] = checked(l[key], key)
+            for field, lo, hi in [
+                ("phi_tip", 0, 55),
+                ("loss", 0, 1),
+                ("alpha", 0, 1),
+                ("delta_ratio", 0, 1.4),
+                ("ocr", 1, math.inf),
+            ]:
+                if field in l:
+                    l[field] = checked(l[field], field, lo, hi)
+            l.update(
+                top=top, bot=top + h, thickness=h, gamma=g, gamma_sat=gs, phi=a, c=c, kind=kind
+            )
+            out.append(l)
+            top += h
+        if top < self.L - 1e-8:
+            if not extend:
+                raise ValueError("Pile extends below the specified soil profile")
+            self._warn(f"Last stratum extrapolated from {top:g} ft to {self.L:g} ft.")
+            if (
+                self.gwt_depth is not None
+                and self.L > self.gwt_depth
+                and out[-1]["gamma_sat"] <= self.GAMMA_W
+            ):
+                raise ValueError("Extrapolated saturated unit weight must exceed water weight")
+            out[-1].update(bot=self.L, thickness=self.L - out[-1]["top"])
         return out
 
     @classmethod
-    def from_borings_data(cls, borings_data, boring_id, pile_diameter,
-                          embedded_length, **kwargs):
-        """Build a pile check from the shared SPT `borings_data` profile.
-
-        Consumes the same dict shape the SPT panel / CLI produce
-        ({boring_id: {'depths', 'n_values'|'n160_values', 'soil types'}}),
-        deriving each layer's thickness from successive depths and its
-        gamma/phi/cohesion from Stratums_and_SoilProps soil-type correlations.
-        Cohesion is converted from ksf (Stratums) to psf (this module).
+    def from_borings_data(
+        cls,
+        borings_data,
+        boring_id,
+        pile_diameter,
+        embedded_length,
+        *,
+        count_basis="auto",
+        **kwargs,
+    ):
+        """Use measured layers where supplied. Otherwise prefer N60 to field N.
+        N160 alone cannot be substituted for the N60 in the Peck correlation.
         """
         if boring_id not in borings_data:
-            raise ValueError(f"Boring '{boring_id}' not found in borings_data")
+            raise ValueError(f"Unknown boring {boring_id}")
         data = borings_data[boring_id]
-        depths = data.get('depths') or []
-        soil_types = data.get('soil types') or data.get('soil_types') or []
-        n_for_corr = (data.get('n160_values') or data.get('n60_values')
-                      or data.get('n_values') or [])
-        if not (depths and soil_types):
-            raise ValueError(f"Boring '{boring_id}' has no depth/soil-type profile.")
-
-        layers = []
-        for i, depth in enumerate(depths):
-            thickness = depth if i == 0 else depths[i] - depths[i - 1]
-            if thickness <= 0:
+        if data.get("pile_layers"):
+            return cls(pile_diameter, embedded_length, layers=data["pile_layers"], **kwargs)
+        depths = data.get("depths", [])
+        codes = data.get("soil types", data.get("soil_types", []))
+        if count_basis == "auto":
+            count_basis = "n60" if data.get("n60_values") else "supplied"
+        if count_basis not in ("n60", "supplied"):
+            raise ValueError("Choose corrected N60 or supplied counts treated as N60")
+        counts = data.get("n60_values" if count_basis == "n60" else "n_values", [])
+        if not depths or len(counts) != len(depths) or len(codes) != len(depths):
+            raise ValueError(
+                "Each depth requires a soil code and selected count. N160 alone is insufficient."
+            )
+        samples, layers, notes = [], [], []
+        if count_basis == "supplied":
+            notes.append("Supplied counts treated as N60. Verify energy and equipment corrections.")
+        weights = data.get("unit_weight_layers") or [
+            (0, data.get("spt_settings", {}).get("unit_weight", 120))
+        ]
+        ws = [checked(z, "weight depth") for z, _ in weights]
+        if ws[0] != 0 or any(b <= a for a, b in zip(ws, ws[1:])):
+            raise ValueError("Weight layers must start at zero and strictly increase")
+        last = 0.0
+        for z, n, code in zip(depths, counts, codes):
+            z, n = checked(z, "depth"), checked(n, "N60")
+            if samples and z <= last:
+                raise ValueError("Boring depths must strictly increase")
+            if int(code) not in (1, 2, 3, 4):
+                raise ValueError(
+                    "For fines or cohesive strata enter measured pile layers and select a soil model."
+                )
+            samples.append((z, n))
+            if z == 0:
                 continue
-            n_val = n_for_corr[i] if i < len(n_for_corr) else 0.0
-            strat = Stratums_and_SoilProps(
-                thickness=thickness, n_value=n_val, soil_type=int(soil_types[i]))
-            layers.append({
-                'thickness': thickness,
-                'gamma': strat.unit_weight,
-                'phi': strat.phi,
-                'c': strat.cohesion * 1000.0,  # ksf -> psf
-            })
+            upper = 40 if kwargs.get("method") == "nordlund" else 45
+            angle = min(upper, peck(min(75, n)))
+            if kwargs.get("method") != "aashto" and (n > 75 or peck(min(n, 75)) > upper):
+                notes.append(f"SPT correlation bounded at {z:g} ft. Verify N60 and measured phi.")
+            cuts = [last] + [w for w in ws if last < w < z] + [z]
+            for a, b in zip(cuts, cuts[1:]):
+                layers.append(
+                    dict(
+                        thickness=b - a, phi=angle, gamma=weights[bisect_right(ws, a) - 1][1], n60=n
+                    )
+                )
+            last = z
         if not layers:
-            raise ValueError(f"Boring '{boring_id}' produced no usable layers.")
-        return cls(pile_diameter, embedded_length, layers=layers, **kwargs)
+            raise ValueError("Provide at least one sample below grade")
+        if last < embedded_length and kwargs.get("extend", True):
+            notes.append(f"SPT properties extrapolated from {last:g} ft to {embedded_length:g} ft.")
+            cuts = [last] + [w for w in ws if last < w < embedded_length] + [embedded_length]
+            for a, b in zip(cuts, cuts[1:]):
+                layers.append(
+                    dict(layers[-1], thickness=b - a, gamma=weights[bisect_right(ws, a) - 1][1])
+                )
+        pile = cls(pile_diameter, embedded_length, layers=layers, spt=samples, **kwargs)
+        for note in notes:
+            pile._warn(note)
+        return pile
 
-    # ------------------------------------------------------------------ #
-    # Soil mechanics helpers
-    # ------------------------------------------------------------------ #
     def _effective_stress_at(self, z):
-        """Vertical effective stress sigma_v' (psf) at depth z (ft).
+        gw = self.gwt_depth if self.gwt_depth is not None else math.inf
+        stress = 0.0
+        for l in self.layers:
+            a, b = max(self.grade, l["top"]), min(z, l["bot"])
+            stress += max(0, min(gw, b) - a) * l["gamma"]
+            stress += max(0, b - max(a, gw)) * (l["gamma_sat"] - self.GAMMA_W)
+        return stress
 
-        Moist unit weight above the water table; buoyant (gamma_sat - gamma_w)
-        below it.
-        """
-        gw = self.gwt_depth if self.gwt_depth is not None else float('inf')
-        sigma = 0.0
-        for lay in self.layers:
-            top, bot = lay['top'], lay['bot']
-            if z <= top:
-                break
-            seg_bot = min(z, bot)
-            # portion above the water table
-            a_top, a_bot = top, min(seg_bot, gw)
-            if a_bot > a_top:
-                sigma += lay['gamma'] * (a_bot - a_top)
-            # buoyant portion below the water table
-            b_top, b_bot = max(top, gw), seg_bot
-            if b_bot > b_top:
-                sigma += (lay['gamma_sat'] - self.GAMMA_W) * (b_bot - b_top)
-        return sigma
-
-    def _is_cohesive(self, lay):
-        return lay['phi'] < self.COHESIVE_PHI
-
-    def _alpha_from_cu(self, cu):
-        """Adhesion factor alpha from undrained strength c_u (psf).
-
-        Simple piecewise alpha-vs-c_u correlation -- Tomlinson (1957); API RP
-        2A-WSD (2000): 1.0 for soft clay (<=500 psf), falling linearly to 0.5 for
-        stiff clay (>=2000 psf).
-        """
-        if cu <= 500.0:
-            return 1.0
-        if cu >= 2000.0:
-            return 0.5
-        return 1.0 + (0.5 - 1.0) * (cu - 500.0) / (2000.0 - 500.0)
-
-    def _K_for(self, phi_deg):
-        """Earth-pressure coefficient K for a cohesionless layer.
-
-        Driven displacement piles take K ~ K_DRIVEN; drilled/bored piles relax to
-        the at-rest K0 = 1 - sin(phi) -- Jaky (1944); driven/drilled distinction
-        after Meyerhof (1976) and Das (2016).
-        """
-        if self.K is not None:
-            return self.K
-        k0 = 1.0 - math.sin(math.radians(phi_deg))  # Jaky (1944)
-        return self.K_DRIVEN if self.pile_type == 'driven' else k0
-
-    def _Nq_star(self, phi_deg):
-        """Point-bearing factor Nq* -- Meyerhof (1976); same form as the bearing Nq
-        of Reissner (1924)."""
-        if self.Nq_star is not None:
-            return self.Nq_star
-        phi = math.radians(phi_deg)
-        return math.tan(math.radians(45) + phi / 2.0) ** 2 * math.exp(math.pi * math.tan(phi))
-
-    # ------------------------------------------------------------------ #
-    # Capacity components
-    # ------------------------------------------------------------------ #
-    def skin_friction_capacity(self):
-        """Shaft (skin) friction capacity Q_s (lb), with per-layer breakdown."""
-        rows = []
-        Q_s = 0.0
-        for lay in self.layers:
-            top = lay['top']
-            bot = min(lay['bot'], self.L)
-            if bot <= top:
-                continue  # layer is entirely below the pile tip
-            thickness = bot - top
-            z_mid = 0.5 * (top + bot)
-            sv = self._effective_stress_at(z_mid)
-
-            if self._is_cohesive(lay):
-                # alpha-method -- Tomlinson (1957); API RP 2A-WSD (2000)
-                alpha = self.alpha if self.alpha is not None else self._alpha_from_cu(lay['c'])
-                f_s = alpha * lay['c']
-                method = 'alpha (clay)'
-            else:
-                # beta/K-method f_s = K*sigma_v'*tan(delta) -- Burland (1973)
-                K = self._K_for(lay['phi'])
-                delta = math.radians(self.delta_ratio * lay['phi'])
-                f_s = K * sv * math.tan(delta)
-                method = 'beta/K (sand)'
-
-            area = self.perimeter * thickness
-            q = f_s * area
-            Q_s += q
-            rows.append({
-                'top': top, 'bot': bot, 'thickness': thickness,
-                'sigma_v': sv, 'f_s': f_s, 'area': area, 'Q': q,
-                'method': method,
-            })
-        return {'Q_s': Q_s, 'layers': rows}
-
-    def _tip_layer(self):
-        for lay in self.layers:
-            if lay['top'] <= self.L <= lay['bot']:
-                return lay
+    def _layer_at(self, z, side="below"):
+        for l in self.layers:
+            if z < l["bot"] - 1.0e-8 or (side == "above" and abs(z - l["bot"]) < 1.0e-8):
+                return l
         return self.layers[-1]
 
+    def _tip_layer(self):
+        if any(abs(l["bot"] - self.L) < 1.0e-8 for l in self.layers[:-1]):
+            self._warn(f"Toe on layer boundary. Using soil {self.tip_side} the interface.")
+        return self._layer_at(self.L, self.tip_side)
+
+    def _plugged(self, layer, toe):
+        if self.shape != "open_pipe":
+            return True
+        if self.plug != "auto":
+            return self.plug == "plugged"
+        # Driven Theory table 1
+        if layer["kind"] == "clay":
+            return self.stage != "driving"
+        if toe and self.stage != "driving":
+            return True
+        return (self.L - max(self.grade, self.head)) / self.D >= 30
+
+    def _average_n(self, a, b, layer, toe=False):
+        if not self.spt:
+            if not toe:
+                return layer["n60"]
+            if b > self.layers[-1]["bot"]:
+                self._warn(
+                    "SPT toe window truncated by available data. Verify below-toe conditions."
+                )
+            lengths = [(max(0, min(b, l["bot"]) - max(a, l["top"])), l) for l in self.layers]
+            if any(h > 0 and "n60" not in l for h, l in lengths):
+                raise ValueError("Provide N60 throughout the toe averaging window")
+            return sum(h * l["n60"] for h, l in lengths if h > 0) / sum(h for h, _ in lengths)
+        if toe:
+            if a < self.spt[0][0] or b > self.spt[-1][0]:
+                self._warn(
+                    "SPT toe window truncated by available data. Verify below-toe conditions."
+                )
+            a, b = max(a, self.spt[0][0]), min(b, self.spt[-1][0])
+            if a > b:
+                raise ValueError("No SPT data in toe influence zone")
+        zs, ns = zip(*self.spt)
+        cuts = [a] + [z for z in zs if a < z < b] + [b]
+        if b - a < 1e-8:
+            return interpolate(a, zs, ns) if len(zs) > 1 else ns[0]
+        if len(zs) == 1:
+            return ns[0]
+        vals = [interpolate(z, zs, ns) for z in cuts]
+        return sum((v + w) * (y - x) / 2 for v, w, x, y in zip(vals, vals[1:], cuts, cuts[1:])) / (
+            b - a
+        )
+
+    def _adhesion(self, l):
+        su = l["c"]
+        alpha = l.get("alpha", self.alpha)
+        if alpha is not None:
+            return alpha * su
+        if self.method == "nordlund":
+            condition = l.get("adhesion", self.adhesion)
+            origin = max(self.grade, self.head)
+            if condition != "general":
+                origin = max(origin, l["top"])
+            penetration = min(l["bot"], self.L) - origin
+            ratio = penetration / self.D
+            # Driven Theory table 1 uses the long-pile adhesion curve
+            # for driving an unplugged pipe in cohesive soil.
+            if self.stage == "driving" and not self._plugged(l, False):
+                ratio = 40.0
+            return tomlinson(su, ratio, condition, self.steel)
+        return su * min(1.0, max(0.5, 1.0 - (su - 500) / 3000))
+
+    def _shaft(self, l, sv, a, b):
+        kind, angle = l["kind"], l["phi"]
+        if "unit_shaft" in l:
+            return l["unit_shaft"], "specified"
+        if kind == "rock":
+            return rock_shaft(l["ucs"], l["rqd"]), "Williams-Pells"
+        if kind == "effective":
+            return l["beta"] * sv, "beta effective"
+        if kind == "clay":
+            return self._adhesion(l), "Tomlinson" if self.method == "nordlund" else "alpha (clay)"
+        if self.method == "aashto":
+            if kind != "sand":
+                raise ValueError("SPT AASHTO requires sand")
+            return aashto_shaft(self._average_n(a, b, l)), "AASHTO SPT"
+        adhesion = self._adhesion(l) if kind == "mixed" else 0.0
+        if self.method == "nordlund":
+            family = "h" if self.shape == "h" else "pipe" if self.pipe else "concrete"
+            v = (
+                self.material_area
+                if self.shape == "h" or not self._plugged(l, False)
+                else self.tip_area
+            )
+            kd, cf, ratio = nordlund_shaft(angle, v, family, l.get("delta_ratio", self.ratio))
+            if not 0.0093 <= v * 0.3048**2 <= 0.93:
+                self._warn("Nordlund displacement outside K chart. End ordinate used.")
+            return adhesion + kd * cf * sv * sin(radians(angle * ratio)), "Nordlund"
+        k = l.get("K", self.K)
+        if k is None:
+            s = sin(radians(angle))
+            k0 = min((1 + s) / (1 - s), (1 - s) * l.get("ocr", 1.0) ** s)
+            k = (
+                self.K_DRIVEN
+                if self.pile_type == "driven"
+                else l.get("ks_ratio", self.ks_ratio) * k0
+            )
+        friction = sv * k * tan(radians(angle * l.get("delta_ratio", self.delta_ratio)))
+        return adhesion + friction, "mixed" if kind == "mixed" else "beta/K (sand)"
+
+    def skin_friction_capacity(self):
+        if self.helices:
+            from pile_special import helical_capacity
+
+            return helical_capacity(self)[0]
+        cuts = {self.head, self.L, self.scour, self.soft, self.drag, self.grade}
+        if self.gwt_depth is not None:
+            cuts.add(self.gwt_depth)
+        cuts.update(l["bot"] for l in self.layers)
+        if self.method == "aashto":
+            cuts.update(z for z, _ in self.spt)
+        cuts = sorted(x for x in cuts if self.head <= x <= self.L)
+        rows = []
+        for a, b in zip(cuts, cuts[1:]):
+            if b - a < 1.0e-9:
+                continue
+            m = (a + b) / 2
+            l = self._layer_at(m)
+            sv = self._effective_stress_at(m)
+            plugged = self._plugged(l, False)
+            perimeter = self.perimeter + (0 if plugged else pi * self.inner)
+            if m < self.scour or self.drag <= m < self.soft:
+                f, label = 0.0, "excluded"
+            else:
+                f, label = self._shaft(l, sv, a, b)
+                f = min(f, self.shaft_limit)
+                if m < self.drag:
+                    f, label = -f, "drag " + label
+                if self.stage == "driving":
+                    f *= 1 - l.get("loss", 0)
+            area = perimeter * (b - a)
+            rows.append(
+                dict(
+                    top=a,
+                    bot=b,
+                    thickness=b - a,
+                    sigma_v=sv,
+                    f_s=f,
+                    area=area,
+                    Q=f * area,
+                    method=label,
+                    plugged=plugged,
+                )
+            )
+        positive = sum(max(row["Q"], 0) for row in rows)
+        drag = -sum(min(row["Q"], 0) for row in rows)
+        return dict(Q_s=positive - drag, positive=positive, drag=drag, layers=rows)
+
     def end_bearing_capacity(self):
-        """End (point) bearing capacity Q_p (lb) at the pile tip."""
-        lay = self._tip_layer()
-        sv_tip = self._effective_stress_at(self.L)
+        if self.helices:
+            from pile_special import helical_capacity
 
-        if self._is_cohesive(lay):
-            # clay point bearing q_p = Nc**c_u, Nc* = 9 -- Skempton (1951)
-            q_p = self.NC_STAR * lay['c']
-            Nq = None
-            mode = 'cohesive (9*c_u)'
+            return helical_capacity(self)[1]
+        l = self._tip_layer()
+        sv = self._effective_stress_at(self.L)
+        plugged = self._plugged(l, True)
+        area = self.tip_area if plugged else self.material_area
+        nq = None
+        kind = l["kind"]
+        phi = l.get("phi_tip", l["phi"])
+        if "unit_toe" in l:
+            q, mode = l["unit_toe"], "specified"
+        elif kind == "rock":
+            q = l["ucs"] * l["rock_factor"] if "rock_factor" in l else rock_toe(l["ucs"], phi)
+            mode = "rock socket"
+        elif kind == "clay":
+            q, mode = l.get("Nc", self.NC_STAR) * l["c"], "undrained"
+        elif kind == "effective":
+            nq = l["Nq"]
+            q, mode = l["Nc"] * l["c"] + nq * sv, "effective c-phi"
+        elif self.method == "aashto":
+            n = self._average_n(max(0, self.L - self.D), self.L + 2 * self.D, l, True)
+            q, mode = aashto_toe(n), "AASHTO SPT"
+        elif self.method == "nordlund":
+            at, nq, limit = nordlund_toe(phi, (self.L - max(self.head, self.grade)) / self.D)
+            q, mode = min(at * nq * sv, limit), "Nordlund"
+            if phi < 31.25 or phi > 43.8:
+                self._warn("Toe limit outside plotted angle range. End ordinate used.")
         else:
-            # sand point bearing q_p = sigma_v'*Nq*, capped by the limiting unit
-            # end bearing q_l = 0.5*pa*Nq**tan(phi) -- Meyerhof (1976)
-            Nq = self._Nq_star(lay['phi'])
-            q_l = 0.5 * self.PA * Nq * math.tan(math.radians(lay['phi']))
-            q_p = min(sv_tip * Nq, q_l)
-            mode = 'cohesionless (sigma_v*Nq*, capped)'
-
-        Q_p = q_p * self.tip_area
-        return {'Q_p': Q_p, 'q_p': q_p, 'Nq_star': Nq, 'sigma_v_tip': sv_tip,
-                'tip_area': self.tip_area, 'mode': mode}
+            nq = l.get("Nq", self.Nq_star)
+            if nq is None:
+                nq = bearing_factor(phi)
+            q, mode = sv * nq, "Ks/delta"
+            if self.method == "classic":
+                q = min(q, 0.5 * self.PA * nq * tan(radians(phi)))
+                mode = "classic capped"
+            elif not math.isfinite(self.toe_limit):
+                self._warn(
+                    "Ks/delta has no user toe limit. Check unit resistance against design limits."
+                )
+        q = min(q, self.toe_limit)
+        return dict(
+            Q_p=q * area,
+            q_p=q,
+            Nq_star=nq,
+            sigma_v_tip=sv,
+            tip_area=area,
+            mode=mode,
+            plugged=plugged,
+        )
 
     def pile_weight(self):
-        """Pile self-weight W (lb) from shaft volume * GAMMA_CONCRETE."""
-        return self.tip_area * self.L * self.GAMMA_CONCRETE
+        length = self.L - self.head
+        water = 0 if self.gwt_depth is None else max(0, self.L - max(self.head, self.gwt_depth))
+        return (
+            length * self.material_area * self.pile_gamma
+            - water * self.displaced_area * self.GAMMA_W
+        )
 
-    # ------------------------------------------------------------------ #
-    # Orchestration
-    # ------------------------------------------------------------------ #
     def calculate_capacity(self, fs=None):
-        """Full axial capacity (lb), compression and tension, with breakdown."""
-        fs = self.fs if fs is None else fs
-        skin = self.skin_friction_capacity()
-        bearing = self.end_bearing_capacity()
-        Q_s = skin['Q_s']
-        Q_p = bearing['Q_p']
-        W = self.pile_weight()
+        fs = self.fs if fs is None else checked(fs, "safety factor", positive=True)
+        extra = {}
+        if self.helices:
+            from pile_special import helical_capacity
 
-        Q_ult_comp = Q_s + Q_p - W
-        Q_ult_tension = Q_s + W
-
-        return {
-            'Q_s': Q_s,
-            'Q_p': Q_p,
-            'W': W,
-            'Q_ult_comp': Q_ult_comp,
-            'Q_allow_comp': Q_ult_comp / fs,
-            'Q_ult_tension': Q_ult_tension,
-            'Q_allow_tension': Q_ult_tension / fs,
-            'fs': fs,
-            'skin_friction': skin,
-            'end_bearing': bearing,
-        }
+            skin, bearing, extra = helical_capacity(self)
+            up = extra["gross_uplift"]
+        else:
+            skin, bearing = self.skin_friction_capacity(), self.end_bearing_capacity()
+            up = skin["positive"] * self.uplift_ratio
+        qs, qp, w = skin["Q_s"], bearing["Q_p"], self.pile_weight()
+        comp, tension = qs + qp - w, up + w
+        if comp <= 0 or tension <= 0:
+            self._warn("Nonpositive net resistance. Check loads and buoyancy before use.")
+        return dict(
+            Q_s=qs,
+            Q_p=qp,
+            W=w,
+            Q_gross=qs + qp,
+            Q_ult_comp=comp,
+            Q_ult_tension=tension,
+            Q_allow_comp=comp / fs,
+            Q_allow_tension=tension / fs,
+            skin_friction=skin,
+            end_bearing=bearing,
+            fs=fs,
+            stage=self.stage,
+            method=self.method,
+            gwt_depth=self.gwt_depth,
+            warnings=list(self.warnings),
+            **extra,
+        )
 
     def compression_capacity(self, fs=None):
-        """Allowable axial compression capacity (lb)."""
-        return self.calculate_capacity(fs)['Q_allow_comp']
+        return self.calculate_capacity(fs)["Q_allow_comp"]
 
     def tension_capacity(self, fs=None):
-        """Allowable axial tension (uplift) capacity (lb)."""
-        return self.calculate_capacity(fs)['Q_allow_tension']
+        return self.calculate_capacity(fs)["Q_allow_tension"]
+
+    def load_transfer(self, **kwargs):
+        from pile_special import load_transfer
+
+        return load_transfer(self, **kwargs)
+
+    @classmethod
+    def analyze_model(cls, model):
+        """Run a JSON-compatible pile model and its optional transfer case."""
+        if not isinstance(model, dict):
+            raise ValueError("Model must be an object with pile inputs")
+        values = model.copy()
+        transfer = values.pop("transfer", None)
+        pile = cls(**values)
+        result = pile.calculate_capacity()
+        if transfer is not None:
+            result["transfer"] = pile.load_transfer(**transfer)
+        return result
 
     def print_results(self, fs=None):
         """Print a formatted summary of the pile capacity calculation."""
@@ -401,7 +716,7 @@ class PileGeotechnicalCapacity:
         K = 1000.0  # lb -> kips for display
 
         print("=" * 70)
-        print("PILE GEOTECHNICAL CAPACITY  (alpha/beta methods, Imperial)")
+        print("PILE GEOTECHNICAL CAPACITY  (Imperial)")
         print("=" * 70)
         print("\nGeometry & Inputs:")
         print(f"  Pile type / shape:          {self.pile_type} / {self.shape}")
@@ -410,34 +725,42 @@ class PileGeotechnicalCapacity:
         print(f"  Perimeter / tip area:       {self.perimeter:.2f} ft / {self.tip_area:.3f} ft^2")
         gwt = "dry" if self.gwt_depth is None else f"{self.gwt_depth:.1f} ft"
         print(f"  Groundwater table:          {gwt}")
-        print(f"  delta/phi ratio:            {self.delta_ratio:.2f}")
+        print(f"  Method / stage:            {self.method} / {self.stage}")
+        for message in r["warnings"]:
+            print("Warning -", message)
         print(f"  Factor of safety:           {r['fs']:.2f}")
 
         print("\nSkin Friction (per layer):")
-        print(f"  {'top':>6} {'bot':>6} {'sv(psf)':>9} {'fs(psf)':>9} "
-              f"{'Q(kip)':>8}  method")
-        for ly in r['skin_friction']['layers']:
-            print(f"  {ly['top']:6.1f} {ly['bot']:6.1f} {ly['sigma_v']:9.0f} "
-                  f"{ly['f_s']:9.1f} {ly['Q'] / K:8.1f}  {ly['method']}")
+        print(f"  {'top':>6} {'bot':>6} {'sv(psf)':>9} {'fs(psf)':>9} {'Q(kip)':>8}  method")
+        for ly in r["skin_friction"]["layers"]:
+            print(
+                f"  {ly['top']:6.1f} {ly['bot']:6.1f} {ly['sigma_v']:9.0f} "
+                f"{ly['f_s']:9.1f} {ly['Q'] / K:8.1f}  {ly['method']}"
+            )
         print(f"  Q_s (total skin friction):  {r['Q_s'] / K:8.1f} kips")
 
-        b = r['end_bearing']
+        b = r["end_bearing"]
         print("\nEnd Bearing:")
         print(f"  Mode:                       {b['mode']}")
-        if b['Nq_star'] is not None:
+        if b["Nq_star"] is not None:
             print(f"  Nq*:                        {b['Nq_star']:.2f}")
         print(f"  sigma_v' at tip:            {b['sigma_v_tip']:.0f} psf")
         print(f"  q_p:                        {b['q_p']:.0f} psf")
         print(f"  Q_p (end bearing):          {r['Q_p'] / K:8.1f} kips")
 
-        print("\nPile self-weight:")
+        print(f"  Gross resistance:           {r['Q_gross'] / K:8.1f} kips")
+        print("\nEffective pile weight:")
         print(f"  W:                          {r['W'] / K:8.1f} kips")
 
         print("\nGoverning Allowable Capacity:")
         print(f"  COMPRESSION  Q_ult = Q_s + Q_p - W = {r['Q_ult_comp'] / K:8.1f} kips")
-        print(f"               Q_allow (FS={r['fs']:.1f})       = {r['Q_allow_comp'] / K:8.1f} kips")
-        print(f"  TENSION      Q_ult = Q_s + W       = {r['Q_ult_tension'] / K:8.1f} kips")
-        print(f"               Q_allow (FS={r['fs']:.1f})       = {r['Q_allow_tension'] / K:8.1f} kips")
+        print(
+            f"               Q_allow (FS={r['fs']:.1f})       = {r['Q_allow_comp'] / K:8.1f} kips"
+        )
+        print(f"  TENSION      Q_ult                 = {r['Q_ult_tension'] / K:8.1f} kips")
+        print(
+            f"               Q_allow (FS={r['fs']:.1f})       = {r['Q_allow_tension'] / K:8.1f} kips"
+        )
         print("=" * 70)
 
     # ------------------------------------------------------------------ #
@@ -447,10 +770,17 @@ class PileGeotechnicalCapacity:
         """Interactive terminal flow: prompt geometry + layers, then report."""
         print_header("Pile Geotechnical Capacity Calculator")
         try:
+            path = input("Pile model JSON file (blank for basic form): ").strip()
+            if path:
+                import json
+
+                with open(path, encoding="utf-8") as stream:
+                    print(json.dumps(self.analyze_model(json.load(stream)), indent=2))
+                return
             D = prompt_float(f"Pile diameter/width D (ft) [{self.D}]: ", self.D)
             L = prompt_float(f"Embedded length L (ft) [{self.L}]: ", self.L)
-            pile_type = input("Pile type (driven/drilled) [driven]: ").strip() or 'driven'
-            shape = input("Shape (circular/square) [circular]: ").strip() or 'circular'
+            pile_type = input("Pile type (driven/drilled) [driven]: ").strip() or "driven"
+            shape = input("Shape (circular/square) [circular]: ").strip() or "circular"
             gwt_raw = input("Groundwater depth (ft, blank = dry): ").strip()
             gwt = float(gwt_raw) if gwt_raw else None
             fs = prompt_float(f"Factor of safety [{self.fs}]: ", self.fs)
@@ -463,12 +793,23 @@ class PileGeotechnicalCapacity:
                 gamma = prompt_float("  Unit weight gamma (pcf) [120]: ", 120.0)
                 phi = prompt_float("  Friction angle phi (deg; 0 = clay) [30]: ", 30.0)
                 c = prompt_float("  Cohesion / c_u (psf) [0]: ", 0.0)
-                layers.append({'thickness': thickness, 'gamma': gamma,
-                               'phi': phi, 'c': c})
-        except ValueError as e:
-            print(f"Error: invalid input ({e})")
-            return
+                layers.append({"thickness": thickness, "gamma": gamma, "phi": phi, "c": c})
+            pile = type(self)(D, L, layers, pile_type, shape, gwt_depth=gwt, fs=fs)
+            pile.print_results()
+        except (OSError, TypeError, ValueError, KeyError) as exc:
+            print(f"Invalid pile model - {exc}")
 
-        self.__init__(pile_diameter=D, embedded_length=L, layers=layers,
-                      pile_type=pile_type, shape=shape, gwt_depth=gwt, fs=fs)
-        self.print_results()
+
+if __name__ == "__main__":
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(
+        description="Run a pile model (inputs and results in ft and lb)"
+    )
+    parser.add_argument("model", type=argparse.FileType("r"))
+    print(
+        json.dumps(
+            PileGeotechnicalCapacity.analyze_model(json.load(parser.parse_args().model)), indent=2
+        )
+    )

@@ -717,16 +717,30 @@ def draw_lateral_pile(ax, result):
     ax_v.set_title("Shear")
     ax_v.grid(True, ls=":", alpha=0.4)
 
-    # --- p-y curves at sample depths ---
-    for d, curve in sorted(result["p_y_curves"].items()):
-        y_in = [yi * 12.0 for yi in curve["y"]]      # ft -> in
-        p_klf = [pi / 1000.0 for pi in curve["p"]]   # lb/ft -> kip/ft
-        ax_py.plot(y_in, p_klf, lw=1.8, label=f"z = {d:g} ft")
-    ax_py.set_xlabel("deflection y (in)")
-    ax_py.set_ylabel("soil reaction p (kip/ft)")
-    ax_py.set_title("p-y curves")
-    ax_py.grid(True, ls=":", alpha=0.4)
-    ax_py.legend(loc="lower right", fontsize=8)
+    if 'capacity' in result:
+        sweep = result['capacity']
+        points = sweep['curve']
+        ax_py.plot([p['movement_in'] for p in points],
+                   [p['load_lb']/1000 for p in points], 'o-', ms=3)
+        if sweep['governing']:
+            ax_py.axhline(sweep['allowable_lb']/1000, color='firebrick', ls='--',
+                          label=sweep['governing'])
+            ax_py.legend()
+        ax_py.set_xlabel("head movement (in)")
+        ax_py.set_ylabel("load (kip)")
+        ax_py.set_title("Load–deflection curve")
+        ax_py.grid(True, ls=":", alpha=.4)
+    else:
+        # --- p-y curves at sample depths ---
+        for d, curve in sorted(result["p_y_curves"].items()):
+            y_in = [yi * 12.0 for yi in curve["y"]]      # ft -> in
+            p_klf = [pi / 1000.0 for pi in curve["p"]]   # lb/ft -> kip/ft
+            ax_py.plot(y_in, p_klf, lw=1.8, label=f"z = {d:g} ft")
+        ax_py.set_xlabel("deflection y (in)")
+        ax_py.set_ylabel("soil reaction p (kip/ft)")
+        ax_py.set_title("p-y curves")
+        ax_py.grid(True, ls=":", alpha=0.4)
+        ax_py.legend(loc="lower right", fontsize=8)
 
     fig.suptitle(
         f"Lateral pile (p-y)  |  y_head = {result['y_head_in']:.3f} in   "

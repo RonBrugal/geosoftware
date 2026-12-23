@@ -1,81 +1,233 @@
-"""Lateral pile capacity panel (p-y method), consuming borings_data.
-
-Reads the layered subsurface profile built in the Subsurface (SPT) panel and
-solves the laterally loaded pile by finite differences over p-y springs. The
-form supplies pile geometry/stiffness, the head load (and moment), and the
-head-fixity choice (free vs fixed).
-"""
+"""Lateral pile response, capacity and translating pile groups."""
 from gui.panels.boring_panel import BoringPanel
 from gui.widgets import Field
 from gui.plots import draw_lateral_pile
+from gui.qt import QtWidgets as W
+from lateral_pile import LateralPileCapacity, LateralPileGroup
+from lateral_soil import sand_k
 
-from lateral_pile import LateralPileCapacity
+MODEL_LABELS = {
+    'api_sand': 'API sand', 'reese_sand': 'Reese sand',
+    'soft_clay': 'Matlock soft clay', 'stiff_clay': 'Dry stiff clay',
+    'modified_stiff_clay': 'Modified dry stiff clay',
+    'wet_stiff_clay': 'Wet stiff clay', 'elastic': 'Elastic',
+    'custom': 'Custom p–y', 'liquefied': 'Liquefied sand',
+}
+
+
+def _pairs(text):
+    points = []
+    for pair in text.split():
+        parts = pair.split(',')
+        if len(parts) != 2:
+            raise ValueError("Enter number pairs separated by spaces, e.g. 0,0 0.1,300")
+        points.append(tuple(map(float, parts)))
+    return points
+
+
+class ProfileEditor(W.QDialog):
+    columns = [('model', 'Soil law'), ('thickness', 'Layer ft'), ('gamma', 'γ pcf'),
+               ('gamma_sat', 'γ sat pcf'), ('phi', 'φ deg'), ('c', 'Su psf'),
+               ('epsilon50', 'ε50'), ('k_py', 'k pci'), ('ks', 'K lb/ft²'),
+               ('ks_gradient', 'K slope lb/ft³'), ('py', 'p–y pairs')]
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Lateral pile inputs")
+        self.resize(1060, 440)
+        box = W.QVBoxLayout(self)
+        box.addWidget(W.QLabel("Manual layers start at grade. The last layer continues to the toe. "
+                               "Enter bulk weights and use the water setting on the main form."))
+        self.table = W.QTableWidget(0, len(self.columns))
+        self.table.setHorizontalHeaderLabels([label for _, label in self.columns])
+        for j, width in enumerate((168, 77, 66, 75, 58, 68, 66, 66, 86, 108, 161)):
+            self.table.setColumnWidth(j, width)
+        box.addWidget(self.table)
+        bar = W.QHBoxLayout()
+        for label, callback in [('Add layer', self.add_row), ('Remove selected', self.remove_row)]:
+            button = W.QPushButton(label)
+            button.clicked.connect(callback)
+            bar.addWidget(button)
+        box.addLayout(bar)
+        box.addWidget(W.QLabel("Custom p–y pairs use movement in ft and resistance in lb/ft. "
+                               "Separate pairs with spaces, e.g. 0,0 0.01,250 0.1,700."))
+        box.addWidget(W.QLabel("Optional inputs below apply to either soil source. Leave unused fields blank."))
+        form = W.QFormLayout()
+        self.entries = {}
+        for key, label in [('moment_curvature', 'Section pairs (curvature 1/ft, moment lb-ft)'),
+                           ('soil_movement', 'Ground movement (depth from head ft, movement ft)'),
+                           ('distributed_load', 'Distributed load (depth from head ft, lb/ft)'),
+                           ('rows', 'Group rows (pile count, p-multiplier)')]:
+            self.entries[key] = W.QLineEdit()
+            form.addRow(label, self.entries[key])
+        box.addLayout(form)
+        done = W.QPushButton("Done")
+        done.clicked.connect(self.accept)
+        box.addWidget(done)
+        self.add_row()
+
+    def add_row(self):
+        i = self.table.rowCount()
+        self.table.insertRow(i)
+        model = W.QComboBox()
+        for key, name in MODEL_LABELS.items():
+            model.addItem(name, key)
+        self.table.setCellWidget(i, 0, model)
+        for j, val in enumerate(('40', '120', '', '32', '', '0.01', '', '', '', ''), 1):
+            self.table.setItem(i, j, W.QTableWidgetItem(val))
+
+    def remove_row(self):
+        i = self.table.currentRow()
+        if i >= 0:
+            self.table.removeRow(i)
+
+    def layers(self):
+        out = []
+        for i in range(self.table.rowCount()):
+            lay = dict(model=self.table.cellWidget(i, 0).currentData())
+            for j, (key, _) in enumerate(self.columns[1:], 1):
+                value = self.table.item(i, j).text().strip()
+                if value:
+                    lay[key] = _pairs(value) if key == 'py' else float(value)
+            if 'thickness' not in lay or 'gamma' not in lay:
+                raise ValueError(f"Layer {i+1} needs a thickness and weight.")
+            out.append(lay)
+        return out
 
 
 class LateralPilePanel(BoringPanel):
     title = "Lateral Pile Capacity (p-y method)"
 
+    def __init__(self, window=None, parent=None):
+        super().__init__(window, parent)
+        self.findChild(W.QSplitter).setSizes([415, 785])
+
+    def extra_left_widgets(self):
+        self.editor = ProfileEditor(self)
+        button = W.QPushButton("Edit layers, section and group…")
+        button.clicked.connect(self.editor.exec)
+        widgets = super().extra_left_widgets()
+        def update():
+            v = self.form.values()
+            widgets[0].setVisible(v['source'] == 'boring')
+            self.form.set_row_visible('gwt_depth', v['water'] == 'depth')
+            self.form.set_row_visible('applied_moment', v['head_fixity'] == 'free')
+            self.form.set_row_visible('lateral_load', v['mode'] != 'movement')
+            self.form.set_row_visible('head_in', v['mode'] == 'movement')
+            for field in ('service', 'rotation', 'bending', 'shear', 'factor'):
+                self.form.set_row_visible(field, v['mode'] == 'capacity')
+        for name in ('source', 'mode', 'water', 'head_fixity'):
+            self.form.on_choice_changed(name, update)
+        update()
+        return widgets+[button]
+
     def fields(self):
+        def choice(key, label, *options):
+            return Field(key, label, kind='choice', choices=options)
         return [
-            Field("pile_diameter", "Pile diameter b", 1.5, "ft",
-                  minimum=0.25, maximum=12.0, step=0.25),
-            Field("pile_length", "Pile length L", 40.0, "ft",
-                  minimum=5.0, maximum=300.0, step=1.0),
-            Field("head_fixity", "Head fixity", kind="choice",
-                  choices=[("Free", "free"), ("Fixed", "fixed")]),
-            Field("lateral_load", "Lateral load P", 20000.0, "lb",
-                  minimum=0.0, maximum=2.0e7, step=1000.0),
-            Field("applied_moment", "Head moment (free only)", 0.0, "lb-ft",
-                  minimum=0.0, maximum=2.0e8, step=1000.0),
-            Field("EI", "Flexural rigidity EI (0 = concrete)", 0.0, "lb-ft²",
-                  minimum=0.0, maximum=1.0e13, decimals=0, step=1.0e7),
-            Field("gwt_depth", "GWT depth (0 = dry)", 0.0, "ft",
-                  minimum=0.0, maximum=300.0, step=1.0),
-            Field("epsilon50", "Clay strain ε50", 0.01, "",
-                  minimum=0.001, maximum=0.05, decimals=3, step=0.001),
-            Field("n_nodes", "FD nodes", 121, "", kind="int",
-                  minimum=21, maximum=401, step=10),
+            choice('source', 'Soil profile', ('SPT boring', 'boring'), ('Manual layers', 'manual')),
+            choice('mode', 'Analysis', ('Head shear', 'load'), ('Head movement', 'movement'),
+                   ('Capacity sweep', 'capacity')),
+            Field('pile_diameter', 'Pile width', 1.5, 'ft', minimum=.25, maximum=12, step=.25),
+            Field('pile_length', 'Total pile length', 40., 'ft', minimum=1, maximum=300),
+            Field('free_length', 'Length above grade', 0., 'ft'),
+            choice('head_fixity', 'Head', ('Free', 'free'), ('Fixed', 'fixed')),
+            Field('lateral_load', 'Shear / sweep maximum', 20000, 'lb', step=1000),
+            Field('head_in', 'Head movement', 1., 'in', minimum=-100., step=.1),
+            Field('applied_moment', 'Constant head moment', 0., 'lb-ft', minimum=-1e9),
+            Field('axial_load', 'Thrust per pile', 0., 'lb', minimum=-1e9),
+            Field('EI', 'EI (0 = concrete)', 0., 'lb-ft²', maximum=1.e13, decimals=0, step=1.e7),
+            choice('water', 'Groundwater', ('Boring / manual dry', 'inherit'),
+                   ('Dry', 'dry'), ('Depth below grade', 'depth')),
+            Field('gwt_depth', 'Water depth (0 = grade)', 0., 'ft'),
+            choice('loading', 'Spring envelope', ('Static', 'static'), ('Cyclic', 'cyclic')),
+            choice('georgiadis', 'Layer depth', ('Actual', False), ('Georgiadis', True)),
+            Field('n_nodes', 'Nodes', 121, kind='int', minimum=21, maximum=1001, step=10),
+            Field('service', 'Movement limit (0 = off)', 0., 'in', step=.1),
+            Field('rotation', 'Rotation limit (0 = off)', 0., 'rad', decimals=5, step=.001),
+            Field('bending', 'Bending limit (0 = off)', 0., 'lb-ft', step=10000),
+            Field('shear', 'Shear limit (0 = off)', 0., 'lb', step=1000),
+            Field('factor', 'Strength safety factor', 1., minimum=1, step=.1),
         ]
 
     def compute(self, v):
-        bid = self.current_boring()
-        if bid is None:
-            raise ValueError("No boring selected. Build a profile in the "
-                             "Subsurface (SPT) panel first.")
-        data = self.window_ref.borings_data.get(bid, {})
-        if not (data.get("depths") and
-                (data.get("soil types") or data.get("soil_types"))):
-            raise ValueError(f"Boring '{bid}' has no depth/soil-type profile. "
-                             "Click 'Rebuild now' in the SPT panel.")
-
-        gwt = v["gwt_depth"]
-        EI = v["EI"]
-        moment = v["applied_moment"] if v["head_fixity"] == "free" else 0.0
-        pile = LateralPileCapacity.from_borings_data(
-            self.window_ref.borings_data, bid,
-            pile_diameter=v["pile_diameter"],
-            pile_length=v["pile_length"],
-            lateral_load=v["lateral_load"],
-            head_fixity=v["head_fixity"],
-            applied_moment=moment,
-            EI=(EI if EI > 0 else None),
-            gwt_depth=(gwt if gwt > 0 else None),
-            epsilon50=v["epsilon50"],
-            n_nodes=v["n_nodes"],
-        )
-        result = pile.solve()
-
-        conv = "converged" if result["converged"] else "NOT CONVERGED"
-        lines = [
-            f"Boring {bid}  |  head: {result['head_fixity']}  |  "
-            f"{conv} ({result['iterations']} iters)",
-            f"Head deflection  y_top = {result['y_head_in']:.3f} in",
-            f"Head moment      M_top = {result['M_head'] / 1000.0:,.1f} kip-ft",
-            f"Max moment       M_max = {result['M_max'] / 1000.0:,.1f} kip-ft "
-            f"at z = {result['M_max_depth']:.1f} ft",
-            f"Max shear        V_max = {result['V_max'] / 1000.0:,.1f} kip",
-        ]
+        manual = v.get('source') == 'manual'
+        mode = v.get('mode', 'load')
+        bid = None if manual else self.current_boring()
+        if not manual and bid is None:
+            raise ValueError("Select manual layers or build an SPT boring.")
+        entries = self.editor.entries if hasattr(self, 'editor') else {}
+        extras = {k: _pairs(e.text()) for k, e in entries.items() if e.text().strip()}
+        rows = extras.pop('rows', [])
+        head = v.get('head_in', 0.)/12 if mode == 'movement' else None
+        opts = dict(pile_diameter=v['pile_diameter'], pile_length=v['pile_length'],
+                    lateral_load=v['lateral_load'] if mode == 'load' and not rows else 0.,
+                    head_fixity=v['head_fixity'], EI=v['EI'] or None,
+                    applied_moment=v['applied_moment'] if v['head_fixity'] == 'free' else 0.,
+                    n_nodes=v['n_nodes'], head_displacement=None if rows else head,
+                    loading=v.get('loading', 'static'), axial_load=v.get('axial_load', 0.),
+                    free_length=v.get('free_length', 0.), georgiadis=v.get('georgiadis', False),
+                    **extras)
+        if v.get('water') != 'inherit':
+            opts['gwt_depth'] = None if v.get('water') == 'dry' else v['gwt_depth']
+        if manual:
+            pile = LateralPileCapacity(layers=self.editor.layers(), **opts)
+        else:
+            pile = LateralPileCapacity.from_borings_data(self.window_ref.borings_data, bid, **opts)
+        lines = []
+        if rows:
+            if mode == 'capacity' or any(not n.is_integer() for n, _ in rows):
+                raise ValueError("Use integer row counts and head shear or movement for groups.")
+            group = LateralPileGroup([(pile, int(n), f) for n, f in rows])
+            g = group.solve(**({'head_displacement': head} if head is not None
+                               else {'lateral_load': v['lateral_load']}))
+            lines.append(f"Group shear {g['P']/1000:.3f} kip. Plot shows pile with largest |M|.")
+            lines.extend(f"Row {i} · {a['count']} piles · {a['row_load_lb']/1000:.3f} kip total"
+                         for i, a in enumerate(g['rows'], 1))
+            result = dict(max((row['pile'] for row in g['rows']), key=lambda r: abs(r['M_max'])))
+            result['group_rows'] = g['rows']
+        elif mode == 'capacity':
+            data = pile.capacity(v['lateral_load'], service_limit_in=v['service'] or None,
+                                 rotation_limit=v['rotation'] or None, moment_limit=v['bending'] or None,
+                                 shear_limit=v['shear'] or None, safety_factor=v['factor'])
+            result = pile.load_deflection([data['curve'][-1]['load_lb']])[0]
+            result['capacity'] = data
+            lines.append("Selected criteria only. Plot shows the last balanced load.")
+            if data['governing']:
+                lines.append(f"Limiting load {data['allowable_lb']/1000:.3f} kip · {data['governing']}")
+            else:
+                lines.append("No governing load established within the sweep.")
+            for key, val in data['limits_lb'].items():
+                name = "Plastic soil bound only" if key == 'soil' else key
+                lines.append(f"{name} = {val/1000:.3f} kip")
+            if data['unreached']:
+                lines.append("Unreached limits · " + ", ".join(data['unreached']))
+            if data['stop_reason']:
+                lines.append(data['stop_reason'])
+        else:
+            result = pile.solve()
+        lines += [f"Head {result['y_head_in']:.4f} in · shear {result['P']/1000:.3f} kip · "
+                  f"rotation {result['slope'][0]:.6g} rad",
+                  f"Head M {result['M_head']/1000:.2f} kip-ft · peak M {result['M_max']/1000:.2f} kip-ft "
+                  f"at {result['M_max_depth']:.2f} ft · peak shear {result['V_max']/1000:.2f} kip",
+                  f"Balance errors {result['force_error_lb']:.3g} lb, {result['moment_error_lb_ft']:.3g} lb-ft",
+                  "Dry" if pile.gwt_depth is None else f"Water depth {pile.gwt_depth:g} ft"]
+        for lay in pile.layers:
+            desc = f"{lay['top']:g} ft · {MODEL_LABELS[lay['model']]} · γ {lay['gamma']:g} pcf"
+            if 'sand' in lay['model']:
+                ks = [lay['k_py'] or sand_k(lay['phi'], wet) for wet in (False, True)]
+                desc += f" · φ {lay['phi']:g}° · dry/wet k {ks[0]:g}/{ks[1]:g} pci"
+            elif 'clay' in lay['model']:
+                desc += f" · Su {lay['c']:g} psf · ε50 {lay['epsilon50']:g}"
+            elif lay['model'] == 'elastic':
+                desc += f" · K {lay.get('ks', 0):g} lb/ft² + {lay.get('ks_gradient', 0):g} lb/ft³ × depth"
+            lines.append(desc)
         return result, lines
+
+    def on_run(self):
+        self.canvas.clear()
+        self.canvas.refresh()
+        super().on_run()
 
     def draw(self, ax, v, ctx):
         draw_lateral_pile(ax, ctx)

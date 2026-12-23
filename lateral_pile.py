@@ -1,469 +1,477 @@
-"""Lateral capacity of single piles by the p-y (nonlinear Winkler) method.
+"""Single-pile beam-column analysis with nonlinear Winkler springs, in ft and lb.
 
-A laterally loaded pile is modeled as an elastic beam (flexural rigidity EI)
-supported by a bed of independent nonlinear soil springs. The spring force per
-unit length, p, is a function of the local lateral deflection y and depth z,
-given by a "p-y curve". The beam-on-nonlinear-foundation equation is:
-
-    EI * d4y/dx4 + Es(y, z) * y = 0          Es = p / y  (secant soil modulus)
-
-Because Es depends on y, the system is solved by finite differences and Picard
-iteration: assume springs -> solve the linear beam -> re-read the springs from
-the new deflection profile -> repeat to convergence.
-
-Head fixity is a boundary-condition swap at the top node:
-  - FREE head : prescribed moment (EI*y'' = M_top) and shear (EI*y''' = P_top).
-  - FIXED head: prescribed zero slope (y' = 0, the cap restrains rotation) and
-                shear. A restraining ("fixing") moment develops at the head.
-The tip is treated as a free end (M = 0, V = 0).
-
-Outputs include the full deflection, slope, bending moment, shear, and soil
-reaction profiles versus depth, plus the p-y curves at representative depths.
-
-Units (Imperial, consistent with the rest of the package):
-    lengths/diameter   ft          deflection reported in inches as well
-    unit weight        pcf
-    cohesion / c_u     psf
-    EI                 lb-ft^2
-    lateral load P     lb           moment M  lb-ft           shear V  lb
-    soil reaction p    lb/ft        soil modulus Es  lb/ft^2
-
-p-y models:
-- Soft clay (cohesive)  : Matlock (1970)
-- Sand (cohesionless)   : Reese, Cox & Koop (1974) / API RP 2A-WSD
-
-References (analysis methods, author and year):
-- Soft-clay p-y curve, p_u and y50 = 2.5*eps50*b :
-    Matlock, H. (1970), "Correlations for design of laterally loaded piles in
-    soft clay", Proc. 2nd Offshore Technology Conf., OTC 1204, Vol. 1, pp. 577-594.
-- Sand p-y curve, wedge/flow p_u (C1, C2, C3) and the A*p_u*tanh(kz/(A*p_u)*y) form :
-    Reese, L.C., Cox, W.R. & Koop, F.D. (1974), "Analysis of laterally loaded
-    piles in sand", Proc. 6th Offshore Technology Conf., OTC 2080, Vol. 2,
-    pp. 473-483; adopted by API RP 2A-WSD (2000), 21st ed.
-- Initial modulus of subgrade reaction k for sand (above/below water table) :
-    Terzaghi, K. (1955), "Evaluation of coefficients of subgrade reaction",
-    Geotechnique, 5(4), pp. 297-326; values tabulated by Reese et al. (1974).
-- Finite-difference solution of the beam-on-nonlinear-foundation equation :
-    Gleser, S.M. (1953), "Lateral load tests on vertical fixed-head and
-    free-head piles", ASTM STP 154; Reese, L.C. & Van Impe, W.F. (2011),
-    "Single Piles and Pile Groups Under Lateral Loading", 2nd ed., CRC Press.
+Positive shear and deflection point in the same direction. M = EI y''.
+Positive axial thrust acts in compression. See LATERAL_PILES.md for the
+discretization, scope of the design checks, sources and input conventions.
 """
+from copy import copy
 import math
-from typing import List, Optional
 
 import numpy as np
+from scipy.linalg import solveh_banded
+from scipy.optimize import brentq
 
 from cli import print_header, prompt_float
+from lateral_soil import Spring, equivalent_tops, normalize, positive_curve, spring
+from soil_profile import SoilColumn, check_value, positive
 from soil_properties import Stratums_and_SoilProps
 
-__all__ = ["LateralPileCapacity"]
+__all__ = ['LateralPileCapacity', 'LateralPileGroup', 'LateralAnalysisError']
+
+
+class LateralAnalysisError(ValueError):
+    """A displacement field could not be certified as a stable equilibrium."""
+
+
+def _profile(value, z, name):
+    if callable(value):
+        values = np.array([value(x) for x in z], dtype=float)
+    else:
+        values = np.asarray(value, dtype=float)
+        if values.ndim == 2:
+            if values.shape[1] != 2 or len(values) < 2 or np.any(np.diff(values[:, 0]) <= 0):
+                raise ValueError(f"{name} needs increasing (depth, value) pairs.")
+            if not np.isfinite(values).all():
+                raise ValueError(f"Nonfinite {name}.")
+            values = np.interp(z, *values.T)
+        elif not values.ndim:
+            values = np.full_like(z, float(values))
+    if values.shape != z.shape or not np.isfinite(values).all():
+        raise ValueError(f"Supply a finite {name} at every node.")
+    return values
 
 
 class LateralPileCapacity:
-    """Single-pile lateral analysis by finite differences over p-y springs."""
+    """Calculate lateral response under head load or prescribed head displacement.
 
-    GAMMA_W = 62.4            # unit weight of water (pcf)
-    PCI_TO_PCF = 1728.0       # lb/in^3 -> lb/ft^3 for the subgrade modulus k
-    COHESIVE_PHI = 1.0        # phi below this (deg) => cohesive (clay) p-y model
-    E_CONCRETE = 5.184e8      # default pile modulus (psf) ~ 3.6e6 psi (concrete)
-    Y_FLOOR = 1.0e-5          # ft; floor on |y| for the secant Es = p/y
+    Soil layers and water depths start at grade. Profiles use depth from pile
+    head. Displacements, including soil movement and prescribed head displacement,
+    are in feet. The capacity method accepts its service movement limit in inches.
+    """
+    E_CONCRETE = 5.184e8
+    GAMMA_W = 62.4
 
-    # Initial modulus of subgrade reaction k for sand (lb/in^3) by relative
-    # density, split above / below the water table (Reese / API typical values).
-    K_SAND_ABOVE = {'loose': 25.0, 'medium': 90.0, 'dense': 225.0}
-    K_SAND_BELOW = {'loose': 20.0, 'medium': 60.0, 'dense': 125.0}
-
-    def __init__(self, pile_diameter, pile_length, lateral_load,
-                 head_fixity='free', applied_moment=0.0,
-                 EI: Optional[float] = None, pile_modulus: Optional[float] = None,
-                 layers: Optional[List[dict]] = None,
-                 gamma: float = 120.0, phi: float = 32.0, cohesion: float = 0.0,
-                 epsilon50: float = 0.01, k_py: Optional[float] = None,
-                 gwt_depth: Optional[float] = None, J: float = 0.5,
-                 n_nodes: int = 101, max_iter: int = 200, tol: float = 1.0e-7,
-                 relax: float = 0.5):
-        """Initialize a laterally loaded single-pile analysis.
-
-        Parameters
-        ----------
-        pile_diameter : float
-            Pile diameter / width b (ft).
-        pile_length : float
-            Embedded pile length L (ft).
-        lateral_load : float
-            Lateral load P applied at the pile head (lb).
-        head_fixity : str
-            'free' or 'fixed'. Free heads may also carry applied_moment.
-        applied_moment : float
-            Moment applied at a free head (lb-ft); ignored for fixed heads.
-        EI : float, optional
-            Flexural rigidity (lb-ft^2). If omitted, computed from pile_modulus
-            and a solid circular section, I = pi*b^4/64.
-        pile_modulus : float, optional
-            Pile Young's modulus (psf), used with the circular section when EI is
-            not given. Defaults to concrete (~3.6e6 psi).
-        layers : list of dict, optional
-            Soil profile from the surface down; each dict may give 'thickness'
-            (ft), 'gamma' (pcf), 'phi' (deg), 'c'/'c_u' (psf), 'epsilon50', and
-            'k_py' (lb/in^3). When None, a homogeneous layer is built from the
-            scalar gamma/phi/cohesion/epsilon50/k_py.
-        gamma, phi, cohesion, epsilon50, k_py : float
-            Homogeneous-layer fallback soil properties.
-        gwt_depth : float, optional
-            Depth to the water table (ft); None => dry.
-        J : float
-            Matlock's clay constant (typ. 0.5).
-        n_nodes : int
-            Number of finite-difference nodes along the pile (>= 11).
-        max_iter, tol, relax : int, float, float
-            Picard iteration controls (iterations, deflection tolerance in ft,
-            and under-relaxation factor on the soil modulus).
-        """
-        if pile_diameter <= 0:
-            raise ValueError("pile_diameter must be > 0")
-        if pile_length <= 0:
-            raise ValueError("pile_length must be > 0")
-        if n_nodes < 11:
-            raise ValueError("n_nodes must be >= 11")
-        head_fixity = head_fixity.lower()
-        if head_fixity not in ('free', 'fixed'):
-            raise ValueError("head_fixity must be 'free' or 'fixed'")
-
-        self.b = pile_diameter
-        self.L = pile_length
-        self.P = lateral_load
-        self.head_fixity = head_fixity
-        self.M_top = applied_moment if head_fixity == 'free' else 0.0
-        self.gwt_depth = gwt_depth
-        self.J = J
-        self.n_nodes = n_nodes
-        self.max_iter = max_iter
-        self.tol = tol
-        self.relax = relax
-
-        if EI is not None:
-            self.EI = EI
-        else:
-            E = pile_modulus if pile_modulus is not None else self.E_CONCRETE
-            I = math.pi * self.b ** 4 / 64.0
-            self.EI = E * I
+    def __init__(self, pile_diameter, pile_length, lateral_load=0.,
+                 head_fixity='free', applied_moment=0., EI=None, pile_modulus=None,
+                 layers=None, gamma=120., phi=32., cohesion=0., epsilon50=.01,
+                 k_py=None, gwt_depth=None, J=.5, n_nodes=101, max_iter=200,
+                 tol=1.e-7, relax=.5, *, model=None, loading='static',
+                 axial_load=0., free_length=0., head_displacement=None,
+                 soil_movement=0., distributed_load=0., georgiadis=False,
+                 moment_curvature=None, p_multiplier=1.):
+        self.b = positive(pile_diameter, 'Pile width')
+        self.L = positive(pile_length, 'Pile length')
+        self.free_length = check_value(free_length, 'Free length')
+        if free_length >= self.L:
+            raise ValueError("Pile must extend below grade.")
+        self.head_fixity = head_fixity.lower()
+        if self.head_fixity not in ('free', 'fixed'):
+            raise ValueError("head_fixity must be free or fixed.")
+        if self.head_fixity == 'fixed' and applied_moment:
+            raise ValueError("Specify a moment only for a free head.")
+        if head_displacement is not None and lateral_load:
+            raise ValueError("Specify either head displacement or head shear.")
+        if not all(math.isfinite(x) for x in (lateral_load, applied_moment, axial_load,
+                                               head_displacement or 0.)):
+            raise ValueError("Loads and displacements must be finite.")
+        self.P, self.M_top, self.axial_load = lateral_load, applied_moment, axial_load
+        self.head_displacement = head_displacement
         self.pile_modulus = pile_modulus
-
-        self.layers = self._normalize_layers(
-            layers, gamma, phi, cohesion, epsilon50, k_py)
-
-        # Finite-difference grid
-        self.n = n_nodes - 1                # last node index
-        self.h = self.L / self.n            # node spacing (ft)
-        self.z = np.linspace(0.0, self.L, n_nodes)
-
-        # Per-node p-y parameters, frozen at the node depths
-        self._node_props = [self._build_node(zi) for zi in self.z]
-
-    # ------------------------------------------------------------------ #
-    # Construction helpers
-    # ------------------------------------------------------------------ #
-    def _normalize_layers(self, layers, gamma, phi, cohesion, epsilon50, k_py):
-        if not layers:
-            layers = [{'thickness': self.L, 'gamma': gamma, 'phi': phi,
-                       'c': cohesion, 'epsilon50': epsilon50, 'k_py': k_py}]
-        out, top = [], 0.0
-        for lay in layers:
-            thickness = float(lay['thickness'])
-            if thickness <= 0:
-                raise ValueError("layer thickness must be > 0")
-            c = lay.get('c', lay.get('c_u', cohesion))
-            out.append({
-                'top': top,
-                'bot': top + thickness,
-                'gamma': float(lay.get('gamma', gamma)),
-                'phi': float(lay.get('phi', phi)),
-                'c': float(c if c is not None else 0.0),
-                'epsilon50': float(lay.get('epsilon50', epsilon50)),
-                'k_py': lay.get('k_py', k_py),
-            })
-            top += thickness
-        if out[-1]['bot'] < self.L:          # extend deepest stratum to the tip
-            out[-1]['bot'] = self.L
-        return out
+        if EI is None:
+            E = self.E_CONCRETE if pile_modulus is None else positive(pile_modulus, 'E')
+            EI = E*math.pi*self.b**4/64
+        self.EI = positive(EI, 'EI')
+        self.mc = None
+        if moment_curvature is not None:
+            self.mc = positive_curve(moment_curvature, 'Moment-curvature', increasing=True)
+            self.EI = self.mc[1, 1]/self.mc[0, 1]
+            if abs(self.M_top) > self.mc[1, -1]:
+                raise ValueError("Applied moment exceeds section curve.")
+        if loading not in ('static', 'cyclic'):
+            raise ValueError("Use static or cyclic loading.")
+        self.loading = loading
+        self.gwt_depth = None if gwt_depth is None else check_value(gwt_depth, 'Water depth')
+        self.J = check_value(J, 'J')
+        self.p_multiplier = positive(p_multiplier, 'Group multiplier')
+        if not isinstance(n_nodes, int) or n_nodes < 11:
+            raise ValueError("n_nodes must be an integer >= 11.")
+        if not isinstance(max_iter, int) or max_iter < 1:
+            raise ValueError("max_iter must be positive.")
+        self.max_iter = max_iter
+        self.tol = positive(tol, 'Movement tolerance')
+        self.relax = check_value(positive(relax, 'Relaxation'), 'Relaxation', 0, 1.)
+        self.n_nodes, self.n = n_nodes, n_nodes-1
+        self.h = self.L/self.n
+        self.z = np.linspace(0., self.L, n_nodes)
+        self.weights = np.full(n_nodes, self.h)
+        self.weights[[0, -1]] *= .5
+        self.movement = _profile(soil_movement, self.z, 'ground displacement')
+        self.q = _profile(distributed_load, self.z, 'distributed load')
+        defaults = dict(gamma=gamma, phi=phi, c=cohesion, epsilon50=epsilon50,
+                        model=model, k_py=k_py)
+        self.layers = normalize(layers, self.L-free_length, defaults, loading)
+        self.georgiadis = georgiadis
+        self.equivalent_depths = (equivalent_tops(self.layers, self._homogeneous)
+                                  if georgiadis else [a['top'] for a in self.layers])
+        self.springs = [self._spring(z) for z in self.z]
 
     @classmethod
     def from_borings_data(cls, borings_data, boring_id, pile_diameter,
                           pile_length, lateral_load, **kwargs):
-        """Build a lateral analysis from the shared SPT `borings_data` profile.
-
-        Each boring layer's gamma/phi/cohesion come from Stratums_and_SoilProps
-        soil-type correlations (cohesion converted ksf -> psf).
-        """
-        if boring_id not in borings_data:
-            raise ValueError(f"Boring '{boring_id}' not found in borings_data")
-        data = borings_data[boring_id]
-        depths = data.get('depths') or []
-        soil_types = data.get('soil types') or data.get('soil_types') or []
-        n_for_corr = (data.get('n160_values') or data.get('n60_values')
-                      or data.get('n_values') or [])
-        if not (depths and soil_types):
-            raise ValueError(f"Boring '{boring_id}' has no depth/soil-type profile.")
-
+        """Use measured lateral_layers when supplied. Otherwise check the SPT profile."""
+        data = borings_data.get(boring_id)
+        if not data:
+            raise ValueError(f"No boring {boring_id}.")
+        settings = data.get('spt_settings', {})
+        kwargs.setdefault('gwt_depth', settings.get('gwt_depth'))
+        if 'lateral_layers' in data:
+            return cls(pile_diameter, pile_length, lateral_load,
+                       layers=data['lateral_layers'], **kwargs)
+        depths = data.get('depths', [])
+        codes = data.get('soil types') or data.get('soil_types', [])
+        counts = data.get('n160_values') or data.get('n60_values') or data.get('n_values', [])
+        if not depths or len(depths) != len(codes) or len(counts) != len(depths):
+            raise ValueError("Provide a soil code and SPT count at every depth.")
+        weights = data.get('unit_weight_layers') or []
+        SoilColumn(0, layers=weights)  # also validates ordered weight boundaries
         layers = []
-        for i, depth in enumerate(depths):
-            thickness = depth if i == 0 else depths[i] - depths[i - 1]
-            if thickness <= 0:
-                continue
-            n_val = n_for_corr[i] if i < len(n_for_corr) else 0.0
-            strat = Stratums_and_SoilProps(
-                thickness=thickness, n_value=n_val, soil_type=int(soil_types[i]))
-            layers.append({
-                'thickness': thickness,
-                'gamma': strat.unit_weight,
-                'phi': strat.phi,
-                'c': strat.cohesion * 1000.0,   # ksf -> psf
-            })
-        if not layers:
-            raise ValueError(f"Boring '{boring_id}' produced no usable layers.")
+        top = 0.
+        for i, (depth, code, count) in enumerate(zip(depths, codes, counts)):
+            positive(depth-top, 'SPT depth increment')
+            if code not in range(1, 7):
+                raise ValueError("SPT soil codes must be 1 to 6.")
+            check_value(count, 'SPT count for correlation (use measured layers outside range)', 0, 50)
+            soil = Stratums_and_SoilProps(thickness=depth-top, n_value=count, soil_type=code)
+            if soil.phi > 50:
+                raise ValueError("Inferred friction angle exceeds 50 degrees. Use measured layers.")
+            bottom = depth if i+1 < len(depths) else max(depth, pile_length)
+            for boundary in [x for x, _ in weights if top < x < bottom] + [bottom]:
+                gamma = next((w for x, w in reversed(weights) if x <= top),
+                             settings.get('unit_weight', soil.unit_weight))
+                layers.append(dict(thickness=boundary-top, gamma=gamma, phi=soil.phi,
+                                   c=soil.cohesion*1000))
+                top = boundary
         return cls(pile_diameter, pile_length, lateral_load, layers=layers, **kwargs)
 
-    def _layer_at(self, z):
-        for lay in self.layers:
-            if lay['top'] <= z <= lay['bot']:
-                return lay
-        return self.layers[-1]
+    def _stress(self, lay, top, length):
+        dry = length if self.gwt_depth is None else min(length, max(0., self.gwt_depth-top))
+        wet = length-dry
+        effective = lay.get('gamma_sat', lay['gamma']) - self.GAMMA_W
+        if wet > 0 and effective <= 0:
+            raise ValueError("Below groundwater use saturated weight above 62.4 pcf.")
+        return dry*lay['gamma'] + wet*effective
 
-    def _effective_stress_at(self, z):
-        """Vertical effective stress sigma_v' (psf) at depth z (ft)."""
-        gw = self.gwt_depth if self.gwt_depth is not None else float('inf')
-        sigma = 0.0
-        for lay in self.layers:
-            top, bot = lay['top'], lay['bot']
-            if z <= top:
-                break
-            seg_bot = min(z, bot)
-            a_top, a_bot = top, min(seg_bot, gw)
-            if a_bot > a_top:
-                sigma += lay['gamma'] * (a_bot - a_top)
-            b_top, b_bot = max(top, gw), seg_bot
-            if b_bot > b_top:
-                sigma += (lay['gamma'] - self.GAMMA_W) * (b_bot - b_top)
-        return sigma
+    def _homogeneous(self, lay, z):
+        return spring(lay, z, self._stress(lay, 0., z), self.b,
+                      self.gwt_depth is not None and z >= self.gwt_depth, self.J, self.loading)
 
-    def _k_sand(self, phi, submerged):
-        """Initial subgrade modulus k (lb/ft^3) for sand from phi.
+    def _spring(self, depth):
+        z = depth-self.free_length
+        if z < -1.e-10:
+            return Spring('air', 0., 0.)
+        z = max(z, 0.)
+        stress = 0.
+        for i, lay in enumerate(self.layers):
+            inside = z <= lay['bot']+1.e-10 or i == len(self.layers)-1
+            if inside and self.georgiadis:
+                return self._homogeneous(lay, self.equivalent_depths[i]+z-lay['top'])
+            stress += self._stress(lay, lay['top'], (z if inside else lay['bot'])-lay['top'])
+            if inside:
+                return spring(lay, z, stress, self.b,
+                              self.gwt_depth is not None and z >= self.gwt_depth,
+                              self.J, self.loading)
 
-        Above/below-water-table values -- Terzaghi (1955); tabulated for the p-y
-        method by Reese, Cox & Koop (1974).
-        """
-        density = 'loose' if phi < 30 else ('medium' if phi < 36 else 'dense')
-        table = self.K_SAND_BELOW if submerged else self.K_SAND_ABOVE
-        return table[density] * self.PCI_TO_PCF
-
-    def _build_node(self, z):
-        """Freeze the p-y parameters for the node at depth z."""
-        lay = self._layer_at(z)
-        sigma_v = self._effective_stress_at(max(z, 1e-6))
-        cohesive = lay['phi'] < self.COHESIVE_PHI
-        b = self.b
-
-        if cohesive:
-            # Soft-clay p_u (shallow wedge vs. deep flow) and y50 -- Matlock (1970)
-            c_u = lay['c']
-            pu1 = (3.0 + sigma_v / c_u + self.J * z / b) * c_u * b if c_u > 0 else 0.0
-            pu2 = 9.0 * c_u * b
-            p_u = min(pu1, pu2) if c_u > 0 else 0.0
-            y50 = 2.5 * lay['epsilon50'] * b
-            return {'z': z, 'cohesive': True, 'p_u': p_u, 'y50': y50}
-
-        # Sand wedge/flow p_u and the C1, C2, C3 coefficients -- Reese, Cox &
-        # Koop (1974); API RP 2A-WSD (2000)
-        phi = lay['phi']
-        phi_r = math.radians(phi)
-        alpha = phi_r / 2.0
-        beta = math.pi / 4.0 + phi_r / 2.0
-        K0 = 0.4
-        Ka = math.tan(math.pi / 4.0 - phi_r / 2.0) ** 2
-        tb = math.tan(beta)
-        tbf = math.tan(beta - phi_r) if abs(beta - phi_r) > 1e-9 else 1e9
-        C1 = ((tb ** 2 * math.tan(alpha)) / tbf
-              + K0 * ((math.tan(phi_r) * math.sin(beta)) / (math.cos(alpha) * tbf)
-                      + tb * (math.tan(phi_r) * math.sin(beta) - math.tan(alpha))))
-        C2 = tb / tbf - Ka
-        C3 = Ka * (tb ** 8 - 1.0) + K0 * math.tan(phi_r) * tb ** 4
-
-        p_us = (C1 * z + C2 * b) * sigma_v          # shallow wedge (lb/ft)
-        p_ud = C3 * b * sigma_v                      # deep flow (lb/ft)
-        p_u = max(min(p_us, p_ud), 0.0)
-        A = max(3.0 - 0.8 * z / b, 0.9)              # static loading factor
-
-        submerged = (self.gwt_depth is not None and z >= self.gwt_depth)
-        k = (lay['k_py'] * self.PCI_TO_PCF if lay['k_py']
-             else self._k_sand(phi, submerged))
-        kz = k * z                                   # initial E_s slope (lb/ft^2)
-        return {'z': z, 'cohesive': False, 'p_u': p_u, 'A': A, 'kz': kz}
-
-    # ------------------------------------------------------------------ #
-    # p-y curve and secant modulus
-    # ------------------------------------------------------------------ #
-    def _p_of_y(self, y, node):
-        """Soil reaction p (lb/ft) for non-negative deflection y (ft)."""
-        if node['p_u'] <= 0.0:
-            return 0.0
-        if node['cohesive']:
-            # Matlock (1970) soft-clay backbone: p = 0.5*p_u*(y/y50)^(1/3), p_u beyond 8*y50
-            y50, p_u = node['y50'], node['p_u']
-            if y >= 8.0 * y50:
-                return p_u
-            return 0.5 * p_u * (y / y50) ** (1.0 / 3.0)
-        # Reese et al. (1974) / API sand backbone: p = A*p_u*tanh(k*z/(A*p_u)*y)
-        A, p_u, kz = node['A'], node['p_u'], node['kz']
-        return A * p_u * math.tanh(kz / (A * p_u) * y)
-
-    def _secant_Es(self, y, node):
-        """Secant soil modulus Es = p/|y| (lb/ft^2), floored to avoid 1/0."""
-        ya = max(abs(y), self.Y_FLOOR)
-        return self._p_of_y(ya, node) / ya
-
-    # ------------------------------------------------------------------ #
-    # Finite-difference beam solver
-    # ------------------------------------------------------------------ #
-    def _solve_linear(self, Es):
-        """Solve EI y'''' + Es y = 0 with current springs; return full y vector.
-
-        Central-difference beam-on-foundation formulation with two fictitious
-        nodes per end closed by the boundary equations -- Gleser (1953); Reese &
-        Van Impe (2011). The returned array has length n_nodes+4 (index j = i + 2
-        maps real node i to the array).
-        """
-        n, h, EI = self.n, self.h, self.EI
-        N = self.n_nodes + 4
-        A = np.zeros((N, N))
-        bvec = np.zeros(N)
-
-        # Beam equation at every real node i = 0..n  (rows 0..n)
-        for i in range(n + 1):
-            R = Es[i] * h ** 4 / EI
-            A[i, i] = 1.0
-            A[i, i + 1] = -4.0
-            A[i, i + 2] = 6.0 + R
-            A[i, i + 3] = -4.0
-            A[i, i + 4] = 1.0
-
-        # ---- top boundary conditions (rows n+1, n+2) ----
-        if self.head_fixity == 'free':
-            # moment: EI*y'' = M_top  ->  y_{-1} - 2y_0 + y_1 = M_top h^2/EI
-            A[n + 1, 1] = 1.0
-            A[n + 1, 2] = -2.0
-            A[n + 1, 3] = 1.0
-            bvec[n + 1] = self.M_top * h ** 2 / EI
-        else:
-            # fixed: zero slope  ->  y_{-1} = y_1
-            A[n + 1, 1] = 1.0
-            A[n + 1, 3] = -1.0
-            bvec[n + 1] = 0.0
-        # shear: EI*y''' = P  ->  -y_{-2}+2y_{-1}-2y_1+y_2 = 2 P h^3/EI
-        A[n + 2, 0] = -1.0
-        A[n + 2, 1] = 2.0
-        A[n + 2, 3] = -2.0
-        A[n + 2, 4] = 1.0
-        bvec[n + 2] = 2.0 * self.P * h ** 3 / EI
-
-        # ---- bottom (tip) boundary conditions: free end M=0, V=0 ----
-        A[n + 3, n + 1] = 1.0
-        A[n + 3, n + 2] = -2.0
-        A[n + 3, n + 3] = 1.0
-        A[n + 4, n] = -1.0
-        A[n + 4, n + 1] = 2.0
-        A[n + 4, n + 3] = -2.0
-        A[n + 4, n + 4] = 1.0
-
-        return np.linalg.solve(A, bvec)
-
-    def solve(self):
-        """Run the Picard iteration; return the full results dictionary."""
-        n, h, EI = self.n, self.h, self.EI
-        nodes = self._node_props
-
-        # Initial spring estimate from a small seed deflection.
-        seed = 0.01 * self.b
-        Es = np.array([self._secant_Es(seed, nd) for nd in nodes])
-
-        y_real = np.zeros(self.n_nodes)
-        converged = False
-        iterations = 0
-        for it in range(self.max_iter):
-            iterations = it + 1
-            yfull = self._solve_linear(Es)
-            y_new = yfull[2:2 + self.n_nodes]
-            dmax = float(np.max(np.abs(y_new - y_real)))
-            y_real = y_new
-            Es_new = np.array([self._secant_Es(y_real[i], nodes[i])
-                               for i in range(self.n_nodes)])
-            Es = (1.0 - self.relax) * Es + self.relax * Es_new
-            if dmax < self.tol:
-                converged = True
-                break
-
-        # Internal forces from the converged (full) deflection vector.
-        yfull = self._solve_linear(Es)
-        y_real = yfull[2:2 + self.n_nodes]
-        slope = np.gradient(y_real, h)
-        moment = np.empty(self.n_nodes)
-        shear = np.empty(self.n_nodes)
-        for i in range(self.n_nodes):
-            j = i + 2
-            moment[i] = EI * (yfull[j - 1] - 2 * yfull[j] + yfull[j + 1]) / h ** 2
-            shear[i] = EI * (-yfull[j - 2] + 2 * yfull[j - 1]
-                             - 2 * yfull[j + 1] + yfull[j + 2]) / (2 * h ** 3)
-        soil_p = np.array([self._p_of_y(abs(y_real[i]), nodes[i])
-                           * (1.0 if y_real[i] >= 0 else -1.0)
-                           for i in range(self.n_nodes)])
-
-        i_mmax = int(np.argmax(np.abs(moment)))
-        return {
-            'z': self.z,
-            'y': y_real,
-            'y_in': y_real * 12.0,
-            'slope': slope,
-            'moment': moment,
-            'shear': shear,
-            'soil_reaction': soil_p,
-            'head_fixity': self.head_fixity,
-            'converged': converged,
-            'iterations': iterations,
-            'y_head': float(y_real[0]),
-            'y_head_in': float(y_real[0] * 12.0),
-            'M_head': float(moment[0]),
-            'M_max': float(moment[i_mmax]),
-            'M_max_depth': float(self.z[i_mmax]),
-            'V_max': float(np.max(np.abs(shear))),
-            'EI': EI, 'b': self.b, 'L': self.L,
-            'P': self.P, 'M_top': self.M_top,
-            'p_y_curves': self.p_y_curves(),
-        }
-
-    # convenience alias
-    def calculate_response(self):
-        return self.solve()
-
-    # ------------------------------------------------------------------ #
-    # p-y curves for inspection / plotting
-    # ------------------------------------------------------------------ #
     def p_y_curves(self, depths=None, n_points=40, y_max=None):
-        """Return {depth: {'y':[...], 'p':[...]}} p-y curves at sample depths."""
         if depths is None:
-            depths = [self.L * f for f in (0.05, 0.2, 0.5)]
-        y_max = y_max if y_max is not None else 0.10 * self.b
-        ys = np.linspace(0.0, y_max, n_points)
+            depths = [self.free_length + (self.L-self.free_length)*f for f in (.05, .2, .5)]
+        ys = np.linspace(0., .1*self.b if y_max is None else positive(y_max, 'y_max'), n_points)
         out = {}
         for d in depths:
-            node = self._build_node(d)
-            out[round(d, 2)] = {
-                'y': ys.tolist(),
-                'p': [self._p_of_y(y, node) for y in ys],
-            }
+            nd = self._spring(check_value(d, 'Depth', 0, self.L))
+            out[round(d, 2)] = dict(y=ys.tolist(), model=nd.model, effective_depth=nd.depth,
+                                    p=[self.p_multiplier*nd.resistance(x) for x in ys])
         return out
 
-    # ------------------------------------------------------------------ #
-    # Reporting / CLI
-    # ------------------------------------------------------------------ #
+    def _secants(self, movement):
+        # Same linear continuation for the solve and the output in the tiny
+        # neighborhood of zero where fractional power laws have infinite slope.
+        d = np.maximum(np.abs(movement), 1.e-12)
+        return self.p_multiplier*np.array([s.resistance(u) for s, u in zip(self.springs, d)])/d
+
+    def _stiffness(self, curvature):
+        if self.mc is None:
+            return np.full(self.n_nodes, self.EI)
+        k, m = self.mc
+        x = np.maximum(abs(curvature), 1.e-16)
+        return np.interp(x, k, m)/x
+
+    def _bands(self, es, ei):
+        """Lower bands of D2.T EI D2 - P D1.T D1 + springs, in lb/ft."""
+        h = self.h
+        a = np.zeros((3, self.n_nodes))
+        a[0] = es*self.weights
+        k = ei[1:-1]/h**3
+        a[0, :-2] += k
+        a[0, 1:-1] += 4*k
+        a[0, 2:] += k
+        a[1, :-2] -= 2*k
+        a[1, 1:-1] -= 2*k
+        a[2, :-2] = k
+        if self.head_fixity == 'fixed':
+            a[0, :2] += 2*ei[0]/h**3
+            a[1, 0] -= 2*ei[0]/h**3
+        a[0, :-1] -= self.axial_load/h
+        a[0, 1:] -= self.axial_load/h
+        a[1, :-1] += self.axial_load/h
+        return a
+
+    def _linear(self, es, ei):
+        a = self._bands(es, ei)
+        rhs = (self.q + es*self.movement)*self.weights
+        rhs[0] += self.P + self.M_top/self.h
+        rhs[1] -= self.M_top/self.h
+        try:
+            if self.head_displacement is None:
+                return solveh_banded(a, rhs, lower=True)
+            d = self.head_displacement
+            rhs[1:3] -= a[1:, 0]*d
+            return np.r_[d, solveh_banded(a[:, 1:], rhs[1:], lower=True)]
+        except np.linalg.LinAlgError as exc:
+            raise LateralAnalysisError("Unstable or singular pile stiffness. Check thrust and support.") from exc
+
+    def _curvature(self, y):
+        k = np.zeros_like(y)
+        k[1:-1] = np.diff(y, 2)/self.h**2
+        if self.head_fixity == 'fixed':
+            k[0] = 2*(y[1]-y[0])/self.h**2
+        elif self.mc is None:
+            k[0] = self.M_top/self.EI
+        else:
+            k[0] = math.copysign(np.interp(abs(self.M_top), self.mc[1], self.mc[0]), self.M_top)
+        return k
+
+    def plastic_limit(self, eccentricity=0.):
+        """Rigid-plastic soil collapse for monotone capped springs and M = H*e.
+        Minimize resisting virtual work over translations and rotations around
+        each possible neutral point. This excludes pile and service limits.
+        """
+        if (self.axial_load or np.any(self.movement) or np.any(self.q)
+                or self.head_displacement is not None or self.loading != 'static'
+                or any(s.model == 'wet_stiff_clay' or
+                       (s.model == 'custom' and np.any(np.diff(s.params[1]) < 0))
+                       for s in self.springs)):
+            return None
+        caps = self.weights*self.p_multiplier*np.array([s.multiplier*s.limit for s in self.springs])
+        if not np.isfinite(caps).all():
+            return None
+        total = float(caps.sum())
+        if self.head_fixity == 'fixed':
+            return total
+        return min([total] + [float(caps @ abs(self.z-depth))/abs(depth+eccentricity)
+                              for depth in self.z if abs(depth+eccentricity) > 1.e-12])
+
+    @staticmethod
+    def section_moment(head_shear, head_moment, thrust, depth, y_head, y_section,
+                       reaction_moment=0.):
+        """Section moment in lb-ft. Reaction moment includes net soil above the cut."""
+        return head_moment + head_shear*depth + thrust*(y_head-y_section) - reaction_moment
+
+    def solve(self):
+        """Return only equilibrated responses. Raise on overload or iteration failure."""
+        # Work relative to the deep ground motion. A rigid translation of the
+        # entire system must introduce exactly zero strain, even for stiff clay.
+        offset = self.movement[-1]
+        if offset:
+            case = copy(self)
+            case.movement = self.movement-offset
+            if case.head_displacement is not None:
+                case.head_displacement -= offset
+            result = case.solve()
+            result['y'] += offset
+            result['y_in'] = result['y']*12
+            result['y_head'] = float(result['y'][0])
+            result['y_head_in'] = result['y_head']*12
+            return result
+        max_force = self.weights @ np.array([s.multiplier*s.limit for s in self.springs])
+        if self.head_displacement is None:
+            if abs(self.P + self.weights @ self.q) > self.p_multiplier*max_force:
+                raise LateralAnalysisError("Applied shear exceeds the total soil resistance bound.")
+            limit = self.plastic_limit(self.M_top/self.P) if self.P else None
+            if limit is not None and abs(self.P) >= limit:
+                raise LateralAnalysisError("Load reaches soil collapse under force and moment equilibrium.")
+        es = self._secants(np.full_like(self.z, .001*self.b))
+        ei = np.full_like(self.z, self.EI)
+        previous = np.zeros_like(self.z)
+        for step in range(1, self.max_iter+1):
+            y = self._linear(es, ei)
+            if not np.isfinite(y).all() or np.max(abs(y-self.movement)) > 10*self.L:
+                raise LateralAnalysisError("Excessive or nonfinite displacement. Check stability.")
+            relative = y-self.movement
+            k = self._curvature(y)
+            new_ei, new_es = self._stiffness(k), self._secants(relative)
+            p = new_es*relative
+            m = new_ei*k
+            if self.head_fixity == 'free':
+                m[0] = self.M_top
+            net = self.weights*(p-self.q)
+            # Total shear includes the axial component N*y'. Mid-interval
+            # differences plus the half tributary load give the cap reaction.
+            shear = self.P
+            if self.head_displacement is not None:
+                shear = (m[1]-m[0]+self.axial_load*(y[1]-y[0]))/self.h + net[0]
+            scale = max(1., abs(shear), abs(m[0])/self.L, np.sum(abs(net)))
+            force_error = net.sum()-shear
+            moment_error = net @ self.z + m[0] + self.axial_load*(y[0]-y[-1])
+            spring_error = self.weights @ abs((es-new_es)*relative)
+            section_error = np.max(abs((ei-new_ei)*k))
+            if (np.max(abs(y-previous)) <= self.tol and
+                    max(abs(force_error), abs(moment_error)/self.L, spring_error,
+                        section_error/self.L) <= 2.e-6*scale):
+                break
+            previous = y
+            es += self.relax*(new_es-es)
+            ei += self.relax*(new_ei-ei)
+        else:
+            raise LateralAnalysisError("No balanced response within the iteration limit.")
+        if self.mc is not None and np.max(abs(k)) > self.mc[0, -1]*(1+1.e-8):
+            raise LateralAnalysisError("Section curvature exceeds the supplied moment-curvature curve.")
+        # Independently sum the forces above each cut. This also detects an
+        # unbalanced local section update even when end residuals cancel.
+        arm_sum = self.z*np.cumsum(net) - np.cumsum(self.z*net)
+        check_m = self.section_moment(shear, m[0], self.axial_load, self.z,
+                                      y[0], y, arm_sum)
+        cut_error = float(np.max(abs(check_m-m)))
+        if cut_error > 1.e-5*scale*self.L:
+            raise LateralAnalysisError("Section moments do not balance applied loads.")
+        self._check_stability(relative, k)
+        slope = np.gradient(y, self.h)
+        slope[0] = 0. if self.head_fixity == 'fixed' else slope[0]-k[0]*self.h/2
+        v = shear - np.cumsum(net) + .5*net
+        v[0], v[-1] = shear, 0.
+        peak = int(np.argmax(abs(m)))
+        return dict(z=self.z, y=y, y_in=y*12., moment=m, slope=slope, shear=v,
+                    soil_reaction=p, relative_displacement=relative, curvature=k,
+                    EI_profile=new_ei, head_fixity=self.head_fixity, converged=True,
+                    iterations=step, y_head=float(y[0]), y_head_in=float(y[0]*12),
+                    M_head=float(m[0]), M_max=float(m[peak]), M_max_depth=float(self.z[peak]),
+                    V_max=float(max(abs(v))), EI=self.EI, b=self.b, L=self.L, P=float(shear),
+                    M_top=self.M_top, axial_load=self.axial_load, p_y_curves=self.p_y_curves(),
+                    max_cut_error_lb_ft=cut_error, force_error_lb=float(force_error), moment_error_lb_ft=float(moment_error))
+
+    calculate_response = solve
+
+    def _check_stability(self, relative, k):
+        """Require positive tangent stiffness on the unconstrained degrees of freedom."""
+        x = abs(relative)
+        dx = 1.e-10 + 1.e-6*x
+        hi, lo = x+dx, np.maximum(x-dx, 0.)
+        tangent = (self._secants(hi)*hi-self._secants(lo)*lo)/(hi-lo)
+        ei = np.full_like(k, self.EI)
+        if self.mc is not None:
+            curvature, moment = self.mc
+            index = np.searchsorted(curvature[1:], abs(k)).clip(max=len(curvature)-2)
+            ei = (np.diff(moment)/np.diff(curvature))[index]
+        bands = self._bands(tangent, ei)
+        if self.head_displacement is not None:
+            bands = bands[:, 1:]
+        try:
+            solveh_banded(bands, np.ones(bands.shape[1]), lower=True)
+        except np.linalg.LinAlgError as exc:
+            raise LateralAnalysisError("Nonpositive tangent stiffness at equilibrium.") from exc
+
+    def _at_load(self, load, eccentricity):
+        case = copy(self)
+        case.P = load
+        case.head_displacement = None
+        if self.head_fixity == 'fixed' and eccentricity:
+            raise ValueError("A fixed head develops its own restraint moment.")
+        if not math.isfinite(eccentricity):
+            raise ValueError("Load eccentricity must be finite.")
+        case.M_top = self.M_top + eccentricity*load
+        if self.mc is not None and abs(case.M_top) > self.mc[1, -1]:
+            raise LateralAnalysisError("Head moment exceeds the supplied section curve.")
+        return case.solve()
+
+    def load_deflection(self, loads, *, eccentricity=0.):
+        """Independent force-controlled points. Constant input moment plus H*e."""
+        return [self._at_load(check_value(h, 'Load'), eccentricity) for h in loads]
+
+    def capacity(self, max_load, *, service_limit_in=None, rotation_limit=None,
+                 moment_limit=None, shear_limit=None, eccentricity=0.,
+                 steps=20, safety_factor=1.):
+        """First limit crossings in a positive lateral load sweep, in lb.
+
+        Capacities not reached are None. A numerical stop is never a limit state.
+        Safety factor applies to the strength limits only.
+        """
+        positive(max_load, 'Search load')
+        check_value(safety_factor, 'Strength safety factor', 1.)
+        if not isinstance(steps, int) or steps < 2:
+            raise ValueError("Use at least two load steps.")
+        if self.head_displacement is not None:
+            raise ValueError("Start capacity analysis from a load-controlled pile.")
+        checks = {'movement': (service_limit_in, lambda r: r['y_head_in']),
+                  'rotation': (rotation_limit, lambda r: r['slope'][0]),
+                  'bending': (moment_limit, lambda r: r['M_max']),
+                  'shear': (shear_limit, lambda r: r['V_max'])}
+        checks = {name: (positive(limit, name), get) for name, (limit, get)
+                  in checks.items() if limit is not None}
+        soil = None if self.M_top else self.plastic_limit(eccentricity)
+        if not checks and soil is None:
+            raise ValueError("Supply a movement, rotation or structural limit.")
+        end = min(max_load, soil*(1.-1.e-5)) if soil is not None else max_load
+        crossings, curve, reason = {}, [], None
+
+        def advance(h):
+            r = self._at_load(h, eccentricity)
+            for name, (limit, get) in checks.items():
+                if name not in crossings and abs(get(r)) >= limit:
+                    def residual(x):
+                        return abs(get(self._at_load(x, eccentricity))) - limit
+                    crossings[name] = (brentq(residual, curve[-1]['load_lb'], h, xtol=.001)
+                                       if curve else 0.)
+            curve.append(dict(load_lb=float(h), movement_in=r['y_head_in'],
+                              rotation_rad=float(r['slope'][0]), moment_lb_ft=r['M_max'],
+                              shear_lb=r['V_max']))
+
+        for h in np.linspace(0., end, steps+1):
+            try:
+                advance(h)
+            except LateralAnalysisError as exc:
+                if not curve:
+                    raise
+                reason = str(exc)
+                # Resolve a service or structural crossing near the last stable load.
+                high = h
+                for _ in range(10):
+                    mid = (curve[-1]['load_lb']+high)/2
+                    try:
+                        advance(mid)
+                    except LateralAnalysisError:
+                        high = mid
+                break
+        if soil is not None:
+            crossings['soil'] = soil
+        strength = {k: v for k, v in crossings.items() if k in ('bending', 'shear', 'soil')}
+        service = {k: v for k, v in crossings.items() if k in ('movement', 'rotation')}
+        ultimate = min(strength.values(), default=None)
+        tested = curve[-1]['load_lb']
+        # A soil-only analytical value cannot resolve untested structural criteria.
+        unresolved_strength = (self.mc is not None or
+                               any(k in checks and k not in crossings for k in ('bending', 'shear')))
+        if ultimate is not None and ultimate > tested and unresolved_strength:
+            ultimate = None
+        candidates = {**service, **{k: v/safety_factor for k, v in strength.items()}}
+        governing = min(candidates, key=candidates.get) if candidates else None
+        if governing and (candidates[governing] > tested or
+                          (ultimate is None and unresolved_strength and
+                           candidates[governing]*safety_factor > tested)):
+            governing = None
+        return dict(curve=curve, limits_lb=crossings, governing=governing,
+                    service_lb=min(service.values(), default=None), ultimate_lb=ultimate,
+                    allowable_lb=candidates.get(governing), stop_reason=reason,
+                    unreached=sorted(set(checks)-crossings.keys()))
+
     def print_results(self):
         r = self.solve()
         print("=" * 70)
@@ -474,7 +482,7 @@ class LateralPileCapacity:
         print(f"  Length (L):                 {self.L:.2f} ft")
         print(f"  Flexural rigidity (EI):     {self.EI:,.0f} lb-ft^2")
         print(f"  Head fixity:                {self.head_fixity}")
-        print(f"  Lateral load (P):           {self.P:,.0f} lb")
+        print(f"  Lateral load (P):           {r['P']:,.0f} lb")
         if self.head_fixity == 'free':
             print(f"  Applied head moment (M):    {self.M_top:,.0f} lb-ft")
         gwt = "dry" if self.gwt_depth is None else f"{self.gwt_depth:.1f} ft"
@@ -501,7 +509,7 @@ class LateralPileCapacity:
                   f"{r['shear'][i]:11.0f} {r['soil_reaction'][i]:11.1f}")
         print("=" * 70)
 
-    def run(self):
+    def _prompt(self):
         """Interactive terminal flow: prompt geometry/loading + layers, report."""
         print_header("Lateral Pile Capacity Calculator (p-y method)")
         try:
@@ -536,3 +544,68 @@ class LateralPileCapacity:
                       head_fixity=fixity, applied_moment=M, EI=EI,
                       layers=layers, gwt_depth=gwt)
         self.print_results()
+
+    def run(self):
+        try:
+            self._prompt()
+        except ValueError as exc:
+            print(f"Analysis stopped. {exc}")
+
+
+class LateralPileGroup:
+    """Translating common cap with pinned or rotationally restrained heads.
+
+    Each row is (pile template, count, p-multiplier). Row-specific soil profiles,
+    thrust and section laws may differ. Head loads follow displacement compatibility.
+    """
+    def __init__(self, rows):
+        self.rows = []
+        for pile, count, multiplier in rows:
+            if not isinstance(count, int) or count < 1:
+                raise ValueError("Each row needs at least one pile.")
+            if pile.P or pile.head_displacement is not None:
+                raise ValueError("Apply head shear or displacement to the group only.")
+            p = copy(pile)
+            p.p_multiplier *= positive(multiplier, 'Row p-multiplier')
+            self.rows.append((p, count))
+        if not self.rows:
+            raise ValueError("Supply at least one row.")
+
+    def _response(self, movement):
+        results = []
+        for template, count in self.rows:
+            p = copy(template)
+            p.head_displacement = movement
+            result = p.solve()
+            results.append(dict(count=count, multiplier=p.p_multiplier,
+                                row_load_lb=count*result['P'], pile=result))
+        return dict(rows=results, y_head=movement, y_head_in=12*movement,
+                    P=sum(row['row_load_lb'] for row in results),
+                    M_max=max((row['pile']['M_max'] for row in results), key=abs),
+                    V_max=max(row['pile']['V_max'] for row in results))
+
+    def solve(self, *, head_displacement=None, lateral_load=None, max_displacement=1.):
+        if (head_displacement is None) == (lateral_load is None):
+            raise ValueError("Choose one group loading mode.")
+        if head_displacement is not None:
+            if not math.isfinite(head_displacement):
+                raise ValueError("Group movement must be finite.")
+            return self._response(head_displacement)
+        positive(max_displacement, 'Group displacement search limit')
+        target = check_value(lateral_load, 'Group shear')
+        def residual(y):
+            return self._response(y)['P']-target
+        start = residual(0.)
+        if abs(start) < 1.e-7:
+            return self._response(0.)
+        last, y = 0., min(.001, max_displacement)
+        while True:
+            trial = math.copysign(y, -start)
+            if start*residual(trial) <= 0:
+                answer = self._response(brentq(residual, *sorted([last, trial]), xtol=1.e-11))
+                if abs(answer['P']-target) > 1.e-4*max(1., target):
+                    raise LateralAnalysisError("Group shear does not balance the requested load.")
+                return answer
+            if y >= max_displacement:
+                raise LateralAnalysisError("No group load crossing within the displacement search.")
+            last, y = trial, min(2*y, max_displacement)

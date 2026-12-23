@@ -56,7 +56,7 @@ def main_menu():
         print("  5. Liquefaction Analysis (Youd et al. 2001)")
         print("  6. Slope Stability (Ordinary Method of Slices)")
         print("  7. Slope Stability (Bishop's Simplified Method)")
-        print("  8. Slope Stability (Janbu's Simplified Method)")
+        print("  8. Slope Stability (Janbu Corrected Method)")
         print("  9. Slope Stability (Spencer's Method)")
         print("  10. Slope Stability (Morgenstern-Price Method)")
         print("  11. Slope Stability (Modified Swedish Method - USACE)")

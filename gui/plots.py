@@ -352,67 +352,82 @@ def draw_slope(ax, model, search):
     L = model.L_slope
     crit = search["critical"]
     if crit is None:
-        ax.text(0.5, 0.5, "No valid slip circle found", ha="center",
-                va="center", transform=ax.transAxes)
+        ax.text(
+            0.5,
+            0.5,
+            "No valid slip surface found",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
         return
 
-    def surf_y(x):
-        if x <= 0:
-            return 0.0
-        if x >= L:
-            return H
-        return x * model.tan_beta
-
-    # Slope ground profile
-    x_left = -0.6 * L - 2
-    x_right = L + 0.8 * L + 2
-    gx = [x_left, 0.0, L, x_right]
-    gy = [0.0, 0.0, H, H]
-    ax.plot(gx, gy, color="saddlebrown", lw=2.0, zorder=5)
-    # Ground fill under the profile
-    xs_fill = np.linspace(x_left, x_right, 200)
-    ys_fill = [surf_y(x) for x in xs_fill]
-    ax.fill_between(xs_fill, ys_fill, -0.5 * H, color="navajowhite",
-                    alpha=0.5, zorder=1)
-
-    xc, yc, R = crit["xc"], crit["yc"], crit["R"]
     x1, x2 = crit["x_entry"], crit["x_exit"]
-
-    # Slip arc + sliding mass
-    xs_arc = np.linspace(x1, x2, 200)
-    ys_arc = [yc - math.sqrt(max(0.0, R * R - (x - xc) ** 2)) for x in xs_arc]
-    ax.plot(xs_arc, ys_arc, color="crimson", lw=2.2, zorder=6, label="Critical circle")
-    ys_top = [surf_y(x) for x in xs_arc]
-    ax.fill_between(xs_arc, ys_arc, ys_top, color="crimson", alpha=0.15, zorder=2)
-
-    # Slices
-    for s in crit.get("slices", [])[::2]:  # every other slice for legibility
-        xm = s["x_mid"]
-        yb = yc - math.sqrt(max(0.0, R * R - (xm - xc) ** 2))
-        ax.plot([xm, xm], [yb, surf_y(xm)], color="gray", lw=0.5, alpha=0.6, zorder=4)
-
-    # Center + radius
-    ax.plot([xc], [yc], "kx", ms=8, zorder=7)
-    ax.plot([xc, x1], [yc, yc - math.sqrt(max(0.0, R * R - (x1 - xc) ** 2))],
-            color="gray", lw=0.8, ls=":", zorder=5)
-
-    info = (f"FS = {crit['FS']:.3f}\n"
-            f"center = ({xc:.1f}, {yc:.1f})\n"
-            f"R = {R:.1f}\n"
-            f"valid trials = {search['n_valid']}/{search['n_trials']}")
-    ax.text(0.012, 0.985, info, transform=ax.transAxes, fontsize=10, va="top",
-            ha="left", family="monospace",
-            bbox=dict(boxstyle="round,pad=0.5", facecolor="lightyellow",
-                      edgecolor="goldenrod"))
-
+    ground = model.ground or [
+        (min(-0.4 * L, x1 - 2), 0.0),
+        (0.0, 0.0),
+        (L, H),
+        (max(1.4 * L, x2 + 2), H),
+    ]
+    gx, gy = zip(*ground)
+    ax.plot(gx, gy, color="saddlebrown", lw=2, label="Ground")
+    xs = np.linspace(x1, x2, 500)
+    if "path" in crit:
+        ys = np.interp(xs, *zip(*crit["path"]))
+    else:
+        ys = crit["yc"] - np.sqrt(
+            np.maximum(0.0, crit["R"] ** 2 - (xs - crit["xc"]) ** 2)
+        )
+    top = [model.surface_y(x) for x in xs]
+    ax.fill_between(xs, ys, top, color="crimson", alpha=0.15)
+    ax.plot(xs, ys, color="crimson", label=f"Slip surface • FS {crit['FS']:.3f}")
+    ax.plot([x2, x2], [ys[-1], top[-1]], color="crimson")
+    for sl in crit["slices"][::2]:
+        x = sl["x_mid"]
+        ax.plot([x, x], [sl["base_y"], model.surface_y(x)], color="gray", lw=0.5)
+    if model.crack_water:
+        ax.plot([x2, x2], [ys[-1], ys[-1] + model.crack_water], color="royalblue", lw=3)
+    for left, right, q, *end in model.surcharges:
+        for x in np.linspace(left, right, 6):
+            pressure = q + (end[0] - q) * (x - left) / (right - left) if end else q
+            if pressure > 0:
+                y = model.surface_y(x)
+                ax.annotate(
+                    "",
+                    xy=(x, y),
+                    xytext=(x, y + 0.17 * H * pressure / max(q, *end, 1.0e-12)),
+                    arrowprops=dict(arrowstyle="->", color="darkorange"),
+                )
+    for x, y, force, angle in model.reinforcement:
+        if force > 0:
+            a = np.radians(angle)
+            ax.annotate(
+                "",
+                xy=(x, y),
+                xytext=(x - 0.2 * H * np.cos(a), y + 0.2 * H * np.sin(a)),
+                arrowprops=dict(arrowstyle="->", color="darkgreen"),
+            )
+    grid = np.linspace(gx[0], gx[-1], 200)
+    lower = min(min(ys), min(gy)) - 0.2 * H
+    if model.water_line or model.gwt_depth is not None:
+        ax.plot(grid, [model._water_elev(x) for x in grid], "b--", label="Water")
+    for i in range(len(model.layers) - 1):
+        ax.plot(
+            grid,
+            [
+                model._levels(x)[i]
+                if model._levels(x)[i] < model.surface_y(x)
+                else np.nan
+                for x in grid
+            ],
+            color="tan",
+        )
+    ax.set_ylim(lower, max(gy) + H * 0.35)
     ax.set_aspect("equal")
-    ax.set_xlim(x_left, x_right)
-    ax.set_ylim(-0.5 * H, yc + 0.15 * H)
     ax.set_xlabel("x (ft)")
     ax.set_ylabel("elevation (ft)")
-    ax.set_title(model.METHOD_TITLE)
-    ax.legend(loc="lower right", fontsize=9)
-    ax.grid(True, ls=":", alpha=0.3)
+    ax.legend(loc="upper left")
+    ax.grid(True, alpha=0.25)
 
 
 def draw_tieback(ax, gov):

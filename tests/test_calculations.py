@@ -389,9 +389,10 @@ SLOPE_FS = {
     main.OrdinaryMethodOfSlices: 1.841479670403154,
     main.BishopSimplifiedMethod: 2.038445682064994,
     main.JanbuSimplifiedMethod: 1.9214970984597664,
-    main.SpencerMethod: 2.037631607055664,
+    # Spencer and Swedish use the residual-checked roots (see test_slope_stability).
+    main.SpencerMethod: 2.0376069097200666,
     main.MorgensternPriceMethod: 2.038672331199979,
-    main.ModifiedSwedishMethod: 2.272230911254882,
+    main.ModifiedSwedishMethod: 2.272202672890583,
 }
 
 

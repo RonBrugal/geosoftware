@@ -372,6 +372,17 @@ def draw_slope(ax, model, search):
     gx, gy = zip(*ground)
     ax.plot(gx, gy, color="saddlebrown", lw=2, label="Ground")
     xs = np.linspace(x1, x2, 500)
+    for i, mode in enumerate(search.get("modes", [])[1:], 2):
+        ax.plot(
+            *zip(*mode["path"]), "--", lw=1, label=f"Mode {i} • FS {mode['FS']:.3f}"
+        )
+    if "seepage" in search:
+        section, steps = search["seepage"]
+        psi = steps[-1]["pressure_head"]
+        if psi.min() < 0 < psi.max():
+            ax.tricontour(
+                section.mesh, psi, levels=[0], colors="royalblue", linestyles="dashed"
+            )
     if "path" in crit:
         ys = np.interp(xs, *zip(*crit["path"]))
     else:
@@ -398,6 +409,31 @@ def draw_slope(ax, model, search):
                     xytext=(x, y + 0.17 * H * pressure / max(q, *end, 1.0e-12)),
                     arrowprops=dict(arrowstyle="->", color="darkorange"),
                 )
+    for d in model.supports:
+        a = np.radians(d.get("angle", 0))
+        ax.plot(
+            [d["x"], d["x"] + d["length"] * np.cos(a)],
+            [d["y"], d["y"] - d["length"] * np.sin(a)],
+            color="darkgreen",
+        )
+    for result in crit.get("support_results", []):
+        ax.plot(result["x"], result["y"], "o", color="darkgreen", ms=4)
+    for left, right, elevation in model.ponds:
+        lo, hi = max(left, gx[0]), min(right, gx[-1])
+        if lo < hi:
+            water = np.unique(
+                np.r_[np.linspace(lo, hi, 300), [x for x in gx if lo < x < hi]]
+            )
+            bottom = np.interp(water, gx, gy)
+            ax.fill_between(
+                water,
+                bottom,
+                elevation,
+                where=bottom < elevation,
+                interpolate=True,
+                color="royalblue",
+                alpha=0.18,
+            )
     for x, y, force, angle in model.reinforcement:
         if force > 0:
             a = np.radians(angle)
@@ -422,7 +458,7 @@ def draw_slope(ax, model, search):
             ],
             color="tan",
         )
-    ax.set_ylim(lower, max(gy) + H * 0.35)
+    ax.set_ylim(lower, max([max(gy)] + [z for _, _, z in model.ponds]) + H * 0.35)
     ax.set_aspect("equal")
     ax.set_xlabel("x (ft)")
     ax.set_ylabel("elevation (ft)")

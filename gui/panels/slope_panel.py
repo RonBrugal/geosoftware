@@ -1,9 +1,4 @@
-"""Slope stability panel — grid-searches the critical circle for a chosen method.
-
-The method picker selects which class (Ordinary/Bishop/Janbu/Spencer/
-Morgenstern-Price/Modified Swedish) runs; they share the same constructor and
-search_critical_circle() API.
-"""
+"""Slope stability with circular and polyline searches and fixed-circle drawdown."""
 
 import json
 
@@ -11,6 +6,8 @@ from gui.panels.base_panel import BasePanel
 from gui.plots import draw_slope
 from gui.qt import QtWidgets
 from gui.widgets import Field
+from slope_analysis import noncircular_multimodal
+from slope_seepage import solve_section
 from slope_stability import (
     BishopSimplifiedMethod,
     JanbuSimplifiedMethod,
@@ -19,6 +16,7 @@ from slope_stability import (
     OrdinaryMethodOfSlices,
     SpencerMethod,
 )
+from slope_water import rapid_drawdown
 
 _METHODS = [
     ("Ordinary (Fellenius)", OrdinaryMethodOfSlices),
@@ -48,7 +46,8 @@ class SlopePanel(BasePanel):
                     "ground, water_line and path use [[x,y], …]. Choose Water line in the form.\n"
                     'layers use [{"bottom_elev":0, "gamma":120, "phi":30, "c":400}, …].\n'
                     "surcharges use [[left,right,pressure], …]. reinforcement uses [[x,y,force,angle], …].\n"
-                    "Optional search keys include entry_range, exit_range, min_depth, max_depth_below_toe."
+                    "ponds use [[left,right,level], …]. supports use x, y, length and capacity. See SLOPE.md.\n"
+                    "See SLOPE.md for noncircular search, drawdown and Richards seepage inputs."
                 )
             )
             box = QtWidgets.QPlainTextEdit(json.dumps(self.advanced, indent=2))
@@ -128,6 +127,8 @@ class SlopePanel(BasePanel):
                     ("Pressure ratio", "ru"),
                     ("Water line (advanced)", "line"),
                     ("Pressure samples (advanced)", "points"),
+                    ("Richards seepage (advanced)", "richards"),
+                    ("Rapid drawdown (advanced)", "drawdown"),
                 ],
             ),
             Field("ru", "Pressure ratio", 0.0, maximum=1, step=0.05),
@@ -204,6 +205,23 @@ class SlopePanel(BasePanel):
         }
         path = opts.pop("path", None)
         water = v.get("water", "depth" if gwt else "dry")
+        modes = opts.pop("noncircular", None)
+        seepage = opts.pop("seepage", None)
+        drawdown = opts.pop("drawdown", None)
+        if (water == "richards") != (seepage is not None) or (water == "drawdown") != (
+            drawdown is not None
+        ):
+            raise ValueError(
+                "Match the selected water condition to the seepage or drawdown inputs"
+            )
+        if (
+            sum(item is not None for item in (modes, drawdown, path))
+            + bool(search_opts)
+            > 1
+        ):
+            raise ValueError(
+                "Choose one surface search, specified path or fixed-circle drawdown"
+            )
         if (water == "line") != ("water_line" in opts):
             raise ValueError(
                 "Select Water line and specify water_line in advanced inputs together"
@@ -236,15 +254,57 @@ class SlopePanel(BasePanel):
             **opts,
             num_slices=v["num_slices"],
         )
-        if path is not None and search_opts:
-            raise ValueError("Remove circle search options to run a prescribed path")
-        search = (
-            model.search_surfaces([path])
-            if path is not None
-            else model.search_critical_circle(
+        extra = []
+        if seepage is not None:
+            section, steps = solve_section(**seepage)
+            flow = steps[-1]
+            model.pressure_field = section.pressures(
+                flow["head"], model.gamma_w, signed=True
+            )
+            extra.append(
+                f"Richards flow • {len(steps)} steps, final balance {flow['balance']:.3g} ft² per time unit"
+            )
+        if drawdown is not None:
+            stages = rapid_drawdown(model, **drawdown)
+            if not stages["converged"]:
+                raise ValueError(stages.get("note") or "Drawdown failed")
+            crit = stages.get("third", stages["second"])
+            search = {
+                "critical": crit,
+                "n_trials": 1,
+                "n_valid": 1,
+                "warnings": stages["warnings"],
+                "stages": stages,
+            }
+            model.ponds = [
+                (
+                    model.ground[0][0] if model.ground else -1e10,
+                    model.ground[-1][0] if model.ground else 1e10,
+                    drawdown["final"],
+                )
+            ]
+            extra.extend(
+                f"{name.capitalize()} FS = {stages[name]['FS']:.4f}"
+                for name in ("initial", "second", "third")
+                if name in stages
+            )
+        elif modes is not None:
+            search = noncircular_multimodal(model, **modes)
+            for i, r in enumerate(search["modes"], 1):
+                status = (
+                    "local convergence"
+                    if r["refinement_converged"]
+                    else "local convergence unconfirmed"
+                )
+                extra.append(f"Mode {i} • FS {r['FS']:.4f} • {status}")
+        elif path is not None:
+            search = model.search_surfaces([path])
+        else:
+            search = model.search_critical_circle(
                 n_centers=v["n_centers"], n_radii=v["n_radii"], **search_opts
             )
-        )
+        if seepage is not None:
+            search["seepage"] = (section, steps)
         crit = search["critical"]
         if crit is None:
             lines = [
@@ -252,8 +312,12 @@ class SlopePanel(BasePanel):
             ]
         else:
             lines = [
-                f"Minimum factor of safety  FS = {crit['FS']:.3f}",
-                "Specified polyline"
+                f"Factor of safety  FS = {crit['FS']:.3f}",
+                "Noncircular search"
+                if modes is not None
+                else "Fixed-circle drawdown"
+                if drawdown is not None
+                else "Specified polyline"
                 if path is not None
                 else f"Critical center = ({crit['xc']:.1f}, {crit['yc']:.1f}), "
                 f"R = {crit['R']:.1f} ft",
@@ -271,6 +335,19 @@ class SlopePanel(BasePanel):
                 lines.append(
                     "Pressure samples active. Check interpolation and coverage."
                 )
+            if model.ponds:
+                lines.append(
+                    "External water pressure applied. Check internal pore pressures separately."
+                )
+            if model.supports:
+                forces = crit["support_results"]
+                lines.append(
+                    f"Intersecting supports = {len(forces)} of {len(model.supports)}"
+                )
+                for a in forces:
+                    lines.append(
+                        f"{a['mode']} at x = {a['x']:.2f} ft, {a['governing']} limit = {a['force']:.2f} lb/ft before FS scaling"
+                    )
             if model.reinforcement:
                 lines.append(
                     "Prescribed forces only. Check pullout and capacity separately."
@@ -280,7 +357,7 @@ class SlopePanel(BasePanel):
                 "Rejected trials • "
                 + " / ".join(f"{k} ({v})" for k, v in search["rejected"].items())
             )
-        return (model, search), lines
+        return (model, search), lines + extra
 
     def draw(self, ax, v, ctx):
         model, search = ctx

@@ -15,6 +15,7 @@ from scipy.optimize import minimize
 
 from cli import print_header, prompt_float, prompt_int
 from slope_equilibrium import solve
+import slope_mechanics as mechanics
 
 __all__ = [
     "BishopSimplifiedMethod",
@@ -77,6 +78,8 @@ class OrdinaryMethodOfSlices:
         crack_depth=0.0,
         crack_water=0.0,
         reinforcement=(),
+        supports=(),
+        ponds=(),
         ordinary_pressure="base",
         janbu_corrected=True,
         force_function="half-sine",
@@ -164,6 +167,15 @@ class OrdinaryMethodOfSlices:
         self.num_slices = self._count(num_slices)
         self.surcharges = list(surcharges)
         self.reinforcement = list(reinforcement)
+        self.supports = list(supports)
+        for d in self.supports:
+            mechanics.validate_support(d)
+        self.ponds = sorted(ponds)
+        for a, b, z in self.ponds:
+            if not (-math.inf < a < b < math.inf and math.isfinite(z)):
+                raise ValueError("Invalid pond interval")
+        if any(a[1] > b[0] for a, b in itertools.pairwise(self.ponds)):
+            raise ValueError("Overlapping ponds")
         for a, b, *q in self.surcharges:
             if (
                 len(q) not in (1, 2)
@@ -193,6 +205,7 @@ class OrdinaryMethodOfSlices:
         self.layers = []
         for layer in layers:
             d = dict(layer)
+            mechanics.validate_strength(d)
             d.setdefault("c", 0.0)
             if not (
                 0 <= d.get("c_gradient", 0) < math.inf
@@ -373,6 +386,9 @@ class OrdinaryMethodOfSlices:
                     "couple": couple,
                 }
             )
+            if self.ponds:
+                mechanics.reservoir(self, slices[-1], a, b)
+            mechanics.strength_at(soil, slices[-1])
         if self.pressure_field is not None:
             pressures = self.pressure_field([(s["x_mid"], s["base_y"]) for s in slices])
             if not np.isfinite(pressures).all():
@@ -381,6 +397,12 @@ class OrdinaryMethodOfSlices:
                 )
             for s, u in zip(slices, pressures):
                 s["u"] = max(0.0, float(u))
+                if u < 0:
+                    soil = self._layer_at(s["base_y"], s["x_mid"])
+                    s["suction"] = -float(u)
+                    s["c_base"] += s["suction"] * math.tan(
+                        math.radians(soil.get("phi_b", 0))
+                    )
         r.update(
             slices=slices,
             num_slices=len(slices),
@@ -388,7 +410,13 @@ class OrdinaryMethodOfSlices:
             x_exit=edges[-1],
             end_heights=(base(edges[0]), base(edges[-1])),
         )
+        if self.supports:
+            mechanics.apply_supports(self, base, r)
         solved = solve(self, r)
+        return self._review(solved)
+
+    def _review(self, solved):
+        slices = solved["slices"]
         warnings = solved["warnings"] = []
         if solved.get("converged"):
             if any(s["N_eff"] < 0 for s in slices):
@@ -418,14 +446,23 @@ class OrdinaryMethodOfSlices:
             else []
         )
         candidates = []
-        for a, b in itertools.pairwise(contacts):
+        spans = list(itertools.pairwise(contacts))
+        # A crack can terminate an arc before it turns vertically under a high crest.
+        if (
+            cracks
+            and contacts
+            and cracks[-1] > contacts[-1]
+            and self.surface_y(cracks[-1]) > yc
+        ):
+            spans.append((contacts[-1], cracks[-1]))
+        for a, b in spans:
             mid = (a + b) / 2
             if self.surface_y(mid) <= base(mid) + 1e-10 * self.H or self.surface_y(
                 b
             ) <= self.surface_y(a):
                 continue
             if self.crack_depth:
-                hits = [x for x in cracks if a < x < b]
+                hits = [x for x in cracks if a < x <= b]
                 if not hits:
                     continue
                 b = hits[-1]

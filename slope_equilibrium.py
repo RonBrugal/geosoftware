@@ -3,6 +3,7 @@
 import math
 
 from scipy.optimize import brentq, root
+from slope_mechanics import power_normal, power_strength
 
 
 def solve(model, result):
@@ -28,6 +29,8 @@ def solve(model, result):
     scale = sum(s["vertical"] + abs(s["horizontal"]) for s in slices)
     length = max(span, result.get("R", 0))
     terms = []
+    passive_moment = 0.0
+    nonlinear = False
     applied = 0.0
     oms = 0.0
     for s in slices:
@@ -36,13 +39,19 @@ def solve(model, result):
         V, H = s["vertical"], s["horizontal"]
         u = s["u"] * s["base_length"]
         c = s["c_base"] * s["base_length"]
-        t = math.tan(math.radians(s["phi_base"]))
+        t = 0.0 if "power" in s else math.tan(math.radians(s["phi_base"]))
         moment = -x * V + y * H + s["couple"]
         applied += moment
+        passive_moment += (
+            -x * s.get("passive_vertical", 0)
+            + y * s.get("passive_horizontal", 0)
+            + s.get("passive_couple", 0)
+        )
+        nonlinear = nonlinear or "power" in s or "passive_vertical" in s
         n = V * cs - H * sn - u
         if model.ordinary_pressure == "vertical":
             n += u * sn * sn
-        strength = c + max(n, 0) * t
+        strength = power_strength(s, n) if "power" in s else c + max(n, 0) * t
         oms += strength
         if mode == "ordinary":
             s.update(N_eff=n, resisting=strength, driving=-moment / result["R"])
@@ -64,6 +73,8 @@ def solve(model, result):
     if circle:
         result["FS_oms"] = oms * result["R"] / (-applied)
     if mode == "ordinary":
+        if any("passive_vertical" in s for s in slices):
+            return reject("Choose Bishop or a force method for passive reinforcement")
         if not math.isfinite(result["FS_oms"]):
             return reject("Nonfinite equilibrium")
         result.update(
@@ -79,16 +90,24 @@ def solve(model, result):
         # Eliminate N and T from slice force equilibrium, marching left to right.
         # Use the actual shear strength and reject singular denominators.
         E = X = 0.0
-        M = applied
+        M = applied + passive_moment / F
         for i, (sn, cs, V, H, u, c, t, mn, ms, f) in enumerate(terms):
             k = f * lam
             A, B = cs + k * sn, sn - k * cs
+            s = slices[i]
+            if "passive_vertical" in s:
+                V += s["passive_vertical"] / F
+                H += s["passive_horizontal"] / F
             rhs = V - X + k * (E - H) - A * u - B * c / F
-            den = A + B * t / F if rhs > 0 else A
-            if den <= 1.0e-7:
-                raise ArithmeticError
-            ne = rhs / den
-            T = (c + max(0, ne) * t) / F
+            if "power" in s:
+                ne = power_normal(s, A, B, F, V - X + k * (E - H) - A * u)
+                T = power_strength(s, ne) / F
+            else:
+                den = A + B * t / F if rhs > 0 else A
+                if den <= 1.0e-7:
+                    raise ArithmeticError
+                ne = rhs / den
+                T = (c + max(0, ne) * t) / F
             N = ne + u
             E += T * cs - N * sn - H
             X = k * E
@@ -111,6 +130,44 @@ def solve(model, result):
             return balance(F, k)[int(moment)]
 
         if floor >= 1e4:
+            raise ArithmeticError
+        if nonlinear:
+            # Avoid continuing across a singular branch.
+            last = None
+            for trial in (
+                1.0e4,
+                1000,
+                100,
+                20,
+                10,
+                5,
+                3,
+                2,
+                1.5,
+                1.2,
+                1,
+                0.8,
+                0.6,
+                0.45,
+                0.3,
+                0.2,
+                0.1,
+                0.05,
+                0.02,
+                0.01,
+                0.001,
+                floor,
+            ):
+                if trial < floor:
+                    continue
+                try:
+                    value = residual(trial)
+                except ArithmeticError:
+                    last = None
+                    continue
+                if last and last[1] * value <= 0:
+                    return brentq(residual, trial, last[0], xtol=1e-10)
+                last = (trial, value)
             raise ArithmeticError
         return brentq(residual, floor, 1.0e4, xtol=1e-10)
 
@@ -167,8 +224,8 @@ def solve(model, result):
     ):
         return reject("Excessive equilibrium residual")
     if mode == "janbu":
-        has_c = any(s["c_base"] > 0 for s in slices)
-        has_phi = any(s["phi_base"] > 0 for s in slices)
+        has_c = any("power" in s or s["c_base"] > 0 for s in slices)
+        has_phi = any("power" in s or s["phi_base"] > 0 for s in slices)
         b1 = (0.5 if has_phi else 0.69) if has_c else 0.31
         y1, y2 = result["end_heights"]
         slope = (y2 - y1) / span

@@ -36,6 +36,8 @@ class SlopePanel(BasePanel):
         self.advanced = {}
         button = QtWidgets.QPushButton("Profile, layers, loads and slip paths…")
 
+        self.advanced_button = button
+
         def edit():
             dialog = QtWidgets.QDialog(self)
             dialog.setWindowTitle("Advanced slope inputs")
@@ -64,11 +66,15 @@ class SlopePanel(BasePanel):
                     if not isinstance(data, dict):
                         raise TypeError("Expected a JSON object")
                     self.advanced = data
+                    self.site_colors = None
+                    self.update_profile_fields()
                     button.setText(
                         "Advanced inputs active • Edit…"
                         if data
                         else "Profile, layers, loads and slip paths…"
                     )
+                    if hasattr(self, "input_changed"):
+                        self.input_changed()
                     dialog.accept()
                 except (TypeError, ValueError) as err:
                     QtWidgets.QMessageBox.warning(dialog, "Invalid JSON", str(err))
@@ -79,6 +85,11 @@ class SlopePanel(BasePanel):
 
         button.clicked.connect(edit)
         return [button]
+
+    def update_profile_fields(self):
+        # The layer dictionary supersedes the homogeneous properties.
+        for key in ("gamma", "phi", "cohesion", "gamma_sat"):
+            self.form.set_row_visible(key, "layers" not in self.advanced)
 
     def fields(self):
         return [
@@ -222,6 +233,9 @@ class SlopePanel(BasePanel):
             raise ValueError(
                 "Choose one surface search, specified path or fixed-circle drawdown"
             )
+        if getattr(self, "site_colors", None) and water in ("dry", "depth", "ru"):
+            # Permit a local water scenario without destroying the site polyline.
+            opts.pop("water_line", None)
         if (water == "line") != ("water_line" in opts):
             raise ValueError(
                 "Select Water line and specify water_line in advanced inputs together"
@@ -387,4 +401,8 @@ class SlopePanel(BasePanel):
 
     def draw(self, ax, v, ctx):
         model, search = ctx
-        draw_slope(ax, model, search)
+        from gui.site_model import COLORS
+
+        colors = [COLORS[i] for i in (getattr(self, "site_colors", None) or [])]
+        region_colors = [COLORS[i] for i in getattr(self, "region_colors", [])]
+        draw_slope(ax, model, search, colors=colors, region_colors=region_colors)

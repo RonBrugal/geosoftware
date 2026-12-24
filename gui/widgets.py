@@ -94,3 +94,20 @@ class FormBuilder(QtWidgets.QWidget):
                 editor.currentIndexChanged.connect(lambda *a: callback())
             else:
                 editor.valueChanged.connect(lambda *a: callback())
+
+    def apply_values(self, values):
+        """Validate a batch before changing any editor. Never silently clamp."""
+        pending = []
+        for key, value in values.items():
+            field, box = self._editors[key]
+            if field.kind == "choice":
+                index = next((i for i in range(box.count()) if box.itemData(i) == value), -1)
+                if index < 0:
+                    raise ValueError(f"Unsupported selection for {field.label}")
+                pending.append((box.setCurrentIndex, index))
+            else:
+                if not box.minimum() <= value <= box.maximum():
+                    raise ValueError(f"{field.label} must be {box.minimum():g} to {box.maximum():g} {field.units}.")
+                pending.append((box.setValue, value))
+        for setter, value in pending:
+            setter(value)

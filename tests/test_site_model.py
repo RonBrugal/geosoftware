@@ -1,0 +1,265 @@
+"""Cross-section geometry, field data, calculator transfers and native Qt interaction."""
+
+import json
+import os
+from copy import deepcopy
+
+import pytest
+
+from gui.site_model import (
+    Column,
+    analysis_inputs,
+    initial_site,
+    insert_station,
+    lines,
+    split_layer,
+    validate,
+)
+
+
+def test_columns_keep_total_and_effective_stress_separate():
+    s = initial_site()
+    col = Column(s, 45)
+    assert col.depths == [0, 14, 29, 51]
+    assert col.weights == [(0, 115), (10, 125), (14, 120), (29, 132)]
+    assert col.column.stresses(15) == pytest.approx((1770, 1458))
+    assert col.material(14)["kind"] == "clay"
+    s["footing"]["x"] = 45
+    s["footing"]["depth"] = 15
+    a = analysis_inputs(s, "SettlementPanel")[0]
+    assert a["uniform_load"] == 1230 and a["modulus"] == 180
+    assert analysis_inputs(s, "BearingPanel")[0]["friction_angle"] == 24
+    clay = analysis_inputs(s, "ConsolidationPanel")[0]
+    assert clay["clay_top_depth"] == 15 and clay["clay_thickness"] == 14
+    assert clay["gamma_above"] == 118 and clay["applied_pressure"] == 1230
+
+
+def test_geometry_edit_interpolates_all_lines_and_rejects_crossing():
+    s = initial_site()
+    i = insert_station(s, 35)
+    assert [v[i] for v in lines(s)] == [27, 20, 14.5, 0.5, -19]
+    split_layer(s, 0)
+    validate(s)
+    assert s["layers"][0]["bottom"][i] == 20.75
+    s["layers"][0]["bottom"][i] = 1
+    with pytest.raises(ValueError, match="order"):
+        validate(s)
+
+
+def test_slope_reverses_direction_and_translates_all_coordinates():
+    s = initial_site()
+    for line in lines(s):
+        line.reverse()
+    v, d, note = analysis_inputs(s, "SlopePanel")
+    assert "Mirrored" in note
+    assert v["slope_height"] == 20
+    assert d["ground"][0] == (-30, 0)
+    assert d["water_line"][0] == (-30, -5)
+    assert d["layers"][0]["boundary"][0] == (-30, -11)
+    assert d["surcharges"] == [(13, 23, 350)]
+    s["enabled"]["strip"] = False
+    assert not analysis_inputs(s, "SlopePanel")[1]["surcharges"]
+    with pytest.raises(ValueError, match="relief"):
+        analysis_inputs(initial_site(False), "SlopePanel")
+
+
+def test_piles_use_local_water_and_separate_strengths():
+    s = initial_site()
+    a, axial, _ = analysis_inputs(s, "PileCapacityPanel")
+    b, lateral, _ = analysis_inputs(s, "LateralPilePanel")
+    assert a["gwt_depth"] == b["gwt_depth"] == pytest.approx(9.4)
+    assert axial[1]["c"] == lateral[1]["c"] == 900
+    assert axial[1]["phi"] == 0 and lateral[1]["model"] == "soft_clay"
+    assert axial[0]["c"] == 0
+    assert lateral[0]["thickness"] == pytest.approx(13.6)
+    assert analysis_inputs(s, "WallPanel")[0]["toe_head"] == 2
+    s["enabled"]["pile"] = False
+    with pytest.raises(ValueError, match="Enable"):
+        analysis_inputs(s, "PileCapacityPanel")
+
+
+@pytest.fixture(scope="module")
+def app():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PyQt6.QtWidgets")
+    pytest.importorskip("matplotlib")
+    from gui.qt import QtWidgets
+
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture
+def window(app):
+    from gui.main_window import MainWindow
+
+    w = MainWindow()
+    w.show()
+    app.processEvents()
+    yield w
+    w.dirty = False
+    w.overrides.clear()
+    w.close()
+    w.deleteLater()
+    app.processEvents()
+
+
+def test_site_round_trip_and_profile_locations(window, tmp_path):
+    from gui.site_project import read_project
+
+    w = window
+    w.spt._add_boring()
+    w.spt._insert(w.spt.table, [12, 10, 1, 15, 0.85])
+    w.editor.select_object("B-2")
+    w.editor.object_boxes["x"].setValue(45)
+    assert w.borings_data["B-2"]["spt_settings"]["gwt_depth"] == 10
+    assert w.borings_data["B-1"]["spt_settings"]["gwt_depth"] == pytest.approx(9.8)
+    assert (
+        w.borings_data["B-2"]["unit_weight_layers"] == Column(w.editor.site, 45).weights
+    )
+    saved = deepcopy(w.borings_data)
+    path = tmp_path / "site.geo.json"
+    w.save_to(path)
+    data = read_project(path)
+    w.replace(data, path)
+    assert w.borings_data == saved and not w.dirty
+    assert w.editor.site["borings"]["B-2"] == 45
+    w.spt.boring_combo.setCurrentText("B-2")
+    w.spt._remove_boring()
+    assert list(w.editor.site["borings"]) == ["B-1"]
+    data["site"]["ground"][0] = -70
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        read_project(path)
+
+
+def test_canvas_drag_undo_table_and_invalid_edit(window, app):
+    from PyQt6.QtTest import QTest
+
+    from gui.qt import Qt, QtCore
+
+    w = window
+    ed = w.editor
+    c = ed.canvas
+    left = Qt.MouseButton.LeftButton
+    pt = c.pt(45, 32).toPoint()
+    QTest.mousePress(c, left, pos=pt)
+    QTest.mouseMove(c, pt - QtCore.QPoint(0, round(2 * c.scale)))
+    QTest.mouseRelease(c, left, pos=pt - QtCore.QPoint(0, round(2 * c.scale)))
+    app.processEvents()
+    assert ed.site["ground"][2] == 34 and w.dirty
+    ed.undo.click()
+    assert ed.site["ground"][2] == 32
+    ed.redo.click()
+    assert ed.site["ground"][2] == 34
+    ed.boundary_changed(1)
+    ed.table.item(2, 1).setText("45")
+    assert ed.site["water"][2] == 22
+    assert "water table" in ed.hint.text()
+    ed.table.item(2, 1).setText("20")
+    assert ed.site["water"][2] == 20
+    ed.select_object("wall")
+    ed.enabled.click()
+    assert not ed.site["enabled"]["anchor"]
+    ed.select_object("anchor")
+    ed.enabled.click()
+    assert ed.site["enabled"]["wall"]
+    ed.select_object("footing")
+    ed.object_boxes["width"].setValue(10)
+    assert ed.site["footing"]["width"] == 10
+
+
+def test_site_changes_refresh_unedited_panels_and_protect_edits(window):
+    w = window
+    w.nav.setCurrentRow(8)
+    p = w.stack.currentWidget()
+    assert p.form.values()["gwt_depth"] == 10.64
+    p.on_run()
+    assert "Schmertmann" in p.results.toPlainText()
+    w.nav.setCurrentRow(0)
+    w.editor.select_object("footing")
+    w.editor.object_boxes["x"].setValue(45)
+    assert not p.results.toPlainText() and not p.run_btn.isEnabled()
+    w.nav.setCurrentRow(8)
+    assert p.form.values()["gwt_depth"] == 10
+    p.form.apply_values({"gross_pressure": 5000})
+    w.nav.setCurrentRow(0)
+    w.editor.edit_object("q", 3500)
+    w.nav.setCurrentRow(8)
+    assert not p.run_btn.isEnabled() and p.form.values()["gross_pressure"] == 5000
+    w.apply_site()
+    assert p.run_btn.isEnabled() and p.form.values()["gross_pressure"] == 3500
+    w.nav.setCurrentRow(0)
+    w.editor.edit_object("width", 20)
+    w.editor.edit_object("q", 1e6)
+    w.nav.setCurrentRow(2)
+    assert not w.stack.currentWidget().run_btn.isEnabled()
+    assert "Vertical load" in w.info.text()
+
+
+def test_new_project_no_fabricated_samples_or_applied_objects(window):
+    window.new()
+    assert not window.borings_data
+    assert not any(window.editor.site["enabled"].values())
+    window.nav.setCurrentRow(2)
+    assert not window.stack.currentWidget().run_btn.isEnabled()
+    window.nav.setCurrentRow(0)
+    window.editor.select_object("footing")
+    window.editor.enabled.click()
+    window.nav.setCurrentRow(2)
+    assert window.stack.currentWidget().run_btn.isEnabled()
+
+
+def test_all_calculators_run_from_same_saved_site(window, tmp_path, app):
+    from gui.site_project import read_project
+
+    w = window
+    path = tmp_path / "terrace.geo.json"
+    w.save_to(path)
+    w.replace(read_project(path), path)
+    before = deepcopy(w.editor.site)
+    names = []
+    for i in range(2, w.stack.count()):
+        w.nav.setCurrentRow(i)
+        app.processEvents()
+        p = w.stack.currentWidget()
+        names.append(type(p).__name__)
+        assert p.run_btn.isEnabled(), w.info.text()
+        p.run_btn.click()
+        app.processEvents()
+        text = p.results.toPlainText()
+        assert (
+            text
+            and "Error:" not in text
+            and "Traceback" not in text
+            and "Check the analysis inputs" not in text
+        ), text
+        assert p.canvas.figure.axes
+        assert type(p).__name__ in w.editor.overlays, text
+        assert w.view_button.isVisible()
+    assert len(set(names)) == 12
+    assert w.editor.site == before
+
+
+def test_water_at_grade_and_moving_a_pile(window, app):
+    from PyQt6.QtTest import QTest
+
+    from gui.qt import Qt, QtCore
+
+    w = window
+    ed = w.editor
+    trial = deepcopy(ed.site)
+    trial["water"] = trial["ground"].copy()
+    ed.commit(trial)
+    app.processEvents()
+    c = ed.canvas
+    pos = c.pt(108, 17).toPoint()
+    end = pos - QtCore.QPoint(round(c.scale * 5), 0)
+    QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=pos)
+    QTest.mouseMove(c, end)
+    QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=end)
+    assert ed.site["pile"]["x"] == 103
+    w.nav.setCurrentRow(8)
+    p = w.stack.currentWidget()
+    assert p.form.values()["gwt_depth"] == 0
+    results, _ = p.compute(p.form.values())
+    assert results[0]["sigma_v_at_D_psf"] == pytest.approx(3 * (125 - 62.4))

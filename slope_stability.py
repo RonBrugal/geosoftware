@@ -16,6 +16,7 @@ from scipy.optimize import minimize
 import slope_mechanics as mechanics
 from cli import print_header, prompt_float, prompt_int
 from slope_equilibrium import solve
+from soil_regions import intervals, validate_polygon
 
 __all__ = [
     "BishopSimplifiedMethod",
@@ -80,6 +81,7 @@ class OrdinaryMethodOfSlices:
         reinforcement=(),
         supports=(),
         ponds=(),
+        regions=(),
         ordinary_pressure="base",
         janbu_corrected=True,
         force_function="half-sine",
@@ -226,6 +228,17 @@ class OrdinaryMethodOfSlices:
             elif not -math.inf <= d["bottom_elev"] < math.inf:
                 raise ValueError("Invalid layer elevation")
             self.layers.append(d)
+        self.regions = list(regions)
+        for region in self.regions:
+            validate_polygon(region["points"])
+            m = region["soil"]
+            if set(m) != {"c", "phi", "gamma", "gamma_sat"} or not (
+                0 <= m["phi"] < 90
+                and 0 <= m["c"] < math.inf
+                and 0 < m["gamma"] < math.inf
+                and 0 < m["gamma_sat"] < math.inf
+            ):
+                raise ValueError("Invalid region soil")
         if all("boundary" not in d for d in self.layers):
             self.layers.sort(key=lambda d: d["bottom_elev"], reverse=True)
         for x in {0.0, *(x for d in self.layers for x, y in d.get("boundary", []))}:
@@ -277,6 +290,9 @@ class OrdinaryMethodOfSlices:
         ]
 
     def _layer_at(self, y, x=0.0):
+        for region in reversed(self.regions):
+            if any(lo < y <= hi for lo, hi in intervals(region["points"], x)):
+                return region["soil"]
         for d, z in zip(self.layers, self._levels(x)):
             if y >= z:
                 return d
@@ -284,10 +300,12 @@ class OrdinaryMethodOfSlices:
 
     def _column_weight(self, x, y_base, y_top, b):
         wt = self._water_elev(x)
+        cuts = self._levels(x)
+        for region in self.regions:
+            for pair in intervals(region["points"], x):
+                cuts.extend(pair)
         levels = (
-            [y_base]
-            + sorted({z for z in [wt, *self._levels(x)] if y_base < z < y_top})
-            + [y_top]
+            [y_base] + sorted({z for z in [wt, *cuts] if y_base < z < y_top}) + [y_top]
         )
         return b * sum(
             (hi - lo)

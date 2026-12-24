@@ -1,0 +1,845 @@
+{
+  "version": 3,
+  "units": "ft-pcf-psf",
+  "site": {
+    "regions": [
+      {
+        "points": [
+          [
+            54,
+            6
+          ],
+          [
+            68,
+            14
+          ],
+          [
+            82,
+            16
+          ],
+          [
+            96,
+            14
+          ],
+          [
+            85,
+            9
+          ],
+          [
+            66,
+            5
+          ]
+        ],
+        "material": 3
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "load",
+        "left": 24,
+        "right": 38,
+        "value": 150,
+        "end": 450
+      },
+      {
+        "kind": "head",
+        "left": 0,
+        "right": 7,
+        "value": 17,
+        "end": 0
+      },
+      {
+        "kind": "head",
+        "left": 109,
+        "right": 120,
+        "value": 32,
+        "end": 0
+      },
+      {
+        "kind": "flux",
+        "left": 35,
+        "right": 57,
+        "value": 0.02,
+        "end": 0
+      }
+    ],
+    "materials": [
+      {
+        "name": "Clay lens",
+        "k": 0.008,
+        "kind": "clay",
+        "bottom": [],
+        "color": 3,
+        "gamma": 114,
+        "sat": 121,
+        "phi": 19,
+        "c": 115,
+        "E": 200,
+        "su": 900,
+        "e50": 0.01,
+        "e0": 0.9,
+        "Cc": 0.3,
+        "Cv": 0.05,
+        "nu": 0.3,
+        "alpha": 0.12,
+        "vg_n": 1.6,
+        "theta_r": 0.06,
+        "theta_s": 0.42,
+        "ss": 0.0001
+      }
+    ],
+    "targets": {
+      "pile": "pile:2"
+    },
+    "stages": [
+      {
+        "name": "Existing ground",
+        "state": {
+          "regions": [
+            {
+              "points": [
+                [
+                  54,
+                  6
+                ],
+                [
+                  68,
+                  14
+                ],
+                [
+                  82,
+                  16
+                ],
+                [
+                  96,
+                  14
+                ],
+                [
+                  85,
+                  9
+                ],
+                [
+                  66,
+                  5
+                ]
+              ],
+              "material": 3
+            }
+          ],
+          "conditions": [],
+          "materials": [
+            {
+              "name": "Clay lens",
+              "k": 0.008,
+              "kind": "clay",
+              "bottom": [],
+              "color": 3,
+              "gamma": 114,
+              "sat": 121,
+              "phi": 19,
+              "c": 115,
+              "E": 200,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "nu": 0.3,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001
+            }
+          ],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0,
+            25,
+            45,
+            65,
+            90,
+            120
+          ],
+          "ground": [
+            22,
+            22,
+            32,
+            42,
+            42,
+            42
+          ],
+          "water": [
+            17,
+            18,
+            22,
+            28,
+            32,
+            33
+          ],
+          "layers": [
+            {
+              "name": "Sandy fill",
+              "k": 3,
+              "kind": "sand",
+              "bottom": [
+                11,
+                11,
+                18,
+                28,
+                29,
+                28
+              ],
+              "color": 0,
+              "gamma": 115,
+              "sat": 125,
+              "phi": 32,
+              "c": 65,
+              "E": 350,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "nu": 0.3,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001
+            },
+            {
+              "name": "Silty clay",
+              "k": 0.05,
+              "kind": "clay",
+              "bottom": [
+                -3,
+                -2,
+                3,
+                10,
+                12,
+                10
+              ],
+              "color": 1,
+              "gamma": 110,
+              "sat": 120,
+              "phi": 24,
+              "c": 160,
+              "E": 180,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "nu": 0.3,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001
+            },
+            {
+              "name": "Dense sand",
+              "k": 7,
+              "kind": "sand",
+              "bottom": [
+                -19,
+                -19,
+                -19,
+                -19,
+                -19,
+                -19
+              ],
+              "color": 2,
+              "gamma": 124,
+              "sat": 132,
+              "phi": 38,
+              "c": 0,
+              "E": 620,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "nu": 0.3,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 96
+          },
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": false,
+            "interaction": true,
+            "coupled": true
+          }
+        }
+      },
+      {
+        "name": "Drainage works",
+        "state": {
+          "regions": [
+            {
+              "points": [
+                [
+                  54,
+                  6
+                ],
+                [
+                  68,
+                  14
+                ],
+                [
+                  82,
+                  16
+                ],
+                [
+                  96,
+                  14
+                ],
+                [
+                  85,
+                  9
+                ],
+                [
+                  66,
+                  5
+                ]
+              ],
+              "material": 3
+            }
+          ],
+          "conditions": [
+            {
+              "kind": "head",
+              "left": 0,
+              "right": 7,
+              "value": 17,
+              "end": 0
+            },
+            {
+              "kind": "head",
+              "left": 109,
+              "right": 120,
+              "value": 32,
+              "end": 0
+            },
+            {
+              "kind": "flux",
+              "left": 35,
+              "right": 57,
+              "value": 0.02,
+              "end": 0
+            }
+          ],
+          "materials": [
+            {
+              "name": "Clay lens",
+              "k": 0.008,
+              "kind": "clay",
+              "bottom": [],
+              "color": 3,
+              "gamma": 114,
+              "sat": 121,
+              "phi": 19,
+              "c": 115,
+              "E": 200,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "nu": 0.3,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001
+            }
+          ],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": true,
+            "anchor": true,
+            "strip": false
+          },
+          "x": [
+            0,
+            25,
+            45,
+            65,
+            90,
+            120
+          ],
+          "ground": [
+            22,
+            22,
+            32,
+            42,
+            42,
+            42
+          ],
+          "water": [
+            17,
+            18,
+            22,
+            28,
+            32,
+            33
+          ],
+          "layers": [
+            {
+              "name": "Sandy fill",
+              "k": 3,
+              "kind": "sand",
+              "bottom": [
+                11,
+                11,
+                18,
+                28,
+                29,
+                28
+              ],
+              "color": 0,
+              "gamma": 115,
+              "sat": 125,
+              "phi": 32,
+              "c": 65,
+              "E": 350,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "nu": 0.3,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001
+            },
+            {
+              "name": "Silty clay",
+              "k": 0.05,
+              "kind": "clay",
+              "bottom": [
+                -3,
+                -2,
+                3,
+                10,
+                12,
+                10
+              ],
+              "color": 1,
+              "gamma": 110,
+              "sat": 120,
+              "phi": 24,
+              "c": 160,
+              "E": 180,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "nu": 0.3,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001
+            },
+            {
+              "name": "Dense sand",
+              "k": 7,
+              "kind": "sand",
+              "bottom": [
+                -19,
+                -19,
+                -19,
+                -19,
+                -19,
+                -19
+              ],
+              "color": 2,
+              "gamma": 124,
+              "sat": 132,
+              "phi": 38,
+              "c": 0,
+              "E": 620,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "nu": 0.3,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 96
+          },
+          "analysis": {
+            "flow": "transient",
+            "days": 5.0,
+            "steps": 5,
+            "mesh": 30,
+            "plastic": false,
+            "interaction": true,
+            "coupled": true
+          }
+        }
+      },
+      {
+        "name": "Foundation loading",
+        "state": null
+      }
+    ],
+    "enabled": {
+      "footing": true,
+      "pile": true,
+      "wall": true,
+      "anchor": true,
+      "strip": true,
+      "pile:2": true
+    },
+    "name": "North terrace · Staged works",
+    "x": [
+      0,
+      25,
+      45,
+      65,
+      90,
+      120
+    ],
+    "ground": [
+      22,
+      22,
+      32,
+      42,
+      42,
+      42
+    ],
+    "water": [
+      17,
+      18,
+      22,
+      28,
+      32,
+      33
+    ],
+    "layers": [
+      {
+        "name": "Sandy fill",
+        "k": 3,
+        "kind": "sand",
+        "bottom": [
+          11,
+          11,
+          18,
+          28,
+          29,
+          28
+        ],
+        "color": 0,
+        "gamma": 115,
+        "sat": 125,
+        "phi": 32,
+        "c": 65,
+        "E": 350,
+        "su": 900,
+        "e50": 0.01,
+        "e0": 0.9,
+        "Cc": 0.3,
+        "Cv": 0.05,
+        "nu": 0.3,
+        "alpha": 0.12,
+        "vg_n": 1.6,
+        "theta_r": 0.06,
+        "theta_s": 0.42,
+        "ss": 0.0001
+      },
+      {
+        "name": "Silty clay",
+        "k": 0.05,
+        "kind": "clay",
+        "bottom": [
+          -3,
+          -2,
+          3,
+          10,
+          12,
+          10
+        ],
+        "color": 1,
+        "gamma": 110,
+        "sat": 120,
+        "phi": 24,
+        "c": 160,
+        "E": 180,
+        "su": 900,
+        "e50": 0.01,
+        "e0": 0.9,
+        "Cc": 0.3,
+        "Cv": 0.05,
+        "nu": 0.3,
+        "alpha": 0.12,
+        "vg_n": 1.6,
+        "theta_r": 0.06,
+        "theta_s": 0.42,
+        "ss": 0.0001
+      },
+      {
+        "name": "Dense sand",
+        "k": 7,
+        "kind": "sand",
+        "bottom": [
+          -19,
+          -19,
+          -19,
+          -19,
+          -19,
+          -19
+        ],
+        "color": 2,
+        "gamma": 124,
+        "sat": 132,
+        "phi": 38,
+        "c": 0,
+        "E": 620,
+        "su": 900,
+        "e50": 0.01,
+        "e0": 0.9,
+        "Cc": 0.3,
+        "Cv": 0.05,
+        "nu": 0.3,
+        "alpha": 0.12,
+        "vg_n": 1.6,
+        "theta_r": 0.06,
+        "theta_s": 0.42,
+        "ss": 0.0001
+      }
+    ],
+    "footing": {
+      "x": 86,
+      "width": 8,
+      "length": 12,
+      "depth": 3,
+      "q": 3000,
+      "ea": 500000,
+      "ei": 42000
+    },
+    "pile": {
+      "x": 108,
+      "diameter": 1.5,
+      "length": 40,
+      "shear": 15000,
+      "ea": 900000,
+      "ei": 120000,
+      "spacing": 8
+    },
+    "wall": {
+      "x": 12,
+      "height": 10,
+      "width": 5,
+      "cover": 2,
+      "q": 0,
+      "ea": 500000,
+      "ei": 42000
+    },
+    "anchor": {
+      "length": 16,
+      "diameter": 6,
+      "angle": 15,
+      "code": 1,
+      "ea": 25000,
+      "spacing": 6
+    },
+    "strip": {
+      "x": 72,
+      "width": 10,
+      "q": 350
+    },
+    "borings": {
+      "B-1": 96
+    },
+    "pile:2": {
+      "x": 116,
+      "diameter": 1.5,
+      "length": 32,
+      "shear": 15000,
+      "ea": 900000,
+      "ei": 120000,
+      "spacing": 8
+    },
+    "analysis": {
+      "flow": "transient",
+      "days": 2.0,
+      "steps": 6,
+      "mesh": 30,
+      "plastic": true,
+      "interaction": true,
+      "coupled": true
+    }
+  },
+  "samples": {
+    "B-1": [
+      [
+        "5.0",
+        "8",
+        "1",
+        "",
+        ""
+      ],
+      [
+        "10.0",
+        "12",
+        "1",
+        "",
+        ""
+      ],
+      [
+        "15.0",
+        "18",
+        "1",
+        "",
+        ""
+      ],
+      [
+        "20.0",
+        "25",
+        "4",
+        "",
+        ""
+      ],
+      [
+        "25.0",
+        "30",
+        "4",
+        "",
+        ""
+      ]
+    ]
+  },
+  "corrections": {
+    "hammer_eff": 0.8,
+    "CB": 1.0,
+    "CS": 1.0,
+    "CR": 1.0,
+    "atm_pressure": 2116.0
+  },
+  "results": [
+    {
+      "basis": "831279b62bd3ab1e4c1aa0c8589359d4dc1add0cbb759b7b165dd1f18c5fe3d7",
+      "panels": {}
+    },
+    {
+      "basis": "5994a027adfaffd0c78ca2d0a228f22c20b35991eca843258a28638c40283a65",
+      "panels": {}
+    },
+    {
+      "basis": "1e68d31740ab0c33a190bf3217b425d2e54ed86d3320aba98839d843a32875d1",
+      "panels": {}
+    }
+  ]
+}

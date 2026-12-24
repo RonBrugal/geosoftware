@@ -45,6 +45,11 @@ class FootingSettlementPanel(BoringPanel):
             raise ValueError(f"Boring '{bid}' has no N60/E profile. "
                              "Click 'Build profile' in the SPT panel.")
 
+        stress_column = None
+        if hasattr(self, "footing_site"):
+            from gui.site_model import Column
+            site = self.footing_site
+            stress_column = Column(site, site["footing"]["x"], v["gwt_depth"]).column
         calc = FootingSettlementSand(
             self.window_ref.borings_data,
             footing_width=v["footing_width"],
@@ -52,9 +57,10 @@ class FootingSettlementPanel(BoringPanel):
             footing_shape=v["footing_shape"],
             footing_depth=v["footing_depth"],
             gross_pressure=v["gross_pressure"],
-            gwt_depth=(v["gwt_depth"] if v["gwt_depth"] > 0 else float("inf")),
+            gwt_depth=v["gwt_depth"],
             sigma_p_psf=(v["sigma_p"] if v["sigma_p"] > 0 else None),
             times_years=_TIMES,
+            stress_column=stress_column,
         )
 
         # Run both methods independently so one failing still shows the other.

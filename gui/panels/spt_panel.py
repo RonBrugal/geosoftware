@@ -39,6 +39,8 @@ class SPTPanel(QtWidgets.QWidget):
         self._layers = {"B-1": []}
 
         # ----- left: boring management + correction params + build -----
+        self.site = None
+        self.on_profiles_changed = None
         self.boring_combo = QtWidgets.QComboBox()
         self.boring_combo.addItems(list(self._raw.keys()))
         self.boring_combo.currentTextChanged.connect(self._on_boring_changed)
@@ -89,6 +91,7 @@ class SPTPanel(QtWidgets.QWidget):
         lv.addWidget(boring_box)
         lv.addWidget(QtWidgets.QLabel("Correction parameters:"))
         lv.addWidget(self.params)
+        self.auto_hint = auto_hint
         lv.addWidget(auto_hint)
         lv.addWidget(build)
         lv.addStretch(1)
@@ -214,6 +217,7 @@ class SPTPanel(QtWidgets.QWidget):
             self._save_table(self._prev_bid)
         self._load_table(new_bid)
         self._prev_bid = new_bid
+        self._show_station()
 
     _prev_bid = "B-1"
 
@@ -227,6 +231,7 @@ class SPTPanel(QtWidgets.QWidget):
         self._raw[bid] = []
         self.boring_combo.addItem(bid)
         self.boring_combo.setCurrentText(bid)
+        self._build()
 
     def _remove_boring(self):
         bid = self.boring_combo.currentText()
@@ -239,6 +244,27 @@ class SPTPanel(QtWidgets.QWidget):
         self._build()
 
     # ---- build the corrected profile into shared borings_data ----
+    def _show_station(self):
+        if self.site is None:
+            return
+        bid = self.boring_combo.currentText()
+        if bid in self.site["borings"]:
+            from gui.site_model import Column
+            x = self.site["borings"][bid]
+            col = Column(self.site, x)
+            self.auto_hint.setText(
+                f"Site model · Station {x:g} ft · Water {col.gwt:g} ft deep. "
+                "Edit water, soil weights and boring locations in Site model. "
+                "Sample codes are field data, independent of drawn materials."
+            )
+
+    def link_site(self, site):
+        self.site = site
+        self.params.set_row_visible("gwt_depth", False)
+        self.params.set_row_visible("unit_weight", False)
+        self.tabs.setTabVisible(1, False)
+        self._build()
+
     def _build(self):
         self._save_table(self.boring_combo.currentText())
         p = self.params.values()
@@ -253,6 +279,15 @@ class SPTPanel(QtWidgets.QWidget):
             gwt_depth=gwt, unit_weight=uw, atmospheric_pressure=atm,
         )
 
+        if self.site is not None:
+            from gui.site_model import Column
+            locations = self.site["borings"]
+            # New borings start at the footing and can be moved in the editor.
+            x = self.site["footing"]["x"] if self.site["enabled"]["footing"] else sum(
+                (self.site["x"][0], self.site["x"][-1])
+            )/2
+            self.site["borings"] = {b: locations.get(b, x) for b in self._raw}
+            self._show_station()
         out_lines = []
         for bid, rows in self._raw.items():
             self.window_ref.borings_data.pop(bid, None)
@@ -260,6 +295,11 @@ class SPTPanel(QtWidgets.QWidget):
                 continue
             try:
                 entry = self._entry(rows, self._layers.get(bid, []))
+                if self.site is not None:
+                    column = Column(self.site, self.site["borings"][bid])
+                    gwt = column.gwt
+                    corrections.update(gwt_depth=gwt, unit_weight=column.weights[0][1])
+                    entry["unit_weight_layers"] = column.weights
                 store_n_values(entry, **corrections)
             except ValueError as exc:
                 out_lines.append(f"{bid} unavailable until corrected. {exc}")
@@ -286,3 +326,5 @@ class SPTPanel(QtWidgets.QWidget):
             out_lines = ["No valid rows to build. Enter depth / N / soil type."]
 
         self.preview.setPlainText("\n".join(out_lines))
+        if self.on_profiles_changed:
+            self.on_profiles_changed()

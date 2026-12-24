@@ -87,6 +87,9 @@ class BasePanel(QtWidgets.QWidget):
 
     # ---- run flow ----
     def on_run(self):
+        linked = hasattr(self.window_ref, "model_result")
+        if linked:
+            self.window_ref.editor.drop_result(type(self).__name__)
         try:
             values = self.form.values()
             plot_ctx, lines = self.compute(values)
@@ -94,5 +97,14 @@ class BasePanel(QtWidgets.QWidget):
             ax = self.canvas.clear()
             self.draw(ax, values, plot_ctx)
             self.canvas.refresh()
+            if linked:
+                try:
+                    self.window_ref.model_result(self, plot_ctx)
+                except (ArithmeticError, KeyError, IndexError, TypeError, ValueError) as err:
+                    self.results.appendPlainText(f"Overlay unavailable. {err}")
+        except (TypeError, ValueError, ArithmeticError) as exc:
+            self.canvas.clear()
+            self.canvas.refresh()
+            self.results.setPlainText(f"Check the analysis inputs. {exc}")
         except Exception as exc:  # surface errors instead of crashing the app
             self.results.setPlainText(f"Error: {exc}\n\n{traceback.format_exc()}")

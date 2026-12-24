@@ -48,6 +48,8 @@ class LiquefactionPanel(BoringPanel):
         return widgets + [self.soil_summary, box]
 
     def _invalidate(self):
+        if hasattr(self.window_ref, "model_result"):
+            self.window_ref.editor.drop_result(type(self).__name__)
         self.results.clear()
         self.canvas.clear()
         self.canvas.refresh()

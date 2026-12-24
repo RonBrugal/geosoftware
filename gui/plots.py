@@ -340,7 +340,7 @@ def draw_lateral_pressure(ax, depths, pressures, mode, resultant, z_crit):
     ax.grid(True, ls=":", alpha=0.4)
 
 
-def draw_slope(ax, model, search):
+def draw_slope(ax, model, search, *, colors=(), region_colors=()):
     """Slope profile with the critical slip circle and slices.
 
     Args:
@@ -391,7 +391,9 @@ def draw_slope(ax, model, search):
         )
     top = [model.surface_y(x) for x in xs]
     ax.fill_between(xs, ys, top, color="crimson", alpha=0.15)
-    ax.plot(xs, ys, color="crimson", label=f"Slip surface • FS {crit['FS']:.3f}")
+    ax.plot(xs, ys, color="crimson", label=f"Slip surface • FS {crit['FS']:.3f}", zorder=5)
+    if colors:
+        ax.scatter([x1,x2],[ys[0],ys[-1]],color="crimson",s=25,zorder=6)
     ax.plot([x2, x2], [ys[-1], top[-1]], color="crimson")
     for sl in crit["slices"][::2]:
         x = sl["x_mid"]
@@ -445,6 +447,18 @@ def draw_slope(ax, model, search):
             )
     grid = np.linspace(gx[0], gx[-1], 200)
     lower = min(min(ys), min(gy)) - 0.2 * H
+    if colors and len(colors) == len(model.layers):
+        floor = model.layers[-1].get("bottom_elev", lower)
+        lower = min(lower, floor)
+        top_edge = np.interp(grid, gx, gy)
+        for i, color in enumerate(colors):
+            bottom_edge = ([model._levels(x)[i] for x in grid]
+                           if i < len(colors)-1 else lower)
+            ax.fill_between(grid, bottom_edge, top_edge, color=color, alpha=.55, zorder=0)
+            top_edge = bottom_edge
+    for i,r in enumerate(getattr(model,"regions",[])):
+        color=region_colors[i] if i<len(region_colors) else "#b58f78"
+        ax.fill(*zip(*r["points"]),facecolor=color,edgecolor="#534335",lw=1,zorder=1.8)
     if model.water_line or model.gwt_depth is not None:
         ax.plot(grid, [model._water_elev(x) for x in grid], "b--", label="Water")
     for i in range(len(model.layers) - 1):

@@ -225,7 +225,9 @@ class FootingSettlementSand:
                  gross_pressure: float = 0.0,
                  gwt_depth: float = float('inf'),
                  sigma_p_psf: Optional[float] = None,
-                 times_years: Tuple[float, ...] = (0.1, 1.0, 10.0, 50.0)):
+                 times_years: Tuple[float, ...] = (0.1, 1.0, 10.0, 50.0),
+                 *, stress_column=None):
+        self.stress_column = stress_column
         self.borings_data = borings_data
         self.B = footing_width
         self.L = footing_length if footing_length is not None else footing_width
@@ -269,6 +271,8 @@ class FootingSettlementSand:
         """Effective vertical stress (psf) at the given depth below ground surface."""
         if depth_ft <= 0:
             return 0.0
+        if self.stress_column is not None:
+            return self.stress_column.stresses(depth_ft)[1]
         layers = self.stratums.get(boring_id, [])
         if not layers:
             return 0.0

@@ -136,6 +136,7 @@ def _at_level(model, level):
     else:
         l, r = -1.0e10, 1.0e10
     p = copy(model)
+    p._pool_level = level
     p.ponds = [(l, r, level)]
     p.water_line = [(l, level), (r, level)]
     return p
@@ -197,6 +198,8 @@ def rapid_drawdown(
     b_bar=1.0,
     initial_pressure=None,
     final_pressure=None,
+    entry_range=None,
+    exit_range=None,
 ):
     """Horizontal pool with level falling on entire modeled slope, frozen wet weights.
     The three-stage option uses the Duncan-Wright-Wong stress path.
@@ -237,7 +240,7 @@ def rapid_drawdown(
             return np.maximum(v, 0.0)
 
         old.pressure_field = initial_field
-    first = old.analyze_circle(*circle)
+    first = old.analyze_circle(*circle, entry_range=entry_range, exit_range=exit_range)
     if not first["converged"]:
         return {
             "initial": first,
@@ -274,7 +277,9 @@ def rapid_drawdown(
                     "x_entry",
                     "x_exit",
                     "end_heights",
+                    "crack_thrust",
                 )
+                if k in src
             }
         )
 
@@ -355,3 +360,197 @@ def rapid_drawdown(
         converged=result["converged"],
         note=result.get("note"),
     )
+
+
+def search_drawdown(
+    model,
+    initial,
+    final,
+    *,
+    circles=(),
+    grid=None,
+    iterations=16,
+    crack_depths=(),
+    allow_tension=False,
+    **parameters,
+):
+    """Search each stage independently while retaining full same-circle histories.
+
+    grid accepts the bounds and density of search_critical_circle. An omitted grid
+    uses the default grid unless explicit circles were supplied. Setting iterations
+    to zero evaluates the seeds alone. Only the terminal governing history supplies FS.
+    """
+    from collections import Counter
+
+    from slope_analysis import _pattern_minimum
+
+    method = parameters.get("method", "three_stage")
+    if not (
+        -math.inf < final < initial < math.inf
+        and method in ("three_stage", "two_stage", "b_bar")
+        and isinstance(iterations, int)
+        and iterations >= 0
+    ):
+        raise ValueError("Invalid drawdown search")
+    names = ["initial", "second"]
+    if method == "three_stage":
+        names.append("third")
+    seeds = list(circles)
+    options = dict(grid or {})
+    options["refine"] = False
+    if grid is not None or not seeds:
+        if options.get("xc_range") is None:
+            options["xc_range"] = (-0.5 * model.L_slope, 1.5 * model.L_slope)
+        if options.get("yc_range") is None:
+            options["yc_range"] = (1.01 * model.H, 4 * model.H)
+    if any(key in parameters for key in ("entry_range", "exit_range")):
+        raise ValueError("Supply daylight ranges inside grid")
+    depths = tuple(dict.fromkeys([model.crack_depth, *crack_depths]))
+    sections = {}
+    best = {}
+    rejected = Counter()
+    scores = {}
+    trial_count = 0
+    valid = 0
+    limits = options.get("max_depth_below_toe")
+    if limits is None and (grid is not None or not seeds):
+        limits = model.H
+
+    def evaluate(v, depth):
+        nonlocal trial_count, valid
+        x, y, r = map(float, v)
+        entry = options.get("entry_range")
+        if entry and entry[0] == entry[1]:
+            r = math.hypot(x - entry[0], y - model.surface_y(entry[0]))
+        key = (x, y, r, depth)
+        if key in scores:
+            return scores[key]
+        trial_count += 1
+        values = scores[key] = {}
+        if (
+            r <= 0
+            or not all(map(math.isfinite, key))
+            or any(
+                options.get(k) is not None
+                and not options[k][0] <= value <= options[k][1]
+                for k, value in [("xc_range", x), ("yc_range", y)]
+            )
+        ):
+            rejected["bounds"] += 1
+            return values
+        history = rapid_drawdown(
+            sections[depth],
+            (x, y, r),
+            initial,
+            final,
+            entry_range=entry,
+            exit_range=options.get("exit_range"),
+            **parameters,
+        )
+        first = history["initial"]
+        if not model._valid(first):
+            rejected["initial equilibrium"] += 1
+            return values
+        if (
+            (limits is not None and first["lowest"] < -limits - model.H * 1e-9)
+            or max(s["height"] for s in first["slices"]) < options.get("min_depth", 0.0)
+            or any(
+                options.get(k)
+                and not options[k][0] - model.H * 1e-8
+                <= first[t]
+                <= options[k][1] + model.H * 1e-8
+                for t, k in [("x_entry", "entry_range"), ("x_exit", "exit_range")]
+            )
+        ):
+            rejected["geometry"] += 1
+            return values
+        for name in names:
+            stage = history.get(name)
+            if not stage or not model._valid(stage):
+                rejected[name + " equilibrium"] += 1
+                return values
+            if not allow_tension and (
+                stage.get("warnings")
+                or (
+                    name != "initial"
+                    and any(
+                        s.get("stress_path", {}).get("warning") for s in stage["slices"]
+                    )
+                )
+            ):
+                rejected[name + " stress"] += 1
+                return values
+            values[name] = stage["FS"]
+            if name not in best or values[name] < best[name]["FS"]:
+                best[name] = {
+                    "circle": (x, y, r),
+                    "crack_depth": depth,
+                    "FS": values[name],
+                    "history": history,
+                }
+        valid += 1
+        return values
+
+    for d in depths:
+        if not model.crack_water <= d < math.inf:
+            raise ValueError("Invalid crack depth")
+        m = sections[d] = copy(model)
+        m.crack_depth = d
+        if grid is not None or not seeds:
+            high = _at_level(m, initial)
+            high.pressure_field = parameters.get("initial_pressure")
+            candidates = high.search_critical_circle(**options)
+            for t in candidates["trials"]:
+                evaluate((t["xc"], t["yc"], t["R"]), d)
+        for circle in seeds:
+            evaluate(circle, d)
+
+    # Re-evaluate the full stress path even when optimizing a later stage.
+    optimized = {}
+    for name in names:
+        if name not in best or not iterations:
+            continue
+        origin = np.array(best[name]["circle"])
+        d = best[name]["crack_depth"]
+
+        def objective(step, origin=origin, d=d, name=name):
+            return evaluate(origin + model.H * step, d).get(name, 1e9)
+
+        converged = _pattern_minimum(objective, 3, iterations, step=0.05)
+        if converged and best[name]["crack_depth"] == d:
+            optimized[name] = best[name]["circle"]
+    for name, record in best.items():
+        record["refinement_converged"] = optimized.get(name) == record["circle"]
+    last = best.get(names[-1])
+    history = last["history"] if last else None
+    warnings = (
+        list(history["warnings"]) if last else ["No admissible terminal mechanism"]
+    )
+    if any("stress" in reason for reason in rejected):
+        warnings.append(
+            "Stress screening excluded mechanisms. Review tension, cracks and strength assumptions."
+        )
+    if last:
+        if any(
+            abs(coord - bound) <= 0.001 * model.H
+            for k, coord in zip(("xc_range", "yc_range"), last["circle"][:2])
+            for bound in options.get(k, ())
+        ):
+            warnings.append("Governing center at a search limit. Expand the grid.")
+        if len(depths) > 1 and last["crack_depth"] == max(depths):
+            warnings.append(
+                "Governing crack at maximum trial depth. Check geological plausibility."
+            )
+    if last and iterations and not last["refinement_converged"]:
+        warnings.append("Final surface refinement unconfirmed")
+    return {
+        "critical_by_stage": best,
+        "stages": history,
+        "FS": last["FS"] if last else None,
+        "critical": history[names[-1]] if last else None,
+        "converged": bool(last),
+        "n_trials": trial_count,
+        "n_valid": valid,
+        "rejected": dict(rejected),
+        "warnings": warnings,
+    }

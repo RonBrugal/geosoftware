@@ -294,6 +294,63 @@ class RichardsMesh(DarcyMesh):
             h[free] += relaxation * delta
         raise ArithmeticError(f"Richards flow failed to converge after {it} iterations")
 
+    def advance(
+        self, previous, dt, boundary, *, head_error, max_halvings=10, **controls
+    ):
+        """Advance one interval by adaptive backward Euler step doubling.
+
+        boundary is a dict of solve inputs or a function of elapsed time returning
+        that dict. Provide breakpoints as separate intervals. Return the final
+        substep fields plus integrated water balance for the accepted steps.
+        """
+        if not (
+            0 < dt < np.inf
+            and 0 < head_error < np.inf
+            and isinstance(max_halvings, int)
+            and 0 <= max_halvings <= 24
+        ):
+            raise ValueError("Invalid time interval or adaptive controls")
+        accepted = []
+
+        def take(old, t, step):
+            args = boundary(t) if callable(boundary) else boundary
+            return self.solve(**args, previous=old, dt=step, **controls)
+
+        def integrate(old, t, step, depth):
+            mid = t + step / 2
+            try:
+                whole = take(old, t + step, step)
+                first = take(old, mid, step / 2)
+                last = take(first["head"], t + step, step / 2)
+                err = float(np.max(np.abs(whole["head"] - last["head"])))
+                if err <= head_error:
+                    for end, flow in ((mid, first), (t + step, last)):
+                        accepted.append(
+                            {
+                                "time": end,
+                                "dt": step / 2,
+                                "head_error": err,
+                                "volume_error": flow["balance"] * step / 2,
+                                "storage_change": flow["storage_rate"] * step / 2,
+                            }
+                        )
+                    return last
+            except ArithmeticError:
+                if depth == max_halvings:
+                    raise
+            if depth == max_halvings:
+                raise ArithmeticError("Requested transient head tolerance not reached")
+            left = integrate(old, t, step / 2, depth + 1)
+            return integrate(left["head"], mid, step / 2, depth + 1)
+
+        result = integrate(previous, 0.0, dt, 0)
+        result.update(
+            substeps=accepted,
+            volume_error=sum(row["volume_error"] for row in accepted),
+            storage_change=sum(row["storage_change"] for row in accepted),
+        )
+        return result
+
 
 def solve_section(mesh, curves, steps, *, initial=None):
     """Build a section from JSON-compatible data and solve successive load steps."""
@@ -317,10 +374,104 @@ def solve_section(mesh, curves, steps, *, initial=None):
     for step in steps:
         options = dict(step)
         heads = dict(options.pop("heads"))
-        if "dt" in options:
+        if "head_error" in options:
+            dt = options.pop("dt")
+            result = section.advance(h, dt, {"heads": heads}, **options)
+        elif "dt" in options:
             result = section.solve(heads, previous=h, **options)
         else:
             result = section.solve(heads, initial=h, **options)
         h = result["head"]
         history.append(result)
     return section, history
+
+
+def section_discharge(flow, nodes, *, model_time, report_time, width=1.0):
+    """Signed external discharge through prescribed nodes, positive out of section.
+
+    Input and output share length units. With width=1 the numerical value is
+    discharge per unit width. Nodal sources are separate from head reactions.
+    """
+    seconds = {"s": 1.0, "min": 60.0, "h": 3600.0, "day": 86400.0}
+    if (
+        model_time not in seconds
+        or report_time not in seconds
+        or not 0 < width < np.inf
+    ):
+        raise ValueError("Specify s, min, h or day and a positive width")
+    r = np.asarray(flow["reactions"], float)
+    ids = np.array(list(nodes))
+    if (
+        ids.ndim != 1
+        or not ids.size
+        or not np.issubdtype(ids.dtype, np.integer)
+        or ids.min() < 0
+        or ids.max() >= len(r)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ValueError("Expected unique boundary node indices")
+    return -float(r[ids].sum()) * width * seconds[report_time] / seconds[model_time]
+
+
+def fit_hydraulics(
+    predict, measured, initial, bounds, *, uncertainty=1.0, max_evaluations=40
+):
+    """Fit positive hydraulic parameters using a forward flow simulation.
+
+    predict(parameters) returns a vector in observation order. Input only training
+    measurements. Evaluate withheld observations in a separate forward solve.
+    """
+    from scipy.optimize import least_squares
+
+    y = np.asarray(measured, float)
+    start = np.asarray(initial, float)
+    lo, hi = np.asarray(bounds, float)
+    scale = np.broadcast_to(uncertainty, y.shape)
+    if (
+        y.ndim != 1
+        or start.ndim != 1
+        or lo.shape != start.shape
+        or hi.shape != start.shape
+        or not 0 < len(start) < len(y)
+        or not np.isfinite(y).all()
+        or not np.isfinite(scale).all()
+        or not np.isfinite([start, lo, hi]).all()
+        or (scale <= 0).any()
+        or (lo <= 0).any()
+        or (lo >= hi).any()
+        or (start < lo).any()
+        or (start > hi).any()
+    ):
+        raise ValueError(
+            "Check observations, uncertainties and positive parameter bounds"
+        )
+    calls = 0
+
+    def residual(logp):
+        nonlocal calls
+        calls += 1
+        values = np.asarray(predict(np.exp(logp)), float)
+        if values.shape != y.shape or not np.isfinite(values).all():
+            raise ValueError("Missing or nonfinite predicted observations")
+        return (values - y) / scale
+
+    fit = least_squares(
+        residual,
+        np.log(start),
+        bounds=(np.log(lo), np.log(hi)),
+        max_nfev=max_evaluations,
+        diff_step=1e-3,
+        xtol=1e-4,
+        ftol=1e-5,
+    )
+    params = np.exp(fit.x)
+    return {
+        "parameters": params,
+        "converged": bool(fit.success),
+        "calls": calls,
+        "at_bound": np.isclose(params, lo, rtol=0.001)
+        | np.isclose(params, hi, rtol=0.001),
+        "rank": int(np.linalg.matrix_rank(fit.jac)),
+        "residual": fit.fun * scale,
+        "condition": float(np.linalg.cond(fit.jac)),
+    }

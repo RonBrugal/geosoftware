@@ -155,7 +155,7 @@ pressure = mesh.pressures(next_step["head"], gamma_w=9.81, signed=True)
 * Use consistent length and time units. Heads are elevations plus pressure heads. Positive nodal sources inject volume per time per unit width. Integrate an edge flux over its length and split it between end nodes. Set at least one prescribed head. Unloaded free edges are sealed. Candidate seepage nodes can discharge at zero pressure or stay closed under suction. Keep them separate from prescribed heads.
 * Use scalar or cellwise saturated `kx` and `ky`. Supply a single law or a sequence with zero-based `material` indices by cell. The available laws are `VanGenuchten` with Mualem conductivity, m = 1 − 1/n and default pore connectivity 0.5, exponential `Gardner`, and `Tabulated(suction, relative_k, theta)`. In the panel use `vg`, `gardner` and `table`. Alpha is inverse length. Suction is positive pressure-head magnitude starting at zero. Divide suction stresses by water unit weight. Relative conductivity interpolates logarithmically and water content linearly. Table ends are held constant. A missing water-content table permits steady flow only.
 * Linear triangles use conductivity at centroid pressure. Backward Euler with modified Picard iterations conserves lumped changes of water content. Specific storage adds compression per length across all heads by default. Use `saturated_storage_only=True` to apply that term only above zero pressure. Each step specifies its complete boundary conditions. Start transient steps from previous total heads. In the panel supply an initial steady step or an `initial` vector.
-* Inspect `flux` per cell, `reactions` at constrained nodes (positive inward), `storage_rate`, `balance` (net inflow less storage rate), `residual_l1`, `iterations` and `seepage_nodes`. The head correction must fall below `tol` in length units and the summed free-node flow residual must pass a relative check with a roundoff allowance. ArithmeticError means no accepted solution. For sharp curves reduce `relaxation` and increase `max_iter`, refine the mesh or reduce the time step. Check sensitivity and mass balance independently. There is no hysteresis, deformation feedback, automatic rainfall runoff model or adaptive mesh.
+* Inspect `flux` per cell, `reactions` at constrained nodes (positive inward), `storage_rate`, `balance` (net inflow less storage rate), `residual_l1`, `iterations` and `seepage_nodes`. The head correction must fall below `tol` in length units and the summed free-node flow residual must pass a relative check with a roundoff allowance. ArithmeticError means no accepted solution. For sharp curves reduce `relaxation` and increase `max_iter`, refine the mesh or reduce the time step. Check sensitivity and mass balance independently. There is no hysteresis, deformation feedback, automatic rainfall runoff model or adaptive spatial mesh.
 
 ### Duncan–Wright–Wong rapid drawdown
 
@@ -171,7 +171,7 @@ Select **Rapid drawdown** with Bishop, 110 ft height, 20° nominal angle, 135 pc
 
 For each slowly draining Mohr–Coulomb layer give the consolidated-undrained total strength envelope `r_envelope=[cR,phiR]` globally or by layer. Mark freely draining layers with `drained=true`. Assign drainage by material, including above the pool. The high-pool solution supplies effective normal stress and mobilized shear. Equations G-7 through G-12 interpolate between isotropically consolidated undrained strength and drained failure strength using Kc and Kf. The second stage applies that undrained strength after unloading. The third compares it to drained resistance evaluated using the second-stage total normal stress and final water pressure, then resolves equilibrium with the governing parameters.
 
-Inspect `result["third"]["slices"][i]["stress_path"]` for the stress ratios, endpoints, interpolation fraction and governing condition on each poorly drained base. Compression is positive. An undefined ratio due to a noncompressive principal stress uses the lower endpoint and raises a warning. A ratio beyond failure is limited to the failure endpoint and flagged. Review tensile forces, warning slices and all three stage results before interpreting FS. The procedure does not find a new critical surface at each stage.
+Inspect `result["third"]["slices"][i]["stress_path"]` for the stress ratios, endpoints, interpolation fraction and governing condition on each poorly drained base. Compression is positive. An undefined ratio due to a noncompressive principal stress uses the lower endpoint and raises a warning. A ratio beyond failure is limited to the failure endpoint and flagged. Review tensile forces, warning slices and all three stage results before interpreting FS. A single call to rapid_drawdown follows one circle. The stage search below compares multiple complete histories.
 
 In Python pass nonnegative pressure callables via `initial_pressure` and `final_pressure` to replace hydrostatic base pressures. Use `mesh.pressures(head, gamma_w)` for these. Initial weights still follow the high pool. External reservoir loads follow the given levels. The method assumes fixed geometry and does not simulate coupled stress–flow deformation.
 
@@ -193,3 +193,47 @@ Select Spencer, Janbu, Morgenstern–Price or Modified Swedish. Try **Dry** with
 In Python use `slope_analysis.noncircular_multimodal(model, **options)`. Supply known mechanisms and weak-layer paths in `paths`, including seeds made by `polyline_seed(model, solved_circle, vertices=9)`. A Latin hypercube generates additional daylight points, depth, skew and knot positions. Set `samples=0` for supplied seeds alone. The search refines up to twice the mode limit independently with Nelder–Mead, then rechecks separation by endpoint distances and RMS elevation differences over normalized span. It retains superior input paths. Optional controls include `convex` for nondecreasing segment inclination, `max_angle` in degrees, `min_width` per segment and `min_depth` measured at slice midpoints.
 
 Check `critical`, `modes`, `rejected`, `seed_FS` and `refinement_converged`. A result may be a retained seed or the best feasible point at the iteration limit. Tensile effective normals and interslice forces are screened out by default. Use `allow_tension=True` only to diagnose excluded mechanisms. Rejecting these paths can increase the apparent minimum considerably. Examine potential cracking, vary the geometry and repeat with independent seeds. Mode spacing does not establish independent failure mechanisms or guarantee a global minimum.
+
+### Flow units, adaptive time steps and calibration
+
+Use `section_discharge(flow, nodes, model_time="s", report_time="min")` from `slope_seepage` for signed discharge at fixed-head and seepage nodes. Positive means outward. Select one control boundary and include each node once. The result is per unit width unless a positive `width` is supplied. Use the time unit of the entered conductivity for `model_time`. Time options are `s`, `min`, `h` and `day`. Length units stay unchanged. Applied nodal sources are accounted for separately in the balance.
+
+```python
+from slope_seepage import Gardner, RichardsMesh, section_discharge
+section = RichardsMesh([[0,0],[1,0],[1,1],[0,1]], [[0,1,2],[0,2,3]],
+                        1e-6, Gardner(1.0,0.05,0.4))
+a = section.solve({0:1, 3:1, 1:0.2}, seepage=[2])
+b = section.advance(a["head"], 3600, {"heads":{0:0.8, 3:0.8, 1:0.2},
+                    "seepage":[2]}, head_error=0.001)
+q = section_discharge(b, [1,2], model_time="s", report_time="min")
+```
+
+For the desktop panel, add `"head_error":0.001` to a transient step. This compares a full backward Euler step with two half steps and accepts the half-step results if the maximum head difference is within the specified length tolerance. Failed nonlinear solves also trigger subdivision. The default limit is ten halvings. Exceeding the limit raises an error. Check `substeps`, total `storage_change` and integrated `volume_error`. Flux, reactions and balance are instantaneous values at the final substep. A Python boundary function may return a new dictionary at each elapsed time. End an interval at every discontinuous boundary change.
+
+In Python, `fit_hydraulics(predict, measured, initial, bounds, uncertainty=1.)` takes a forward solver callback that maps a positive parameter vector to observations in measured order. Give finite lower and upper parameter arrays. The objective is the sum of squared residuals divided by squared observation uncertainties. Inspect convergence, Jacobian rank and condition number, and `at_bound`. Keep validation times separate. A fitted laboratory or field model still needs independent validation.
+
+### Stage-specific drawdown search
+
+In the panel's Rapid drawdown example, replace the single circle with a grid or list of circles. Supply the following as the value of the `drawdown` key.
+
+```
+{"initial":103, "final":24, "r_envelope":[1200,16],
+ "circles":[[169.5,210,210]], "crack_depths":[5.5,11],
+ "grid":{"xc_range":[110,230],"yc_range":[130,290],"n_centers":4,
+         "n_radii":4,"min_depth":11,"max_depth_below_toe":0},
+ "iterations":16}
+```
+
+In Python use `slope_water.search_drawdown(model, **options)`. When no grid is specified, explicit circles alone seed the search. With neither, the normal high-pool circle grid supplies candidates. The high-pool grid selects connected uphill spans with solvable initial equilibrium. Refinement checks the allowed geometry and replays each circle through all stages. Use `iterations=0` to evaluate only the seeds. The governing final circle and its complete history appear under `critical` and `stages`. Each `critical_by_stage` entry retains its own circle, crack depth, history, factor and refinement status. Never propagate consolidation stresses between different circles.
+
+Trial crack depths supplement the model's starting depth. Use only geologically justified depths. Pool pressure acts on the vertical crack up to the waterline, including excess head when submerged. The water level follows the reservoir immediately. Entrapped water needs a separate model. The search excludes stress warnings by default, including undefined DWW ratios. Earlier stages of a rejected trial may still govern earlier-stage minima. A low FS on an excluded path warrants investigation. `allow_tension=True` retains flagged paths for diagnosis. Compare fixed-surface results, bounds, grids and slice counts. The minimum can increase sharply after screening.
+
+### Cracking and bedding in noncircular searches
+
+The `noncircular` options also accept the following controls.
+
+* `crack_depths` adds candidate depths at the right endpoint, rebuilding the final segment and recalculating geometry and forces for each. Keep prescribed water depth below each crack depth. Review the selected depth and critical path. Cracks are hypotheses, not predicted fractures.
+* `bedding` provides a guide with `profile_points` and lists of `entries`, `exits`, `starts`, `ends` and optional vertical `offsets`. For each ordered combination the trial follows the mapped seam from start to end, preserving intermediate corners. Use separate material boundaries and directional strength parameters for the physical bedding. Refinement can leave the guide.
+* `resolve_layers=true` splits the polyline at material crossings and dip changes. `confirm_slices` specifies a larger nominal count. Both meshes must pass the selected checks. The finer FS ranks paths and `coarse_FS` records the first result. Recheck the winning path at another density.
+* `check_crest=true` checks the limiting shear demand at zero side traction directly at a dry, static, unloaded Mohr–Coulomb crack. A negative margin implies tensile force close to the face. This check excludes pore fields, surface loads, inertia and support forces. Unsupported conditions raise an error.
+* `refinement="pattern"` polls both coordinate directions, halving the step after a sweep with no improvement. The stopping resolution is 0.0005 times the model height. One iteration is a complete sweep. A false convergence flag means that the iteration limit was reached or an unrefined seed was retained. The default remains Nelder–Mead.

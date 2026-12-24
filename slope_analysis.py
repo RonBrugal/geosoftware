@@ -186,6 +186,92 @@ def newmark(acceleration, dt, ky, *, g=9.80665):
     return {"displacement": d, "velocity": v}
 
 
+def dry_crest_margin(model, result):
+    """Limit of compressive admissibility at a dry, unloaded crest crack.
+
+    Compare downslope demand and mobilized resistance at zero side traction
+    per unit horizontal width. A negative margin requires tensile side force.
+    """
+    from slope_mechanics import strength_at
+
+    if (
+        model.crack_water
+        or model.kh
+        or model.kv
+        or model.surcharges
+        or model.ponds
+        or model.reinforcement
+        or model.supports
+        or model.pressure_field is not None
+        or model.ru is not None
+        or model.water_line
+        or model.gwt_depth is not None
+        or any("power" in l for l in model.layers)
+    ):
+        raise ValueError("Crest limit requires dry static unloaded Mohr-Coulomb layers")
+    x, y = result["path"][-1]
+    weight = model._column_weight(x, y, model.surface_y(x), 1.0)
+    tip = result["slices"][-1]
+    c, s = tip["cos"], tip["sin"]
+    soil = model._layer_at(y, x)
+    end = {
+        "x_mid": x,
+        "alpha_deg": tip["alpha_deg"],
+        "phi_base": soil["phi"],
+        "c_base": soil["c"]
+        + soil.get("c_gradient", 0) * max(0.0, soil.get("c_datum", 0) - y),
+    }
+    strength_at(soil, end)
+    factor = result.get("FS_uncorrected", result["FS"])
+    return (
+        weight * s
+        - (end["c_base"] / c + weight * c * math.tan(math.radians(end["phi_base"])))
+        / factor
+    )
+
+
+def bedding_paths(model, profile_points, entries, exits, starts, ends, offsets=(0.0,)):
+    """Generate polyline seeds along a mapped seam between selected intersections."""
+    from itertools import product
+
+    from slope_stability import interp, profile
+
+    bed = profile(profile_points)
+    for a, b, l, r, offset in product(entries, exits, starts, ends, offsets):
+        if not (a < l < r < b and bed[0][0] <= l and r <= bed[-1][0]):
+            continue
+        knots = [l, *[x for x, y in bed if l < x < r], r]
+        yield [
+            (a, model.surface_y(a)),
+            *((x, interp(bed, x) + offset) for x in knots),
+            (b, model.surface_y(b) - model.crack_depth),
+        ]
+
+
+def _pattern_minimum(score, size, iterations, step=0.02, tolerance=0.0005):
+    """Bidirectional coordinate search, including at feasible-region boundaries."""
+    position = np.zeros(size)
+    value = score(position)
+    for _ in range(iterations):
+        changed = False
+        for i in range(size):
+            origin = position[i]
+            choice = origin
+            for sign in (1, -1):
+                position[i] = origin + sign * step
+                trial = score(position)
+                if trial < value - 1e-9:
+                    choice = position[i]
+                    value = trial
+                    changed = True
+            position[i] = choice
+        if not changed:
+            step *= 0.5
+            if step < tolerance:
+                return True
+    return False
+
+
 def noncircular_multimodal(
     model,
     *,
@@ -204,6 +290,12 @@ def noncircular_multimodal(
     convex=False,
     max_angle=90.0,
     min_width=0.0,
+    crack_depths=(),
+    bedding=None,
+    refinement="simplex",
+    resolve_layers=False,
+    confirm_slices=None,
+    check_crest=False,
 ):
     """Generate, cluster and independently optimize polyline slip surfaces.
 
@@ -241,13 +333,41 @@ def noncircular_multimodal(
             raise ValueError("Invalid daylight range")
     if entry_range[0] >= exit_range[1]:
         raise ValueError("No positive span available")
+    if refinement not in ("simplex", "pattern"):
+        raise ValueError("Select simplex or pattern refinement")
+    depths = tuple(dict.fromkeys([model.crack_depth, *crack_depths]))
+    sections = {}
+    for d in depths:
+        if not model.crack_water <= d < math.inf:
+            raise ValueError("Crack must be finite and accommodate prescribed water")
+        sections[d] = copy(model)
+        sections[d].crack_depth = d
+    if confirm_slices is not None and model._count(confirm_slices) <= model.num_slices:
+        raise ValueError("Confirmation needs a finer slice count")
+    check_sides = (
+        len(depths) > 1
+        or bedding is not None
+        or confirm_slices is not None
+        or check_crest
+    )
+
+    def has_tension(r):
+        if (
+            check_sides
+            and model.mode in ("janbu", "swedish")
+            and min(s["E_right"] for s in r["slices"])
+            < -1e-7 * sum(s["W"] for s in r["slices"])
+        ):
+            r["warnings"].append("Tensile interslice force")
+        return bool(r.get("warnings"))
+
     rejected = {}
     trials = valid = 0
 
     def reject(reason):
         rejected[reason] = rejected.get(reason, 0) + 1
 
-    def evaluate(path):
+    def evaluate(path, depth):
         nonlocal trials, valid
         trials += 1
         a, b = path[0][0], path[-1][0]
@@ -266,7 +386,7 @@ def noncircular_multimodal(
                 return reject("shape")
             last = angle
         try:
-            r = model.analyze_surface(path)
+            r = sections[depth].analyze_surface(path, resolve_layers=resolve_layers)
         except ValueError as exc:
             if str(exc) != "Disconnected path":
                 raise
@@ -275,8 +395,28 @@ def noncircular_multimodal(
             return reject(r.get("note", "equilibrium"))
         if max(s["height"] for s in r["slices"]) < min_depth:
             return reject("shallow")
-        if not allow_tension and r.get("warnings"):
+        if has_tension(r) and not allow_tension:
             return reject("tension")
+        if confirm_slices is not None:
+            fine = sections[depth].analyze_surface(
+                path, confirm_slices, resolve_layers=resolve_layers
+            )
+            if not model._valid(fine):
+                return reject("fine equilibrium")
+            if has_tension(fine) and not allow_tension:
+                return reject("fine tension")
+            if max(s["height"] for s in fine["slices"]) < min_depth:
+                return reject("fine shallow")
+            fine["coarse_FS"] = r["FS"]
+            fine["warnings"] = list(dict.fromkeys(r["warnings"] + fine["warnings"]))
+            r = fine
+        if check_crest:
+            r["crest_margin"] = dry_crest_margin(sections[depth], r)
+            if r["crest_margin"] < -1e-8:
+                if not allow_tension:
+                    return reject("crest tension")
+                r["warnings"].append("Tensile limit at crest")
+        r["crack_depth"] = depth
         valid += 1
         # Normalize the sample count so separation is measured in model lengths.
         yy = np.interp(np.linspace(a, b, 33), *zip(*r["path"]))
@@ -284,13 +424,29 @@ def noncircular_multimodal(
         return r
 
     candidates = []
+
+    def seed_path(path):
+        # Reform the last segment to meet the vertical crack, then recalculate
+        # weight, water thrust and all slice forces with the new geometry.
+        for depth in depths:
+            b = path[-1][0]
+            trial = (
+                path
+                if depth == model.crack_depth
+                else [*path[:-1], (b, model.surface_y(b) - depth)]
+            )
+            res = evaluate(trial, depth)
+            if res is not None:
+                candidates.append(res)
+
+    if bedding is not None:
+        for path in bedding_paths(model, **bedding):
+            seed_path(path)
     for p in paths:
         path = profile(p)
         if len(path) < 3:
             raise ValueError("Use at least three vertices in seed paths")
-        res = evaluate(path)
-        if res is not None:
-            candidates.append(res)
+        seed_path(path)
 
     def within(bounds, u):
         return bounds[0] + u * (bounds[1] - bounds[0])
@@ -314,9 +470,7 @@ def noncircular_multimodal(
             y = min(y0 + f * (y1 - y0), model.surface_y(x)) - sag
             path.append((x, max(y, floor) if floor is not None else y))
         path.append((b, y1))
-        res = evaluate(path)
-        if res is not None:
-            candidates.append(res)
+        seed_path(path)
 
     def distinct(results, count):
         kept = []
@@ -339,13 +493,13 @@ def noncircular_multimodal(
         mask[0, 0] = entry_range[0] != entry_range[1]
         mask[-1, 0] = exit_range[0] != exit_range[1]
 
-        def objective(step, original=original, mask=mask):
+        def objective(step, original=original, mask=mask, depth=start["crack_depth"]):
             nonlocal best
             path = original.copy()
             path[mask] += step * model.H
             path[0, 1] = model.surface_y(path[0, 0])
-            path[-1, 1] = model.surface_y(path[-1, 0]) - model.crack_depth
-            r = evaluate(path.tolist())
+            path[-1, 1] = model.surface_y(path[-1, 0]) - depth
+            r = evaluate(path.tolist(), depth)
             if r is None:
                 return 1.0e9
             if r["FS"] < best["FS"]:
@@ -353,19 +507,25 @@ def noncircular_multimodal(
             return r["FS"]
 
         size = mask.sum()
-        fit = minimize(
-            objective,
-            np.zeros(size),
-            method="Nelder-Mead",
-            options={
-                "initial_simplex": np.vstack([np.zeros(size), 0.015 * np.eye(size)]),
-                "maxiter": iterations,
-                "adaptive": True,
-                "xatol": 0.0005,
-            },
-        )
+        if refinement == "pattern":
+            converged = _pattern_minimum(objective, size, iterations)
+        else:
+            fit = minimize(
+                objective,
+                np.zeros(size),
+                method="Nelder-Mead",
+                options={
+                    "initial_simplex": np.vstack(
+                        [np.zeros(size), 0.015 * np.eye(size)]
+                    ),
+                    "maxiter": iterations,
+                    "adaptive": True,
+                    "xatol": 0.0005,
+                },
+            )
+            converged = bool(fit.success)
         best["seed_FS"] = start["FS"]
-        best["refinement_converged"] = bool(fit.success)
+        best["refinement_converged"] = converged
         refined.append(best)
     modes = distinct(refined + candidates, limit)
     for mode in modes:

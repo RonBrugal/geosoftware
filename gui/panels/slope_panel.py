@@ -1,4 +1,4 @@
-"""Slope stability with circular and polyline searches and fixed-circle drawdown."""
+"""Slope stability with circular and polyline searches and staged drawdown."""
 
 import json
 
@@ -16,7 +16,7 @@ from slope_stability import (
     OrdinaryMethodOfSlices,
     SpencerMethod,
 )
-from slope_water import rapid_drawdown
+from slope_water import rapid_drawdown, search_drawdown
 
 _METHODS = [
     ("Ordinary (Fellenius)", OrdinaryMethodOfSlices),
@@ -264,18 +264,36 @@ class SlopePanel(BasePanel):
             extra.append(
                 f"Richards flow • {len(steps)} steps, final balance {flow['balance']:.3g} ft² per time unit"
             )
+            if "substeps" in flow:
+                extra.append(
+                    f"Final interval • {len(flow['substeps'])} substeps, volume error {flow['volume_error']:.3g} ft²"
+                )
         if drawdown is not None:
-            stages = rapid_drawdown(model, **drawdown)
-            if not stages["converged"]:
-                raise ValueError(stages.get("note") or "Drawdown failed")
-            crit = stages.get("third", stages["second"])
-            search = {
-                "critical": crit,
-                "n_trials": 1,
-                "n_valid": 1,
-                "warnings": stages["warnings"],
-                "stages": stages,
-            }
+            if "circle" in drawdown:
+                stages = rapid_drawdown(model, **drawdown)
+                if not stages["converged"]:
+                    raise ValueError(stages.get("note") or "Drawdown failed")
+                crit = stages.get("third", stages["second"])
+                search = {
+                    "critical": crit,
+                    "n_trials": 1,
+                    "n_valid": 1,
+                    "warnings": stages["warnings"],
+                    "stages": stages,
+                }
+            else:
+                search = search_drawdown(model, **drawdown)
+                for name, record in search["critical_by_stage"].items():
+                    x, y, r = record["circle"]
+                    extra.append(
+                        f"{name.capitalize()} minimum FS {record['FS']:.4f} at ({x:.2f}, {y:.2f}), R {r:.2f} ft, crack {record['crack_depth']:.2f} ft"
+                    )
+                if search["critical"] is None:
+                    return (model, search), search["warnings"] + extra
+                stages = search["stages"]
+                key = "third" if "third" in stages else "second"
+                model.crack_depth = search["critical_by_stage"][key]["crack_depth"]
+                extra.append("History on the governing final circle")
             model.ponds = [
                 (
                     model.ground[0][0] if model.ground else -1e10,
@@ -290,13 +308,17 @@ class SlopePanel(BasePanel):
             )
         elif modes is not None:
             search = noncircular_multimodal(model, **modes)
+            if search["critical"]:
+                model.crack_depth = search["critical"]["crack_depth"]
             for i, r in enumerate(search["modes"], 1):
                 status = (
                     "local convergence"
                     if r["refinement_converged"]
                     else "local convergence unconfirmed"
                 )
-                extra.append(f"Mode {i} • FS {r['FS']:.4f} • {status}")
+                extra.append(
+                    f"Mode {i} • FS {r['FS']:.4f} • crack {r['crack_depth']:.2f} ft • {status}"
+                )
         elif path is not None:
             search = model.search_surfaces([path])
         else:
@@ -315,7 +337,11 @@ class SlopePanel(BasePanel):
                 f"Factor of safety  FS = {crit['FS']:.3f}",
                 "Noncircular search"
                 if modes is not None
-                else "Fixed-circle drawdown"
+                else (
+                    "Fixed-circle drawdown"
+                    if "circle" in drawdown
+                    else "Drawdown surface search"
+                )
                 if drawdown is not None
                 else "Specified polyline"
                 if path is not None

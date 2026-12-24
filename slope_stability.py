@@ -13,9 +13,9 @@ import numpy as np
 from scipy.interpolate import LinearNDInterpolator, RBFInterpolator
 from scipy.optimize import minimize
 
+import slope_mechanics as mechanics
 from cli import print_header, prompt_float, prompt_int
 from slope_equilibrium import solve
-import slope_mechanics as mechanics
 
 __all__ = [
     "BishopSimplifiedMethod",
@@ -360,10 +360,21 @@ class OrdinaryMethodOfSlices:
                     H += horizontal
                     V += vertical
                     couple += (py - y) * horizontal - (px - x) * vertical
-            if b == edges[-1] and self.crack_water:
-                thrust = 0.5 * self.gamma_w * self.crack_water**2
-                H += thrust
-                couple += thrust * (base(b) + self.crack_water / 3 - y)
+            if b == edges[-1]:
+                water = self.crack_water
+                over = 0.0
+                if self.crack_depth and hasattr(self, "_pool_level"):
+                    head = max(0.0, self._pool_level - base(b))
+                    water = min(self.crack_depth, head)
+                    over = head - water
+                if water:
+                    triangle = 0.5 * self.gamma_w * water**2
+                    rectangle = self.gamma_w * over * water
+                    H += triangle + rectangle
+                    couple += triangle * (base(b) + water / 3 - y) + rectangle * (
+                        base(b) + water / 2 - y
+                    )
+                    r["crack_thrust"] = triangle + rectangle
             soil = self._layer_at(y, x)
             slices.append(
                 {
@@ -498,7 +509,7 @@ class OrdinaryMethodOfSlices:
         best["contact_count"] = len(contacts)
         return best
 
-    def analyze_surface(self, points, num_slices=None):
+    def analyze_surface(self, points, num_slices=None, *, resolve_layers=False):
         """Specified piecewise-linear base. Both ends must daylight, or end at the crack."""
         pts = profile(points)
         a, b = pts[0][0], pts[-1][0]
@@ -523,6 +534,33 @@ class OrdinaryMethodOfSlices:
         if any(interp(pts, x) >= self.surface_y(x) - tol for x in knots[1:-1]):
             raise ValueError("Disconnected path")
         n = self._count(self.num_slices if num_slices is None else num_slices)
+        if resolve_layers:
+            # Preserve grade and path corners. A single midpoint must never
+            # assign an entire slice to the wrong side of a material contact.
+            splits = set()
+            for layer in self.layers:
+                splits.update(x for x, _ in layer.get("dip_profile", []) if a < x < b)
+            for layer in self.layers[:-1]:
+                boundary = layer.get("boundary")
+
+                def difference(x, layer=layer, boundary=boundary):
+                    return interp(pts, x) - (
+                        interp(boundary, x) if boundary else layer["bottom_elev"]
+                    )
+
+                stations = sorted(
+                    set(knots) | {x for x, y in (boundary or []) if a < x < b}
+                )
+                for x, z in itertools.pairwise(stations):
+                    left, right = difference(x), difference(z)
+                    if left * right < 0:
+                        splits.add(x + (z - x) * left / (left - right))
+                    if left == 0:
+                        splits.add(x)
+            for x in sorted(splits):
+                if all(abs(x - u) > self.H * 1e-9 for u in knots):
+                    knots.append(x)
+            knots.sort()
         edges = []
         for x, z in itertools.pairwise(knots):
             count = max(1, round(n * (z - x) / (b - a)))

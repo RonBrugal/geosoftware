@@ -119,8 +119,9 @@ class RichardsMesh(DarcyMesh):
         *,
         material=None,
         saturated_storage_only=False,
+        radial=False,
     ):
-        super().__init__(nodes, triangles, kx, ky, storage)
+        super().__init__(nodes, triangles, kx, ky, storage, radial=radial)
         if len(np.unique(self.cells)) != len(self.xy):
             raise ValueError("Mesh contains unused nodes")
         if material is None:
@@ -136,7 +137,6 @@ class RichardsMesh(DarcyMesh):
                 raise ValueError("Assign one valid material index per triangle")
             self.groups = [(np.flatnonzero(tags == j), law[j]) for j in np.unique(tags)]
         self.saturated_storage_only = saturated_storage_only
-        self.local = np.einsum("eai,ea,eaj,e->eij", self.B, self.k, self.B, self.area)
         self.indices = (
             self.cells.repeat(3, axis=1).ravel(),
             np.tile(self.cells, (1, 3)).ravel(),
@@ -151,9 +151,7 @@ class RichardsMesh(DarcyMesh):
             theta[select], cap[select] = t, c
 
         def lump(values):
-            return np.bincount(
-                self.cells.ravel(), (values * self.area[:, None] / 3).ravel()
-            )
+            return np.bincount(self.cells.ravel(), (values * self.lump).ravel())
 
         return lump(theta), lump(cap)
 
@@ -166,6 +164,7 @@ class RichardsMesh(DarcyMesh):
         dt=None,
         initial=None,
         seepage=(),
+        sealed=False,
         relaxation=0.65,
         tol=1e-7,
         max_iter=300,
@@ -179,7 +178,7 @@ class RichardsMesh(DarcyMesh):
         z = self.xy[:, 1]
         face = list(seepage)
         if (
-            not heads
+            (not heads and not (sealed and previous is not None and dt is not None))
             or not all(
                 isinstance(i, (int, np.integer)) and 0 <= i < n for i in [*heads, *face]
             )
@@ -279,9 +278,7 @@ class RichardsMesh(DarcyMesh):
                     "head": h,
                     "pressure_head": psi,
                     "relative_k": kr,
-                    "flux": -self.k
-                    * kr[:, None]
-                    * np.einsum("eai,ei->ea", self.B, h[self.cells]),
+                    "flux": self.darcy_flux(h) * kr[:, None],
                     "reactions": reactions,
                     "seepage_nodes": np.flatnonzero(active),
                     "storage_rate": rate.sum(),

@@ -1,4 +1,4 @@
-# GeoSoftware site model
+# geo freeware site model
 
 Run the following commands in the repository root with your Python environment active.
 
@@ -10,8 +10,11 @@ python -m gui.app
 In PyCharm, run `gui/app.py`. The desktop starts with a fictitious terrace section. Use **New** for a flat template with one soil, one empty boring and no enabled structures. The supplied numerical values are examples throughout the program. Replace them with project data and review every calculation independently.
 
 ## Analyze construction stages
+See [the engine comparison](ENGINE_COMPARISON.md) for supported formulations and benchmark differences.
 
 Open `examples/sites/Staged-terrace.geo.json` and select **Stage analysis**. The supplied settings use a water line for initial ground, five days of transient seepage during drainage works, then two days of construction with an elastoplastic soil model. The separate results file supplied with this release includes the computed maps. Use **Run through** to choose the last stage, then **Run deformation + flow**. Select a row in the lower table and a field, then **View on model**. Use the **Overlay** selector to change fields. See [Stage analysis and verification](STAGE_ANALYSIS.md) for assumptions and analytical comparisons.
+
+Each row under **Stage analysis** includes **FEM…** for initial stresses, edge restraints, drainage, quadratic triangles and adaptive refinement. Under **Soils** set Mohr–Coulomb dilation and tensile strength. Under **Objects** set contact and anchor pullout properties. Try `MC-strip.geo.json` or `Contact-footing.geo.json` with **Run deformation + flow**. For `SSR-slope.geo.json`, use **FEM strength reduction**, inspect the factor bracket and choose the shear strain map. Read the [numerical limitations](STAGE_ANALYSIS.md#fem-strength-reduction) before interpreting the result.
 
 ## Try the original CAD example
 
@@ -48,7 +51,7 @@ Undo and redo cover section edits. Adding or deleting a boring resets section hi
 | Fixed head | **Solve flow** prescribes total head in ft along the ground span. Use at least one span. Keep separate head spans apart. |
 | Recharge | **Solve flow** adds flux in ft/day per horizontal area, positive inward. Prefer distinct head and recharge spans. |
 
-**Solve flow** uses steady, fully saturated, isotropic Darcy flow on linear triangular elements, with no flow on unassigned boundaries. Enter hydraulic conductivity in ft/day under **Soils**. Ground, floor and span endpoints are meshed explicitly. Interior soil assignments use the element centroid. Check mesh convergence around small features or large contrasts. The head map colors each element by mean head. White contours are equally spaced between the minimum and maximum. The cursor interpolates nodal head. A negative ψ is a warning to check whether a saturated model applies. This separate calculation hides the drawn water line while displayed and never overwrites it. For unsaturated or transient behavior, use **Stage analysis** and select a Richards option.
+**Solve flow** uses steady, fully saturated Darcy flow with independent horizontal and vertical conductivities on linear triangular elements, with no flow on unassigned boundaries. Enter hydraulic conductivity in ft/day under **Soils**. Ground, floor and span endpoints are meshed explicitly. Interior soil assignments use the element centroid. Check mesh convergence around small features or large contrasts. The head map colors each element by mean head. White contours are equally spaced between the minimum and maximum. The cursor interpolates nodal head. A negative ψ is a warning to check whether a saturated model applies. This separate calculation hides the drawn water line while displayed and never overwrites it. For unsaturated or transient behavior, use **Stage analysis** and select a Richards option.
 
 **Overlay** selects one result at a time or **Model only**. Slip surfaces and slices are transformed back to the original station and elevation. Wall pressure and lateral pile displacement profiles are normalized for visibility, with depth in model units. The + arrow shows the positive axis of each diagram. Liquefaction factors appear at evaluated sample depths. Other checks show summary callouts at their analysis locations. Review full results in the calculator, especially local edits and warnings. A manual snapshot has no site overlay. Stage changes display that stage’s saved results. Edits invalidate affected results and downstream history.
 

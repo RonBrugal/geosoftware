@@ -45,8 +45,15 @@ def read_project(path):
             for layer in s["layers"]:
                 layer["k"] = 1.0
             d["version"] = 2
-        if d["version"] == 2:
-            upgrade(s)
+        # Before adding defaults, verify any stored basis against the original input.
+        old_basis = list(result_store.signatures(d)) if d["version"] == 3 else []
+        upgrade(s)
+        if old_basis:
+            for entry, old, new in zip(
+                d["results"], old_basis, result_store.signatures(d)
+            ):
+                if entry.get("basis") == old:
+                    entry["basis"] = new
         validate(s)
         if (
             not isinstance(d["samples"], dict)

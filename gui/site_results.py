@@ -102,8 +102,10 @@ def head_contours(mesh, h):
     return out
 
 
-def section_mesh(s, resolution, richards=False, stations=(), graded=False):
-    """Conforming ground/base, centroid-assigned isotropic k, top boundary spans."""
+def section_mesh(
+    s, resolution, richards=False, stations=(), graded=False, refinements=(), order=1
+):
+    """Conforming ground/base, centroid-assigned horizontal and vertical k, top boundary spans."""
     from slope_water import DarcyMesh
 
     bc = [b for b in s["conditions"] if b["kind"] in ("head", "flux")]
@@ -111,6 +113,7 @@ def section_mesh(s, resolution, richards=False, stations=(), graded=False):
     breaks = sorted(
         {
             *s["x"],
+            *(d[0] for d in s["analysis"]["drains"]),
             *(x for x in stations if s["x"][0] < x < s["x"][-1]),
             *(v for b in bc for v in (b["left"], b["right"])),
         }
@@ -146,8 +149,17 @@ def section_mesh(s, resolution, richards=False, stations=(), graded=False):
             for j in range(start, start + ny):
                 l = j - ny - 1
                 triangles.extend([(l, j, j + 1), (l, j + 1, l + 1)])
-    xy = np.asarray(nodes)
-    centroids = xy[np.asarray(triangles)].mean(axis=1)
+    from fem_mesh import high_order, split
+
+    nodes, triangles = np.asarray(nodes), np.asarray(triangles)
+    for marks in refinements:
+        nodes, triangles, _ = split(nodes, triangles, marks)
+    if order in (2, 4):
+        nodes, triangles, parent = split(nodes, triangles)
+        if order == 4:
+            nodes, triangles, _ = split(nodes, triangles)
+    xy = nodes
+    centroids = xy[triangles].mean(axis=1)
     cols = {}
     materials = cad.palette(s)
     indices = {id(m): i for i, m in enumerate(materials)}
@@ -161,6 +173,8 @@ def section_mesh(s, resolution, richards=False, stations=(), graded=False):
         tags.append(indices[id(m)])
         conductivities.append(m["k"])
     tags = np.array(tags)
+    radial = s["analysis"]["radial"]
+    ky = np.asarray(conductivities) * np.array([m["ky_ratio"] for m in materials])[tags]
     if richards:
         from slope_seepage import RichardsMesh, VanGenuchten
 
@@ -174,25 +188,58 @@ def section_mesh(s, resolution, richards=False, stations=(), graded=False):
             conductivities,
             laws,
             material=tags,
+            ky=ky,
+            radial=radial,
             storage=np.array([m["ss"] for m in materials])[tags],
             saturated_storage_only=True,
         )
     else:
-        mesh = DarcyMesh(nodes, triangles, conductivities)
+        mesh = DarcyMesh(nodes, triangles, conductivities, ky=ky, radial=radial)
+    mesh.orient(np.array([m["k_angle"] for m in materials])[tags])
+    mesh.biot = np.array([m["biot"] for m in materials])[tags]
     mesh.tags = tags
-    mesh.top = np.arange(ny, len(xy), ny + 1)
-    mesh.base = mesh.top - ny
+    mesh.order = order
+    if order > 1:
+        high_order(mesh, parent, order)
+
+    def boundary(line):
+        ids = np.flatnonzero(
+            np.isclose(xy[:, 1], np.interp(xy[:, 0], s["x"], line), rtol=0, atol=1e-8)
+        )
+        return ids[np.argsort(xy[ids, 0])]
+
+    mesh.top = boundary(s["ground"])
+    mesh.base = boundary(s["layers"][-1]["bottom"])
+    xs = xy[mesh.top, 0]
     heads = {}
     source = np.zeros(len(nodes))
     for b in bc:
         for j, x in enumerate(xs):
-            top = j * (ny + 1) + ny
+            top = mesh.top[j]
             if b["kind"] == "head" and b["left"] <= x <= b["right"]:
                 heads[top] = b["value"]
             if b["kind"] == "flux" and j and b["left"] <= xs[j - 1] and x <= b["right"]:
                 q = b["value"] * (x - xs[j - 1]) / 2
-                source[top] += q
-                source[top - ny - 1] += q
+                source[top] += q * ((2 * x + xs[j - 1]) / 3 if radial else 1)
+                source[mesh.top[j - 1]] += q * (
+                    (x + 2 * xs[j - 1]) / 3 if radial else 1
+                )
+    mesh.drain_nodes = []
+    for x, low, high, head in s["analysis"]["drains"]:
+        ids = np.flatnonzero(
+            (np.abs(xy[:, 0] - x) < 1e-8)
+            & (xy[:, 1] >= low - 1e-8)
+            & (xy[:, 1] <= high + 1e-8)
+        )
+        if not len(ids):
+            raise ValueError(
+                "No mesh node in the specified internal drain. Refine or extend the interval."
+            )
+        for i in ids:
+            if i in heads and abs(heads[i] - head) > 1e-8:
+                raise ValueError("Conflicting total heads at a drain.")
+            heads[i] = head
+        mesh.drain_nodes.extend(ids)
     return mesh, heads, source
 
 

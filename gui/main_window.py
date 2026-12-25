@@ -33,7 +33,7 @@ from gui.theme import STYLE
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("GeoSoftware")
+        self.setWindowTitle("geo freeware")
         self.resize(1360, 846)
 
         # Shared subsurface state, same dict shape the CLI builds (SPT/N60/...).
@@ -92,7 +92,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bar.setFixedWidth(224)
         sidebar = QtWidgets.QVBoxLayout(bar)
         sidebar.setContentsMargins(10, 19, 10, 12)
-        word = QtWidgets.QLabel("GeoSoftware")
+        word = QtWidgets.QLabel("geo freeware")
         word.setObjectName("brand")
         logo = QtWidgets.QLabel()
         mark = QtGui.QPixmap(34, 34)
@@ -228,7 +228,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 else "Unsaved site"
             )
         )
-        self.setWindowTitle(f"{name}{' *' if self.dirty else ''} — GeoSoftware")
+        self.setWindowTitle(f"{name}{' *' if self.dirty else ''} — geo freeware")
 
     def rename(self):
         s = deepcopy(self.editor.site)

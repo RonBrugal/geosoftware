@@ -233,11 +233,29 @@ class SiteEditor(Drafting, W.QWidget):
                 box.setDecimals(
                     8
                     if k == "ss"
-                    else 6
-                    if k in ("k", "alpha")
-                    else 4
-                    if k in ("e50", "Cv")
-                    else 3
+                    else (
+                        6
+                        if k
+                        in (
+                            "k",
+                            "alpha",
+                            "ky_ratio",
+                            "kappa",
+                            "gamma07",
+                            "fc_strain",
+                            "rate0",
+                            "lambda_star",
+                            "kappa_star",
+                            "mu_star",
+                            "peak_strain",
+                            "extension_strain",
+                            "dss_strain",
+                            "retardation",
+                            "heat_k",
+                            "heat_c",
+                        )
+                        else 4 if k in ("e50", "Cv") else 3
+                    )
                 )
             box.setRange(lo, hi)
             box.setKeyboardTracking(False)
@@ -289,6 +307,13 @@ class SiteEditor(Drafting, W.QWidget):
             b.setFixedSize(29, 20)
             self.swatches.append(b)
         v.addLayout(row(*self.swatches, None))
+        self.law = W.QComboBox()
+        for label, key in cad.LAWS:
+            self.law.addItem(label, key)
+        self.law.activated.connect(
+            lambda i: self.edit_layer("law", self.law.itemData(i))
+        )
+        v.addLayout(row(W.QLabel("FEM · per material"), self.law))
         self.soil_form, self.soil_boxes = self.fields(v, SOIL, self.edit_layer)
         label = W.QLabel(
             "φ′ and c′ describe drained strength. Pile clay uses Su. Check all sample values."
@@ -537,6 +562,7 @@ class SiteEditor(Drafting, W.QWidget):
         lay = cad.palette(s)[self.layer]
         self.name.setText(lay["name"])
         self.kind.setCurrentIndex(int(lay["kind"] == "clay"))
+        self.law.setCurrentIndex(self.law.findData(lay["law"]))
         for i, b in enumerate(self.swatches):
             border = "2px solid #183B48" if i == lay["color"] else "none"
             b.setStyleSheet(
@@ -546,7 +572,7 @@ class SiteEditor(Drafting, W.QWidget):
             self.set_value(box, lay[k])
             self.soil_form.setRowVisible(
                 box,
-                k not in ("su", "e50", "e0", "Cc", "Cv") or lay["kind"] == "clay",
+                k not in ("e50", "Cv") or lay["kind"] == "clay",
             )
         c.active = min(c.active, len(names) - 1)
         c.station = min(c.station, len(s["x"]) - 1)

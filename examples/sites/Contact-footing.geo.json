@@ -1,0 +1,160 @@
+{
+  "version": 3,
+  "units": "ft-pcf-psf",
+  "site": {
+    "analysis": {
+      "flow": "line",
+      "days": 1.0,
+      "steps": 4,
+      "mesh": 16,
+      "plastic": false,
+      "interaction": "contact",
+      "coupled": false,
+      "initial": "k0",
+      "k0": 0.5,
+      "weight": true,
+      "left": "x",
+      "right": "x",
+      "base": "xy",
+      "top": "free",
+      "drain": "top",
+      "ramp": 1.0,
+      "order": 2,
+      "adapt": 1,
+      "tolerance": 0.025,
+      "iterations": 800
+    },
+    "regions": [],
+    "conditions": [],
+    "materials": [],
+    "targets": {},
+    "stages": [
+      {
+        "name": "Existing ground",
+        "state": null
+      }
+    ],
+    "enabled": {
+      "footing": true,
+      "pile": false,
+      "wall": false,
+      "anchor": false,
+      "strip": false
+    },
+    "name": "Contact-footing",
+    "x": [
+      0,
+      20
+    ],
+    "ground": [
+      10,
+      10
+    ],
+    "water": [
+      0,
+      0
+    ],
+    "layers": [
+      {
+        "name": "Soil 1",
+        "k": 1.0,
+        "nu": 0.25,
+        "dilation": 0.0,
+        "tension": 0.0,
+        "alpha": 0.12,
+        "vg_n": 1.6,
+        "theta_r": 0.06,
+        "theta_s": 0.42,
+        "ss": 0.0001,
+        "kind": "sand",
+        "bottom": [
+          0,
+          0
+        ],
+        "color": 0,
+        "gamma": 120,
+        "sat": 130,
+        "phi": 30,
+        "c": 200,
+        "E": 200,
+        "su": 900,
+        "e50": 0.01,
+        "e0": 0.9,
+        "Cc": 0.3,
+        "Cv": 0.05
+      }
+    ],
+    "footing": {
+      "x": 10,
+      "width": 8,
+      "length": 12,
+      "depth": 0,
+      "q": 1000,
+      "ea": 500000,
+      "ei": 42000,
+      "kn": 1000000.0,
+      "kt": 200000.0,
+      "friction": 3.0,
+      "adhesion": 0.0
+    },
+    "pile": {
+      "x": 108,
+      "diameter": 1.5,
+      "length": 40,
+      "shear": 15000,
+      "ea": 900000,
+      "ei": 120000,
+      "spacing": 8,
+      "kn": 1000000.0,
+      "kt": 200000.0,
+      "friction": 20.0,
+      "adhesion": 0.0
+    },
+    "wall": {
+      "x": 12,
+      "height": 10,
+      "width": 5,
+      "cover": 2,
+      "q": 0,
+      "ea": 500000,
+      "ei": 42000,
+      "kn": 1000000.0,
+      "kt": 200000.0,
+      "friction": 20.0,
+      "adhesion": 0.0
+    },
+    "anchor": {
+      "length": 16,
+      "diameter": 6,
+      "angle": 15,
+      "code": 1,
+      "ea": 25000,
+      "spacing": 6,
+      "pullout": 50000.0
+    },
+    "strip": {
+      "x": 72,
+      "width": 10,
+      "q": 350
+    },
+    "borings": {
+      "B-1": 10
+    }
+  },
+  "samples": {
+    "B-1": []
+  },
+  "corrections": {
+    "hammer_eff": 0.8,
+    "CB": 1.0,
+    "CR": 1.0,
+    "CS": 1.0,
+    "atm_pressure": 2116.0
+  },
+  "results": [
+    {
+      "basis": "c19225f6ec850513d57f92013a60fb5e893f8738b8a29b0394c048999d17f6ab",
+      "panels": {}
+    }
+  ]
+}

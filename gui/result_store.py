@@ -11,6 +11,8 @@ from gui import stages
 from gui.site_results import head_contours
 
 FIELDS = {
+    "mechanism": ("Shear strain range", ""),
+    "movement": ("Trial movement", "in"),
     "settlement": ("Settlement", "in"),
     "step": ("Stage settlement", "in"),
     "lateral": ("Lateral displacement", "in"),
@@ -20,10 +22,53 @@ FIELDS = {
     "plastic": ("Accumulated plastic multiplier", ""),
     "excess": ("Excess pressure", "psf"),
     "pore": ("Combined pore pressure", "psf"),
-    "head": ("Background head", "ft"),
+    "head": ("Hydraulic head", "ft"),
     "psi": ("Pressure head", "ft"),
 }
-ELEMENT = {"vertical", "horizontal", "shear", "plastic"}
+BASIC = set(FIELDS) - {"mechanism", "movement"}
+FIELDS.update(
+    {
+        "volume_ratio": ("Volume ratio J", ""),
+        "relative_k": ("Conductivity / reference", ""),
+        "saturation": ("Degree of saturation", ""),
+        "hoop": ("Hoop effective stress", "psf"),
+        "effective_pressure": ("Bishop weighted pore pressure", "psf"),
+        "temperature": ("Temperature", "°C"),
+        "vapor": ("Water vapour density", "g/m³"),
+        "ice_fraction": ("Frozen fraction of water", ""),
+        "pc": ("Preconsolidation pressure", "psf"),
+        "crack_strain": ("Concrete plastic tension", "%"),
+        "crush_strain": ("Concrete plastic compression", "%"),
+        "concrete_age": ("Concrete age", "days"),
+        "hardening": ("Plastic shear history", "%"),
+        "compaction": ("Plastic volume compression", "%"),
+        "reversals": ("Strain or stress reversals", ""),
+        "void": ("Void ratio", ""),
+        "creep_vertical": ("Delayed vertical strain", "%"),
+        "pga": ("Peak absolute acceleration", "g"),
+        "pga_secondary": ("Peak acceleration · other axis", "g"),
+        "velocity": ("Velocity", "ft/s"),
+    }
+)
+ELEMENT = {
+    "mechanism",
+    "crack_strain",
+    "crush_strain",
+    "concrete_age",
+    "vertical",
+    "horizontal",
+    "shear",
+    "plastic",
+    "hoop",
+    "pc",
+    "void",
+    "creep_vertical",
+    "hardening",
+    "compaction",
+    "reversals",
+    "relative_k",
+    "volume_ratio",
+}
 
 
 def signatures(d):
@@ -46,9 +91,11 @@ def signatures(d):
 
 def synchronize(d, archive):
     return [
-        archive[i]
-        if i < len(archive) and archive[i].get("basis") == token
-        else {"basis": token, "panels": {}}
+        (
+            archive[i]
+            if i < len(archive) and archive[i].get("basis") == token
+            else {"basis": token, "panels": {}}
+        )
         for i, token in enumerate(signatures(d))
     ]
 
@@ -61,6 +108,8 @@ def array(value, shape):
 
 
 def validate_record(r):
+    if type(r.get("radial", False)) is not bool:
+        raise ValueError("Invalid stored geometry formulation.")
     n, m = len(r["nodes"]), len(r["cells"])
     if not 3 <= n <= 35000 or not 1 <= m <= 70000:
         raise ValueError("Invalid stored mesh size.")
@@ -71,8 +120,55 @@ def validate_record(r):
     tri = Triangulation(*xy.T, triangles=cells)
     tri.get_trifinder()
     fields = r["fields"]
-    if set(fields) not in (set(FIELDS), {"head", "psi"}):
+    extra = {"mechanism", "movement"}
+    if "ssr" in r:
+        if set(fields) != extra | {"head", "psi"}:
+            raise ValueError("Missing SSR mechanism.")
+        info = r["ssr"]
+        if not 1 <= len(info["trials"]) <= 50:
+            raise ValueError("Invalid trial count.")
+        for trial in info["trials"]:
+            if trial["status"] not in ("flow", "equilibrium", "uncertain"):
+                raise ValueError("Invalid SSR status.")
+            array(
+                [
+                    trial[k]
+                    for k in (
+                        "factor",
+                        "residual",
+                        "iterations",
+                        "movement",
+                        "rate_ratio",
+                    )
+                ],
+                (5,),
+            )
+        for k in ("factor", "lower", "upper"):
+            if info[k] is not None:
+                array([info[k]], (1,))
+        if info["factor"] is not None and not (
+            info["lower"]
+            and info["upper"]
+            and 0 < info["lower"] < info["factor"] < info["upper"]
+        ):
+            raise ValueError("Invalid SSR limits.")
+    elif (
+        set(fields) != {"head", "psi"}
+        and not BASIC <= set(fields) <= set(FIELDS) - extra
+    ):
         raise ValueError("Incomplete field set.")
+    if "motion" in r:
+        motion = r["motion"]
+        if (
+            type(motion["probe"]) is not int
+            or not 0 <= motion["probe"] < n
+            or motion["axis"] not in ("x", "y")
+            or not {"pga", "velocity"} <= set(fields)
+        ):
+            raise ValueError("Invalid dynamic probe.")
+        array(motion["trace"], (len(r["history"]) + 1, 4))
+    elif "pga" in fields or "velocity" in fields:
+        raise ValueError("Missing dynamic history.")
     for k, v in fields.items():
         array(v, (m if k in ELEMENT else n,))
     if not r["history"] or not all(isinstance(w, str) for w in r["warnings"]):
@@ -82,6 +178,24 @@ def validate_record(r):
     for a in r["actions"].values():
         array(a["ends"], (2, 2))
         array(a["forces"], (len(a["forces"]), 2))
+        if "tension" in a:
+            array(a["tension"], (len(a["forces"]) - 1,))
+        if "toe_lb" in a:
+            array([a["toe_lb"]], (1,))
+        if "moments" in a:
+            array(a["moments"], (len(a["forces"]) - 2,))
+        if "contact" in a:
+            for k in ("slip_in", "gap_in", "tractions_psf"):
+                array(
+                    a["contact"][k],
+                    (
+                        (len(a["forces"]), 2)
+                        if k == "tractions_psf"
+                        else (len(a["forces"]),)
+                    ),
+                )
+        if "pullout_in" in a:
+            array([a["pullout_in"]], (1,))
         if not a["forces"]:
             raise ValueError("Missing member actions.")
 
@@ -91,10 +205,19 @@ def validate_archive(d):
     if not isinstance(records, list) or len(records) != len(d["site"]["stages"]):
         raise ValueError("Results must match construction stages.")
     for entry in records:
-        if not set(entry) <= {"panels", "basis", "analysis", "hydraulic", "quick"}:
+        if not set(entry) <= {
+            "panels",
+            "basis",
+            "analysis",
+            "safety",
+            "hydraulic",
+            "quick",
+        }:
             raise ValueError("Unknown result set.")
-        for key in ("analysis", "hydraulic", "quick"):
+        for key in ("analysis", "safety", "hydraulic", "quick"):
             if key in entry:
+                if ("ssr" in entry[key]) != (key == "safety"):
+                    raise ValueError("Misplaced SSR results.")
                 validate_record(entry[key])
         for key, panel in entry["panels"].items():
             data = panel["overlay"]
@@ -129,10 +252,13 @@ def flow_record(data):
         "history": [[0, float(h.min()), float(h.max()), 0, 0]],
         "actions": {},
         "balance": data["imbalance"],
+        "radial": getattr(mesh, "radial", False),
         "residual": 0,
-        "warnings": ["Negative pressure head in saturated flow."]
-        if min(h - mesh.xy[:, 1]) < -1e-6
-        else [],
+        "warnings": (
+            ["Negative pressure head in saturated flow."]
+            if min(h - mesh.xy[:, 1]) < -1e-6
+            else []
+        ),
     }
 
 
@@ -143,6 +269,9 @@ def display(r, key):
     tri = Triangulation(*xy.T, triangles=cells)
     values = np.asarray(r["fields"][key])
     title, unit = FIELDS[key]
+    if key in ("mechanism", "movement"):
+        fs = r["ssr"]["factor"]
+        title = "SSR " + title + (f" · FS {fs:.3f}" if fs else " · unresolved")
     mesh = SimpleNamespace(xy=xy, cells=cells)
     if key in ELEMENT:
         find = tri.get_trifinder()
@@ -169,6 +298,24 @@ def display(r, key):
 
 def report(entry):
     parts = []
+    if "safety" in entry:
+        rec = entry["safety"]
+        info = rec["ssr"]
+
+        def fmt(k):
+            return "—" if info[k] is None else f"{info[k]:.4f}"
+
+        parts.append(
+            f"Mohr–Coulomb FEM · FS {fmt('factor')}   Equilibrium {fmt('lower')}   Flow {fmt('upper')}"
+        )
+        parts.extend(rec["warnings"])
+        parts.append(
+            "Factor   State        Iter.   Residual   Peak u/H   Late rate ratio"
+        )
+        for t in info["trials"]:
+            parts.append(
+                f"{t['factor']:6.4f}   {t['status']:11}  {t['iterations']:4d}   {t['residual']:.3g}   {t['movement']:.3g}   {t['rate_ratio']:.3g}"
+            )
     for key, label in (
         ("analysis", "Coupled stage fields"),
         ("hydraulic", "Flow sequence"),
@@ -179,8 +326,9 @@ def report(entry):
         d = entry[key]
         parts.append(f"{label}   ·   {len(d['cells'])} triangles")
         parts.extend(d["warnings"])
+        unit = "ft³/day/rad" if d.get("radial") else "ft²/day"
         parts.append(
-            f"Max equilibrium residual {d['residual']:.3g}   ·   Flow imbalance {d['balance']:.3g} ft²/day"
+            f"Max equilibrium residual {d['residual']:.3g}   ·   Flow imbalance {d['balance']:.3g} {unit}"
         )
         parts.append(
             "Day       Head range (ft)       Max settlement (in)      Max excess (psf)"
@@ -189,12 +337,40 @@ def report(entry):
             parts.append(
                 f"{t:8g}   {lo:8.3f} – {hi:8.3f}      {z:10.5f}             {p:10.3f}"
             )
+        if "motion" in d:
+            motion = d["motion"]
+            parts.append(
+                f"Peak absolute acceleration along {motion['axis']} = {max(d['fields']['pga']):.5g} g"
+            )
+            headings = (
+                "Incident g     Absolute g     Absolute in"
+                if motion.get("incident")
+                else "Base g     Absolute g     Relative in"
+            )
+            parts.append(f"Top node {motion['probe']}    Seconds      {headings}")
+            for t, base, acc, move in motion["trace"]:
+                parts.append(f"{t:12.6g} {base:12.6g} {acc:12.6g} {move:12.6g}")
         if d["actions"]:
             parts.append("Peak magnitude of member nodal force per section width")
             for name, a in d["actions"].items():
                 parts.append(
                     f"{name}   {np.linalg.norm(a['forces'], axis=1).max():.3f} lb/ft"
                 )
+                if "tension" in a:
+                    parts.append(f"  Peak tensile force {max(a['tension']):.5g} lb/ft")
+                if "toe_lb" in a:
+                    parts.append(f"  Toe compression {a['toe_lb']:.5g} lb per pile")
+                if "moments" in a:
+                    parts.append(
+                        f"  Peak bending moment {max(map(abs,a['moments'])):.5g} lb ft per ft"
+                    )
+                if "contact" in a:
+                    c = a["contact"]
+                    parts.append(
+                        f"  Max opening {max(c['gap_in']):.5g} in  |  Max slip {max(map(abs,c['slip_in'])):.5g} in"
+                    )
+                if "pullout_in" in a:
+                    parts.append(f"  Pullout {a['pullout_in']:.5g} in")
     for p in entry["panels"].values():
         parts.extend(["", p["title"], p["overlay"]["label"], p["text"]])
     return "\n".join(parts) or "No stored results for this stage."

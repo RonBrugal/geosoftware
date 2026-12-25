@@ -1,0 +1,2148 @@
+{
+  "version": 3,
+  "units": "ft-pcf-psf",
+  "site": {
+    "analysis": {
+      "flow": "line",
+      "days": 1.0,
+      "steps": 2,
+      "mesh": 30,
+      "plastic": "mc",
+      "interaction": true,
+      "coupled": false,
+      "initial": "zero",
+      "k0": 0.5,
+      "weight": false,
+      "left": "x",
+      "right": "xy",
+      "base": "xy",
+      "top": "free",
+      "drain": "top",
+      "ramp": 1.0,
+      "order": 2,
+      "adapt": 0,
+      "tolerance": 0.025,
+      "iterations": 800
+    },
+    "regions": [],
+    "conditions": [
+      {
+        "kind": "load",
+        "left": 0.0,
+        "right": 9.842519685039369,
+        "value": 10442.7171165,
+        "end": 10442.7171165
+      }
+    ],
+    "materials": [],
+    "targets": {},
+    "enabled": {
+      "footing": false,
+      "pile": false,
+      "wall": false,
+      "anchor": false,
+      "strip": false
+    },
+    "x": [
+      0.0,
+      9.842519685039369,
+      65.61679790026245
+    ],
+    "ground": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "water": [
+      -32.80839895013123,
+      -32.80839895013123,
+      -32.80839895013123
+    ],
+    "layers": [
+      {
+        "name": "Soil 1",
+        "k": 1.0,
+        "nu": 0.2,
+        "alpha": 0.12,
+        "vg_n": 1.6,
+        "theta_r": 0.06,
+        "theta_s": 0.42,
+        "ss": 0.0001,
+        "kind": "clay",
+        "bottom": [
+          -32.80839895013123,
+          -32.80839895013123,
+          -32.80839895013123
+        ],
+        "color": 0,
+        "gamma": 115.0,
+        "sat": 125.0,
+        "phi": 0,
+        "c": 2088.5434233,
+        "E": 5221.35855825,
+        "su": 900,
+        "e50": 0.01,
+        "e0": 0.9,
+        "Cc": 0.3,
+        "Cv": 0.05,
+        "dilation": 0.0,
+        "tension": 2088.54
+      }
+    ],
+    "footing": {
+      "x": 86,
+      "width": 8,
+      "length": 12,
+      "depth": 3,
+      "q": 3000,
+      "ea": 500000,
+      "ei": 42000,
+      "kn": 1000000.0,
+      "kt": 200000.0,
+      "friction": 20.0,
+      "adhesion": 0.0
+    },
+    "pile": {
+      "x": 108,
+      "diameter": 1.5,
+      "length": 40,
+      "shear": 15000,
+      "ea": 900000,
+      "ei": 120000,
+      "spacing": 8,
+      "kn": 1000000.0,
+      "kt": 200000.0,
+      "friction": 20.0,
+      "adhesion": 0.0
+    },
+    "wall": {
+      "x": 12,
+      "height": 10,
+      "width": 5,
+      "cover": 2,
+      "q": 0,
+      "ea": 500000,
+      "ei": 42000,
+      "kn": 1000000.0,
+      "kt": 200000.0,
+      "friction": 20.0,
+      "adhesion": 0.0
+    },
+    "anchor": {
+      "length": 16,
+      "diameter": 6,
+      "angle": 15,
+      "code": 1,
+      "ea": 25000,
+      "spacing": 6,
+      "pullout": 50000.0
+    },
+    "strip": {
+      "x": 72,
+      "width": 10,
+      "q": 350
+    },
+    "borings": {
+      "B-1": 32.80839895013123
+    },
+    "name": "MC-strip",
+    "stages": [
+      {
+        "name": "0.01 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 208.85434233,
+              "end": 208.85434233
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.05 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 1044.27171165,
+              "end": 1044.27171165
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.10 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 2088.5434233,
+              "end": 2088.5434233
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.15 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 3132.81513495,
+              "end": 3132.81513495
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.20 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 4177.0868466,
+              "end": 4177.0868466
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.25 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 5221.35855825,
+              "end": 5221.35855825
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.30 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 6265.6302699,
+              "end": 6265.6302699
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.35 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 7309.90198155,
+              "end": 7309.90198155
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.40 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 8354.1736932,
+              "end": 8354.1736932
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.42 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 8771.88237786,
+              "end": 8771.88237786
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.44 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 9189.59106252,
+              "end": 9189.59106252
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.46 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 9607.29974718,
+              "end": 9607.29974718
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.48 MPa",
+        "state": {
+          "analysis": {
+            "flow": "line",
+            "days": 1.0,
+            "steps": 2,
+            "mesh": 30,
+            "plastic": "mc",
+            "interaction": true,
+            "coupled": false,
+            "initial": "zero",
+            "k0": 0.5,
+            "weight": false,
+            "left": "x",
+            "right": "xy",
+            "base": "xy",
+            "top": "free",
+            "drain": "top",
+            "ramp": 1.0,
+            "order": 2,
+            "adapt": 0,
+            "tolerance": 0.025,
+            "iterations": 800
+          },
+          "regions": [],
+          "conditions": [
+            {
+              "kind": "load",
+              "left": 0.0,
+              "right": 9.842519685039369,
+              "value": 10025.00843184,
+              "end": 10025.00843184
+            }
+          ],
+          "materials": [],
+          "targets": {},
+          "enabled": {
+            "footing": false,
+            "pile": false,
+            "wall": false,
+            "anchor": false,
+            "strip": false
+          },
+          "x": [
+            0.0,
+            9.842519685039369,
+            65.61679790026245
+          ],
+          "ground": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "water": [
+            -32.80839895013123,
+            -32.80839895013123,
+            -32.80839895013123
+          ],
+          "layers": [
+            {
+              "name": "Soil 1",
+              "k": 1.0,
+              "nu": 0.2,
+              "alpha": 0.12,
+              "vg_n": 1.6,
+              "theta_r": 0.06,
+              "theta_s": 0.42,
+              "ss": 0.0001,
+              "kind": "clay",
+              "bottom": [
+                -32.80839895013123,
+                -32.80839895013123,
+                -32.80839895013123
+              ],
+              "color": 0,
+              "gamma": 115.0,
+              "sat": 125.0,
+              "phi": 0,
+              "c": 2088.5434233,
+              "E": 5221.35855825,
+              "su": 900,
+              "e50": 0.01,
+              "e0": 0.9,
+              "Cc": 0.3,
+              "Cv": 0.05,
+              "dilation": 0.0,
+              "tension": 2088.54
+            }
+          ],
+          "footing": {
+            "x": 86,
+            "width": 8,
+            "length": 12,
+            "depth": 3,
+            "q": 3000,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "pile": {
+            "x": 108,
+            "diameter": 1.5,
+            "length": 40,
+            "shear": 15000,
+            "ea": 900000,
+            "ei": 120000,
+            "spacing": 8,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "wall": {
+            "x": 12,
+            "height": 10,
+            "width": 5,
+            "cover": 2,
+            "q": 0,
+            "ea": 500000,
+            "ei": 42000,
+            "kn": 1000000.0,
+            "kt": 200000.0,
+            "friction": 20.0,
+            "adhesion": 0.0
+          },
+          "anchor": {
+            "length": 16,
+            "diameter": 6,
+            "angle": 15,
+            "code": 1,
+            "ea": 25000,
+            "spacing": 6,
+            "pullout": 50000.0
+          },
+          "strip": {
+            "x": 72,
+            "width": 10,
+            "q": 350
+          },
+          "borings": {
+            "B-1": 32.80839895013123
+          }
+        }
+      },
+      {
+        "name": "0.50 MPa",
+        "state": null
+      }
+    ]
+  },
+  "samples": {
+    "B-1": []
+  },
+  "corrections": {
+    "hammer_eff": 0.8,
+    "CB": 1.0,
+    "CR": 1.0,
+    "CS": 1.0,
+    "atm_pressure": 2116.0
+  },
+  "results": [
+    {
+      "basis": "71c66cdf92f86c07ae7f25205016b18cbe503abbef70cc694f6fb39788ff1e2a",
+      "panels": {}
+    },
+    {
+      "basis": "be20c706b1d56374ed35aa2c4edd6bfd717621fbbd824317ec5989af994582e4",
+      "panels": {}
+    },
+    {
+      "basis": "dd38dcd664f34716368aff9263f9b4d405b50c328fd886aa123b0996e40d5398",
+      "panels": {}
+    },
+    {
+      "basis": "1c66b320d2ba8e435525827dd1fa1f85a47b55fa842d7b88863c04edde8c6ba2",
+      "panels": {}
+    },
+    {
+      "basis": "ea626a7c55ddf73aba2f77dde1e04ce89a1512c48cdf24059267db3aed84c29a",
+      "panels": {}
+    },
+    {
+      "basis": "1acfff9cba0858dfa102f7faa27e464fd820de597006b37885e863cc91045bca",
+      "panels": {}
+    },
+    {
+      "basis": "61c409b4ff5c2995ca67166cb034faf63c56201309f45ad46a1489ab8c1b97fb",
+      "panels": {}
+    },
+    {
+      "basis": "d12cf94aa6e6b1af73cabb3b18a0291824547e596fb7e31749bffd1ee8ce9ed2",
+      "panels": {}
+    },
+    {
+      "basis": "a7fa741627062d3663ea8190691058660dab786547b37f4a4d5ca10359a1ba9c",
+      "panels": {}
+    },
+    {
+      "basis": "7d7b28ba74b6f89eaac8a341c6b8385e89931a682c486db22b0caccf4eb0f5d4",
+      "panels": {}
+    },
+    {
+      "basis": "f1be628b83f0c820868cb7c55001cd27e31039f9d45b8ca8d277cf392bcaab88",
+      "panels": {}
+    },
+    {
+      "basis": "e3ce340c7acbf78d9c3d025194f69bf6d1d1fb48b1ad6479c6ff6c816817f479",
+      "panels": {}
+    },
+    {
+      "basis": "837ec0b820550b97c451691fa1ff48a15c48b35f697b5adbaf805b4d3bf19f66",
+      "panels": {}
+    },
+    {
+      "basis": "3d610d6b323075a7f060b0960a403bf2efe9c41c4da6d4500d03e01ca4990eac",
+      "panels": {}
+    }
+  ]
+}

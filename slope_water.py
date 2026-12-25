@@ -14,7 +14,7 @@ from slope_equilibrium import solve
 class DarcyMesh:
     """Linear saturated Darcy flow on a user-defined 2D triangular mesh."""
 
-    def __init__(self, nodes, triangles, kx, ky=None, storage=0.0):
+    def __init__(self, nodes, triangles, kx, ky=None, storage=0.0, *, radial=False):
         self.xy = np.asarray(nodes, float)
         if not np.issubdtype(np.asarray(triangles).dtype, np.integer):
             raise ValueError("Use integer node indices")
@@ -38,6 +38,16 @@ class DarcyMesh:
         if (area2 <= 0).any():
             raise ValueError("Use nondegenerate counterclockwise cells")
         self.area = area2 / 2
+        self.radial = radial
+        if radial and x.min() < 0:
+            raise ValueError("Axisymmetric radius must be nonnegative.")
+        # Volume per radian or per unit width. Integrate r*N_i exactly for storage.
+        self.volume = self.area * x.mean(axis=1) if radial else self.area
+        self.lump = (
+            self.area[:, None] * (x.sum(axis=1, keepdims=True) + x) / 12
+            if radial
+            else np.repeat(self.area[:, None] / 3, 3, axis=1)
+        )
         self.B = (
             np.stack(
                 [
@@ -56,7 +66,30 @@ class DarcyMesh:
         )
         if not np.isfinite(self.k).all() or self.k.min() <= 0:
             raise ValueError("Invalid conductivity")
-        local = np.einsum("eai,ea,eaj,e->eij", self.B, self.k, self.B, self.area)
+        self.principal_k = self.k.copy()
+        self.orient(0.0)
+        masses = self.lump * np.broadcast_to(storage, self.area.shape)[:, None]
+        if not np.isfinite(masses).all() or masses.min() < 0:
+            raise ValueError("Invalid storage")
+        self.mass = np.bincount(self.cells.ravel(), masses.ravel(), minlength=n)
+        self.mesh = Triangulation(*self.xy.T, triangles=self.cells)
+
+    def orient(self, degrees):
+        """Rotate the principal conductivity tensor from the global x direction."""
+        theta = np.radians(np.broadcast_to(degrees, self.area.shape))
+        if not np.isfinite(theta).all():
+            raise ValueError("Non-finite hydraulic orientation.")
+        c, s = np.cos(theta), np.sin(theta)
+        a, b = self.principal_k.T
+        self.tensor = np.empty((len(theta), 2, 2))
+        self.tensor[:, 0, 0] = a * c * c + b * s * s
+        self.tensor[:, 1, 1] = a * s * s + b * c * c
+        self.tensor[:, 1, 0] = self.tensor[:, 0, 1] = (a - b) * s * c
+        self.k = self.tensor.diagonal(axis1=1, axis2=2)
+        n = len(self.xy)
+        local = self.local = np.einsum(
+            "eai,eab,ebj,e->eij", self.B, self.tensor, self.B, self.volume
+        )
         self.K = coo_matrix(
             (
                 local.ravel(),
@@ -67,11 +100,9 @@ class DarcyMesh:
             ),
             shape=(n, n),
         ).tocsr()
-        masses = self.area * np.broadcast_to(storage, self.area.shape) / 3
-        if not np.isfinite(masses).all() or masses.min() < 0:
-            raise ValueError("Invalid storage")
-        self.mass = np.bincount(self.cells.ravel(), np.repeat(masses, 3), minlength=n)
-        self.mesh = Triangulation(*self.xy.T, triangles=self.cells)
+
+    def darcy_flux(self, h):
+        return -np.einsum("eab,ebi,ei->ea", self.tensor, self.B, h[self.cells])
 
     def solve(self, heads, *, source=None, previous=None, dt=None):
         """Prescribed total heads by node. Remaining edges are no-flow unless loaded."""
@@ -111,7 +142,7 @@ class DarcyMesh:
             raise ArithmeticError("Seepage did not balance")
         return {
             "head": h,
-            "flux": -self.k * np.einsum("eai,ei->ea", self.B, h[self.cells]),
+            "flux": self.darcy_flux(h),
             "reactions": residual,
         }
 

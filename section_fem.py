@@ -1,7 +1,7 @@
-"""Small-strain plane strain. Tension-positive effective stress, psf, ft, days."""
+"""Small-strain plane strain and axisymmetry. Tension-positive effective stress, psf, ft, days."""
 
 import numpy as np
-from scipy.sparse import bmat, coo_matrix, csr_matrix, diags
+from scipy.sparse import block_diag, bmat, coo_matrix, csr_matrix, diags, vstack
 from scipy.sparse.linalg import spsolve
 
 
@@ -20,7 +20,7 @@ def assemble(matrices, rows, cols, shape):
 
 def strain_matrix(grad):
     # [xx, vertical, out of plane, engineering shear]
-    B = np.zeros((len(grad), 4, 6))
+    B = np.zeros((len(grad), 4, 2 * grad.shape[2]))
     B[:, 0, ::2] = B[:, 3, 1::2] = grad[:, 0]
     B[:, 1, 1::2] = B[:, 3, ::2] = grad[:, 1]
     return B
@@ -97,8 +97,20 @@ def interpolation(mesh, points):
     weights = 1 / 3 + np.einsum(
         "eij,ei->ej", mesh.B[tri], points - mesh.xy[cells].mean(axis=1)
     )
+    if hasattr(mesh, "parent"):
+        from fem_mesh import lagrange
+
+        cells = mesh.parent[tri // mesh.order**2]
+        delta = points - mesh.xy[cells[:, :3]].mean(axis=1)
+        weights = lagrange(
+            1 / 3 + np.einsum("eai,ea->ei", mesh.parent_B[tri // mesh.order**2], delta),
+            mesh.order,
+        )[0]
     return coo_matrix(
-        (weights.ravel(), (np.arange(len(points)).repeat(3), cells.ravel())),
+        (
+            weights.ravel(),
+            (np.arange(len(points)).repeat(cells.shape[1]), cells.ravel()),
+        ),
         shape=(len(points), len(mesh.xy)),
     ).tocsr()
 
@@ -139,7 +151,7 @@ def frame(points, ea, ei):
 
 
 class Body:
-    """Linear triangles with implicit excess-pressure diffusion and elastic members."""
+    """Linear, quadratic or quartic triangles with implicit excess-pressure diffusion and elastic members."""
 
     def __init__(self, mesh, law, fixed, drains, storage, wet):
         self.mesh = mesh
@@ -147,13 +159,33 @@ class Body:
         self.n = len(mesh.xy)
         self.free = np.flatnonzero(~fixed.ravel())
         self.open = np.flatnonzero(~drains)
-        self.dofs = (mesh.cells[:, :, None] * 2 + np.arange(2)).reshape(-1, 6)
-        self.B = strain_matrix(mesh.B)
-        self.Bt = self.B.transpose(0, 2, 1) * mesh.area[:, None, None]
+        cells = getattr(mesh, "mechanical", mesh.cells)
+        self.dofs = (cells[:, :, None] * 2 + np.arange(2)).reshape(len(cells), -1)
+        self.B = strain_matrix(getattr(mesh, "grad", mesh.B))
+        self.weights = getattr(mesh, "weights", mesh.area)
+        if mesh.radial:
+            r = getattr(mesh, "qpoints", mesh.xy[mesh.cells].mean(axis=1))[:, 0]
+            self.weights = self.weights * r
+            self.B[:, 2, ::2] = getattr(mesh, "shape", 1 / 3) / r[:, None]
+        self.Bt = self.B.transpose(0, 2, 1) * self.weights[:, None, None]
         self.members = csr_matrix((2 * self.n, 2 * self.n))
         # Q maps positive pressure to equivalent expansive forces.
+        biot = np.broadcast_to(getattr(mesh, "biot", 1.0), mesh.volume.shape)
         self.Q = assemble(
-            np.repeat(self.Bt[:, :, :2].sum(axis=2, keepdims=True) / 3, 3, axis=2),
+            biot[:, None, None]
+            * (
+                mesh.coupling
+                if hasattr(mesh, "coupling")
+                else self.B[:, 0:2].sum(axis=1)[:, :, None] * mesh.lump[:, None, :]
+                + (
+                    np.tile(np.array([1.0, 0.0]), 3)[None, :, None]
+                    * mesh.area[:, None, None]
+                    * (1 + np.repeat(np.eye(3), 2, axis=0))
+                    / 12
+                    if mesh.radial
+                    else 0
+                )
+            ),
             self.dofs,
             mesh.cells,
             (2 * self.n, self.n),
@@ -161,7 +193,7 @@ class Body:
         self.Qp = self.Q[:, self.open]
         self.M = diags(
             np.bincount(
-                mesh.cells.ravel(), np.repeat(mesh.area * storage / 62.4 / 3, 3)
+                mesh.cells.ravel(), (mesh.lump * storage[:, None] / 62.4).ravel()
             ),
             format="csr",
         )
@@ -170,12 +202,10 @@ class Body:
         # has zero row sums and leaves constant pressure changes untouched.
         fluctuation = np.eye(3) / 3 - np.ones((3, 3)) / 9
         compressibility = 1 / (law.K + 4 * law.G / 3)
-        stabilizer = (mesh.area * compressibility * wet)[:, None, None] * fluctuation
+        stabilizer = (mesh.volume * compressibility * wet)[:, None, None] * fluctuation
         self.M += assemble(stabilizer, mesh.cells, mesh.cells, (self.n, self.n))
         # Diffusion is restricted to cells below the prescribed phreatic surface.
-        local = np.einsum(
-            "eai,ea,eaj,e->eij", mesh.B, mesh.k, mesh.B, mesh.area * wet / 62.4
-        )
+        local = mesh.local * wet[:, None, None] / 62.4
         self.diff = assemble(local, mesh.cells, mesh.cells, (self.n, self.n))
 
     def internal(self, stress):
@@ -185,57 +215,141 @@ class Body:
             minlength=2 * self.n,
         )
 
-    def increment(self, stress, force, old_p, dt):
+    def stiffness(self, D):
+        # Sum integration points before assembly to keep the quartic system sparse.
+        if hasattr(self.mesh, "parent"):
+            count = self.mesh.order**2
+            dofs = self.dofs[::count]
+            local = np.zeros((len(dofs), dofs.shape[1], dofs.shape[1]))
+            for j in range(count):
+                sl = slice(j, None, count)
+                local += self.Bt[sl] @ D[sl] @ self.B[sl]
+        else:
+            dofs = self.dofs
+            local = self.Bt @ D @ self.B
+        return assemble(local, dofs, dofs, self.members.shape)
+
+    def increment(
+        self,
+        stress,
+        force,
+        old_p,
+        dt,
+        *,
+        strain=0.0,
+        fluid=0.0,
+        imposed=None,
+        richards=None,
+        commit=True,
+    ):
         """Solve equilibrium and incremental fluid balance together. Top is drained."""
-        u = np.zeros(2 * self.n)
-        rows = self.free
+        contact = getattr(self, "contact", None)
+        ties = getattr(self, "ties", None)
+        ndof = contact.ndof if contact else 2 * self.n
+        u = np.zeros(ndof)
+        if imposed is not None:
+            u[: 2 * self.n] = imposed
+            if np.any(u[self.free]):
+                raise ValueError(
+                    "Imposed movement requires restrained degrees of freedom."
+                )
+        rows = np.r_[self.free, np.arange(2 * self.n, ndof)]
         ids = self.open if dt is not None else np.array([], int)
         Q = self.Qp if dt is not None else self.Q[:, :0]
         p = old_p[ids].copy()
-        if len(ids):
+        if richards is not None:
+            ids = richards.ids
+            p = richards.initial[ids]
+        elif len(ids):
             C = (self.M + dt * self.diff)[ids][:, ids]
-            rhs = (self.M @ old_p)[ids]
+            rhs = (self.M @ old_p + fluid)[ids]
         scale = max(1.0, np.max(abs(force)))
-        water_scale = max(1e-12, np.max(self.mesh.area) / scale)
+        if contact:
+            scale = max(scale, np.max(abs(contact.evaluate(u)[0])))
+        water_scale = max(1e-12, np.max(self.mesh.volume) / scale)
 
         def residual(u, p):
             de = np.einsum("eij,ej->ei", self.B, u[self.dofs])
-            sig, D, mult = self.law.update(stress, de)
-            r = force + Q @ p - self.members @ u - self.internal(sig)
+            sig, D, mult = self.law.update(stress, de - strain)
+            coupling = None
+            if richards is not None:
+                head = richards.initial.copy()
+                head[ids] = p
+                load, w, *coupling = richards.evaluate(head, u[: 2 * self.n], fluid)
+            else:
+                load = Q @ p
+            r = force + load - self.members @ u[: 2 * self.n] - self.internal(sig)
+            bars = None
+            if ties:
+                action, bars = ties.evaluate(u[: 2 * self.n])
+                r -= action
+            extra = None
+            if contact:
+                action, extra = contact.evaluate(u)
+                r = np.pad(r, (0, ndof - 2 * self.n)) - action
             error = np.max(abs(r[rows])) / scale
             res = r[rows]
             if len(ids):
-                w = rhs - Q.T @ u - C @ p
+                if richards is None:
+                    w = rhs - Q.T @ u[: 2 * self.n] - C @ p
                 res = np.r_[res, w]
                 error = max(error, np.max(abs(w)) / (water_scale * scale))
-            return error, res, sig, D, mult
+            return error, res, sig, D, mult, extra, coupling, bars
 
         state = residual(u, p)
         for iteration in range(51):
-            error, res, sig, D, mult = state
+            error, res, sig, D, mult, extra, coupling, bars = state
             if error < 1e-8:
-                pressure = np.zeros(self.n)
+                pressure = (
+                    np.zeros(self.n) if richards is None else richards.initial.copy()
+                )
                 pressure[ids] = p
-                return u, sig, pressure, mult, iteration, error
-            tangent = (
-                assemble(self.Bt @ D @ self.B, self.dofs, self.dofs, self.members.shape)
-                + self.members
-            )
+                if not commit:
+                    return u[: 2 * self.n], sig, pressure, mult, iteration, error
+                if hasattr(self.law, "commit"):
+                    de = np.einsum("eij,ej->ei", self.B, u[self.dofs])
+                    self.law.commit(stress, de - strain)
+                if ties:
+                    ties.evaluate(u[: 2 * self.n], accept=True)
+                if contact:
+                    contact.accept(u)
+                return u[: 2 * self.n], sig, pressure, mult, iteration, error
+            tangent = self.stiffness(D) + self.members
+            if ties:
+                tangent += bars
+            if contact:
+                tangent = (
+                    block_diag(
+                        [tangent, csr_matrix((ndof - 2 * self.n,) * 2)], format="csr"
+                    )
+                    + extra
+                )
             J = tangent[rows][:, rows]
-            if len(ids):
-                q = Q[rows]
+            if len(ids) and richards is not None:
+                up, pu, C = coupling
+                if contact:
+                    zero = csr_matrix((ndof - 2 * self.n, len(ids)))
+                    up = vstack([up, zero], format="csr")
+                    pu = vstack([pu.T, zero], format="csr").T.tocsr()
+                J = bmat([[J, -up[rows]], [pu[:, rows], C]], format="csr")
+            elif len(ids):
+                q = Q[self.free]
+                if contact:
+                    q = vstack(
+                        [q, csr_matrix((ndof - 2 * self.n, len(ids)))], format="csr"
+                    )
                 J = bmat([[J, -q], [q.T, C]], format="csr")
             delta = spsolve(J, res)
             if not np.isfinite(delta).all():
                 raise ArithmeticError(
                     "Singular tangent. Check restraints, soil strength and loading."
                 )
-            for fac in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125):
+            for fac in 0.5 ** np.arange(18 if contact else 8):
                 trial = u.copy()
                 trial[rows] += fac * delta[: len(rows)]
                 pp = p + fac * delta[len(rows) :]
                 candidate = residual(trial, pp)
-                if candidate[0] < error or np.linalg.norm(
+                if (not contact and candidate[0] < error) or np.linalg.norm(
                     candidate[1]
                 ) < np.linalg.norm(res):
                     state = candidate

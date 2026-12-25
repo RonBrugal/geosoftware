@@ -11,26 +11,116 @@ from soil_regions import intervals, material_index
 
 COLORS = ["#E7BF74", "#A5BFD1", "#89BEAB", "#D9957A", "#B4A7D5", "#C7C48A"]
 # key, display label, minimum, maximum
+ADVANCED_SOIL = [
+    ("extension_strain", 0.04, "ADP extension peak strain", 0.0001, 0.5),
+    ("dss_strain", 0.04, "ADP DSS peak strain", 0.0001, 0.5),
+    ("su_grad", 0.0, "ADP Su increase · psf/ft", 0.0, 1e6),
+    ("fc28", 580000.0, "Concrete fc at 28 d · psf", 1.0, 100000000.0),
+    ("ft28", 50000.0, "Concrete ft at 28 d · psf", 1.0, 100000000.0),
+    ("age", 28.0, "Activation age · days", 0.0, 1000000.0),
+    ("day_E", 0.6, "Day 1 / 28 modulus", 0.05, 1.0),
+    ("day_fc", 0.3, "Day 1 / 28 strength", 0.01, 1.0),
+    ("fc_initial", 0.3, "Initial fc ratio", 0.01, 0.99),
+    ("fc_break", 0.8, "Softening break ratio", 0.01, 0.999),
+    ("fc_res", 0.1, "Residual fc ratio", 0.001, 0.99),
+    ("fc_strain", 0.001, "Peak plastic compression", 1e-05, 0.2),
+    ("Gc", 10000.0, "Compression Gc · lb/ft", 0.01, 10000000.0),
+    ("Gt", 20.0, "Tension Gt · lb/ft", 0.01, 10000000.0),
+    ("shrink", 0.0, "Final shrinkage · µstrain", 0.0, 100000.0),
+    ("shrink_days", 30.0, "Half shrinkage · days", 0.001, 100000.0),
+    ("rate0", 0.001, "Initial creep rate · 1/day", 1e-6, 1.0),
+    ("biot", 1.0, "Biot coefficient", 0.01, 1.0),
+    ("k_angle", 0.0, "Conductivity axis · °", -180.0, 180.0),
+    ("post_factor", 0.2, "Plastic G lower ratio", 0.001, 1.0),
+    ("E_50", 200, "HS E₅₀ ref · ksf", 0.01, 10000000.0),
+    ("E_oed", 160, "HS Eoed ref · ksf", 0.01, 10000000.0),
+    ("E_ur", 720, "HS Eur ref · ksf", 0.01, 10000000.0),
+    ("p_ref", 2088.54, "Reference pressure · psf", 1.0, 10000000.0),
+    ("m_power", 0.5, "Stiffness exponent m", 0.0, 1),
+    ("rf", 0.9, "Failure ratio Rf", 0.5, 0.999),
+    ("G_0", 750, "Small-strain G₀ ref · ksf", 0.01, 10000000.0),
+    ("gamma07", 0.0001, "Threshold γ₀.₇", 1e-06, 0.1),
+    ("k_nc", 0, "K₀nc · 0 for Jaky", 0.0, 0.999),
+    ("ocr", 0, "OCR · 0 for given cap", 0.0, 100),
+    ("pop", 0, "Pre-overburden · psf", 0, 10000000.0),
+    ("lambda_star", 0.1, "Compression λ*", 1e-05, 2.0),
+    ("kappa_star", 0.02, "Swelling κ*", 1e-05, 1.0),
+    ("mu_star", 0.005, "Creep μ*", 1e-06, 0.5),
+    ("passive_ratio", 0.6, "Passive / active Su", 0.01, 2.0),
+    ("dss_ratio", 0.8, "Simple shear / active Su", 0.01, 2.0),
+    ("peak_strain", 0.04, "ADP plastic strain at peak", 0.0001, 0.5),
+    ("phi_cv", 28, "Constant volume φcv · °", 1.0, 50),
+    ("kg_e", 600.0, "Cyclic G factor", 1.0, 1000000.0),
+    ("kb_e", 800.0, "Cyclic K factor", 1.0, 1000000.0),
+    ("kg_p", 300.0, "Plastic G factor", 1.0, 1000000.0),
+    ("bulk_power", 0.5, "Bulk exponent", 0.0, 1.0),
+    ("plastic_power", 0.5, "Plastic exponent", 0.0, 1.0),
+    ("densification", 1.0, "Densification factor", 0.01, 10.0),
+    ("n160", 15.0, "Corrected (N₁)₆₀", 0.0, 100),
+]
 FLOW_SOIL = {
+    **{key: default for key, default, *_ in ADVANCED_SOIL},
     "nu": 0.3,
+    "dilation": 0.0,
+    "tension": 0.0,
     "alpha": 0.12,
     "vg_n": 1.6,
     "theta_r": 0.06,
     "theta_s": 0.42,
     "ss": 0.0001,
+    "law": False,
+    "ucs": 100000.0,
+    "gsi": 60.0,
+    "mi": 10.0,
+    "disturbance": 0.0,
+    "dip": 0.0,
+    "normal_E": 200.0,
+    "joint_G": 80.0,
+    "E_grad": 0.0,
+    "c_grad": 0.0,
+    "ky_ratio": 1.0,
+    "heat_k": 30.0,
+    "heat_c": 55.0,
+    "expansion": 10.0,
+    "pc": 4000.0,
+    "kappa": 0.03,
+    "critical": 1.2,
+    "creep": 0.25,
+    "retardation": 30.0,
 }
 SOIL = [
     ("nu", "Poisson ν", 0, 0.48),
-    ("ss", "Storage · 1/ft", 1e-8, 0.1),
+    ("ss", "Storage · 1/ft", 0, 0.1),
     ("alpha", "VG α · 1/ft", 1e-5, 100),
     ("vg_n", "VG n", 1.01, 10),
     ("theta_r", "Residual θ", 0, 0.99),
     ("theta_s", "Saturated θ", 0.01, 1),
-    ("k", "Darcy k · ft/day", 1e-6, 1e5),
+    ("k", "Horizontal k · ft/day", 1e-6, 1e5),
+    ("ky_ratio", "Vertical / horizontal k", 1e-5, 1e5),
+    ("ucs", "Intact UCS · psf", 1, 1e10),
+    ("gsi", "Geological strength index", 0, 100),
+    ("mi", "Intact mᵢ", 0.01, 100),
+    ("disturbance", "Rock disturbance D", 0, 1),
+    ("dip", "Joint angle from x · °", -180, 180),
+    ("normal_E", "Normal E · ksf", 0.01, 1e6),
+    ("joint_G", "Cross-plane G · ksf", 0.01, 1e6),
+    ("E_grad", "E increase · ksf/ft", 0, 1e6),
+    ("c_grad", "c increase · psf/ft", 0, 1e6),
+    ("heat_k", "Heat k · Btu/ft/day/K", 1e-4, 1e5),
+    ("heat_c", "Heat capacity · Btu/ft³/K", 1e-4, 1e5),
+    ("expansion", "Linear expansion · µ/K", 0, 1000),
+    ("pc", "Initial cap p′c · psf", 1, 1e8),
+    *((key, label, lo, hi) for key, _, label, lo, hi in ADVANCED_SOIL),
+    ("kappa", "Swelling index κ", 1e-5, 1),
+    ("critical", "Critical state M", 0.1, 3),
+    ("creep", "Delayed / instant compliance", 0, 100),
+    ("retardation", "Retardation time · days", 1e-6, 1e6),
     ("gamma", "Bulk γ · pcf", 65, 200),
     ("sat", "Saturated γ · pcf", 65, 200),
     ("phi", "Friction φ′ · °", 0, 50),
     ("c", "Cohesion c′ · psf", 0, 100000),
+    ("dilation", "MC dilation ψ · °", 0, 50),
+    ("tension", "MC tension · psf", 0, 100000),
     ("E", "Modulus E · ksf", 0.01, 1e6),
     ("su", "Clay Su · psf", 1, 1e6),
     ("e50", "Clay ε₅₀", 0.0001, 0.2),
@@ -80,7 +170,36 @@ MEMBERS = {
     "anchor": {"ea": 25000, "spacing": 6},
     "footing": {"ea": 500000, "ei": 42000},
 }
+MEMBERS["pile"].update(axial=0.0, skin_top=0.0, skin_base=0.0, toe_limit=0.0)
+OBJECTS["pile"].extend(
+    [
+        ("axial", "Head load · lb down", -1e8, 1e8),
+        ("skin_top", "Top shaft limit · psf", 0.0, 1e7),
+        ("skin_base", "Base shaft limit · psf", 0.0, 1e7),
+        ("toe_limit", "Toe limit · psf", 0.0, 1e8),
+    ]
+)
 for kind, spec in MEMBERS.items():
+    if kind == "anchor":
+        spec["pullout"] = 50000.0
+        OBJECTS[kind].append(("pullout", "Pullout · lb", 0, 1e8))
+    else:
+        spec.update(line_weight=0.0, moment_limit=0.0)
+        OBJECTS[kind].extend(
+            [
+                ("line_weight", "Line weight · lb/ft", 0.0, 1e6),
+                ("moment_limit", "Plastic moment · lb ft", 0.0, 1e12),
+            ]
+        )
+        spec.update(kn=1e6, kt=2e5, friction=20.0, adhesion=0.0)
+        OBJECTS[kind].extend(
+            [
+                ("kn", "Normal k · pcf", 1, 1e10),
+                ("kt", "Shear k · pcf", 1, 1e10),
+                ("friction", "Contact δ · °", 0, 65),
+                ("adhesion", "Adhesion · psf", 0, 1e6),
+            ]
+        )
     OBJECTS[kind].append(("ea", "EA · kip", 0.01, 1e9))
     if "ei" in spec:
         OBJECTS[kind].append(("ei", "EI · kip ft²", 0.01, 1e10))
@@ -92,6 +211,8 @@ def upgrade(s):
     """Add analysis defaults to legacy stages."""
     for d in [s] + [t["state"] for t in s["stages"] if t["state"] is not None]:
         d.setdefault("analysis", cad.options())
+        for k, v in cad.options().items():
+            d["analysis"].setdefault(k, v)
         for m in cad.palette(d):
             for k, v in FLOW_SOIL.items():
                 m.setdefault(k, v)
@@ -218,6 +339,16 @@ def _validate_section(s):
             raise ValueError("Check material fields.")
         title(lay["name"])
         fields(lay, SOIL)
+        if not any(
+            type(lay["law"]) is type(v) and lay["law"] == v for _, v in cad.LAWS
+        ):
+            raise ValueError("Unknown material law.")
+        if 0 < lay["ocr"] < 1 or (lay["ocr"] and lay["pop"]):
+            raise ValueError(
+                "Choose OCR ≥ 1 or POP. Set both to zero for explicit cap pressure."
+            )
+        if lay["biot"] < lay["theta_s"]:
+            raise ValueError("Biot coefficient must be at least the porosity.")
         if lay["theta_r"] >= lay["theta_s"]:
             raise ValueError("Saturated water content must exceed residual.")
         if (
@@ -231,8 +362,8 @@ def _validate_section(s):
                 raise ValueError("Region materials have no bottom profile.")
             continue
         line(lay["bottom"])
-        if any(a - b < 0.05 for a, b in zip(top, lay["bottom"])):
-            raise ValueError("Layers must stay in order and be at least 0.05 ft thick.")
+        if any(a - b < 0.01 for a, b in zip(top, lay["bottom"])):
+            raise ValueError("Layers must stay in order and be at least 0.01 ft thick.")
         top = lay["bottom"]
     enabled = s["enabled"]
     if (

@@ -96,6 +96,7 @@ class Drafting:
         entry = self.archive[cad.stage_index(self.site)]
         for category, prefix in (
             ("analysis", "FEM"),
+            ("safety", "SSR"),
             ("hydraulic", "Flow"),
             ("quick", "Darcy"),
         ):
@@ -117,11 +118,15 @@ class Drafting:
         records = stages.run(self.site, only_flow, progress)
         self.publish_sequence(records, only_flow)
 
-    def publish_sequence(self, records, only_flow):
+    def publish_sequence(self, records, only_flow, safety=False):
         category = "hydraulic" if only_flow else "analysis"
         for i, r in enumerate(records):
-            self.archive[i][category] = r
-        self.restore_results(category + (".head" if only_flow else ".settlement"))
+            self.archive[i]["safety" if "ssr" in r else category] = r
+        self.restore_results(
+            "safety.mechanism"
+            if safety
+            else category + (".head" if only_flow else ".settlement")
+        )
         self.results_changed.emit()
 
     def clear_results(self):

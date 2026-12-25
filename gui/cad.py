@@ -5,6 +5,26 @@ from itertools import count
 
 from soil_regions import edges, validate_polygon
 
+LAWS = [
+    ("Elastic", False),
+    ("Drucker–Prager", True),
+    ("Mohr–Coulomb", "mc"),
+    ("Modified Cam-Clay", "mcc"),
+    ("Hardening soil", "hs"),
+    ("Hardening soil · small strain", "hss"),
+    ("Soft soil", "soft"),
+    ("Soft soil · creep", "ssc"),
+    ("Anisotropic clay · ADP", "adp"),
+    ("Cyclic sand", "cyclic"),
+    ("Sekiguchi–Ohta", "so"),
+    ("Sekiguchi–Ohta · creep", "sov"),
+    ("Ageing concrete", "concrete"),
+    ("Kelvin creep", "creep"),
+    ("Hoek–Brown", "hb"),
+    ("Jointed rock", "joint"),
+    ("Undrained Su", "su"),
+]
+
 CONDITIONS = {
     "load": ("Surface load", "Left · psf", "Right · psf"),
     "pond": ("Pond", "Pool EL · ft", None),
@@ -22,6 +42,42 @@ def options():
         "plastic": False,
         "interaction": True,
         "coupled": True,
+        "initial": "gravity",
+        "k0": 0.5,
+        "weight": True,
+        "left": "x",
+        "right": "x",
+        "base": "xy",
+        "top": "free",
+        "drain": "top",
+        "ramp": 1.0,
+        "order": 1,
+        "adapt": 0,
+        "retries": 0,
+        "radial": False,
+        "finite": False,
+        "thermal": "off",
+        "temp": 10.0,
+        "temp_top": 10.0,
+        "temp_base": 10.0,
+        "water_expansion": 0.0,
+        "dynamic": False,
+        "seconds": 1.0,
+        "frequency": 1.0,
+        "accel": 0.0,
+        "axis": "x",
+        "alpha_mass": 0.0,
+        "beta_stiff": 0.0,
+        "viscous": "none",
+        "motion": [],
+        "motion_secondary": [],
+        "drains": [],
+        "reinforcement": [],
+        "top_shift": 0.0,
+        "suction": False,
+        "change_k": False,
+        "tolerance": 0.025,
+        "iterations": 800,
     }
 
 
@@ -130,15 +186,117 @@ def validate_cad(s, number, at):
     if (
         not isinstance(a, dict)
         or a.keys() != options().keys()
-        or a["flow"] not in ("line", "darcy", "steady", "transient")
+        or a["flow"] not in ("line", "darcy", "steady", "transient", "richards_biot")
         or type(a["mesh"]) is not int
         or a["mesh"] not in (16, 30, 60, 120)
         or type(a["steps"]) is not int
-        or any(type(a[k]) is not bool for k in ("plastic", "interaction", "coupled"))
+        or type(a["coupled"]) is not bool
+        or type(a["weight"]) is not bool
+        or not (
+            type(a["plastic"]) is bool
+            or isinstance(a["plastic"], str)
+            and a["plastic"] in [v for _, v in LAWS] + ["mixed"]
+        )
+        or not (type(a["interaction"]) is bool or a["interaction"] == "contact")
+        or a["initial"] not in ("gravity", "k0", "zero")
+        or any(
+            a[k] not in ("free", "x", "y", "xy")
+            for k in ("left", "right", "base", "top")
+        )
+        or a["drain"] not in ("top", "base", "both", "sides", "all", "sealed")
+        or type(a["order"]) is not int
+        or a["order"] not in (1, 2, 4)
+        or any(
+            type(a[k]) is not bool
+            for k in ("radial", "finite", "dynamic", "suction", "change_k")
+        )
+        or a["thermal"] not in ("off", "steady", "transient", "advection", "freezing")
+        or a["axis"] not in ("x", "y")
+        or a["viscous"] not in ("none", "sides", "base", "both", "free_field")
+        or type(a["retries"]) is not int
+        or not 0 <= a["retries"] <= 5
+        or type(a["adapt"]) is not int
+        or not 0 <= a["adapt"] <= 2
+        or type(a["iterations"]) is not int
     ):
         raise ValueError("Invalid stage analysis options.")
-    number(a["steps"], 1, 100, "Stage steps")
-    number(a["days"], 0.00001, 1e6, "Duration")
+    number(a["steps"], 1, 20000, "Stage steps")
+    for k in ("temp", "temp_top", "temp_base"):
+        number(a[k], -273, 1000, k)
+    number(a["water_expansion"], 0, 10000, "Fluid thermal expansion")
+    number(a["top_shift"], -1000, 1000, "Top displacement")
+    number(a["seconds"], 1e-6, 1e5, "Dynamic duration")
+    number(a["frequency"], 0, 1e5, "Frequency")
+    number(a["accel"], -100, 100, "Acceleration")
+    number(a["alpha_mass"], 0, 1e5, "Mass damping")
+    number(a["beta_stiff"], 0, 1e5, "Stiffness damping")
+    if not isinstance(a["motion"], list) or len(a["motion"]) not in (0, a["steps"] + 1):
+        raise ValueError(
+            "Acceleration record must contain steps + 1 equally spaced samples."
+        )
+    for v in a["motion"]:
+        number(v, -100, 100, "Motion in g")
+    if not isinstance(a["reinforcement"], list):
+        raise TypeError("Reinforcement must be a list.")
+    if not isinstance(a["motion_secondary"], list) or len(
+        a["motion_secondary"]
+    ) not in (0, a["steps"] + 1):
+        raise ValueError("The second acceleration record needs steps + 1 samples.")
+    for v in a["motion_secondary"]:
+        number(v, -100, 100, "Second motion in g")
+    if not isinstance(a["drains"], list) or len(a["drains"]) > 200:
+        raise ValueError("Use a list of at most 200 vertical drains.")
+    for drain in a["drains"]:
+        if not isinstance(drain, list) or len(drain) != 4:
+            raise ValueError(
+                "Use station, lower and upper elevation and fixed total head for each drain."
+            )
+        x, low, high, head = drain
+        number(x, s["x"][0], s["x"][-1], "Drain station")
+        number(
+            low,
+            at(s, s["layers"][-1]["bottom"], x),
+            at(s, s["ground"], x),
+            "Drain bottom",
+        )
+        number(high, low, at(s, s["ground"], x), "Drain top")
+        number(head, -1e6, 1e6, "Internal head")
+    names = set()
+    for bar in a["reinforcement"]:
+        if (
+            not isinstance(bar, dict)
+            or set(bar) != {"points", "EA", "capacity", "prestress", "name"}
+            or not isinstance(bar["name"], str)
+            or not bar["name"].strip()
+            or bar["name"] in names
+        ):
+            raise ValueError("Define uniquely named reinforcement.")
+        names.add(bar["name"])
+        number(bar["EA"], 1e-6, 1e13, "Reinforcement EA")
+        number(bar["capacity"], 1e-6, 1e12, "Tensile capacity")
+        number(bar["prestress"], 0, bar["capacity"], "Prestress")
+        if not isinstance(bar["points"], list) or not 2 <= len(bar["points"]) <= 2000:
+            raise ValueError("Use 2 to 2000 reinforcement points.")
+        prev = None
+        for point in bar["points"]:
+            if not isinstance(point, list) or len(point) != 2:
+                raise ValueError("Reinforcement points must be coordinate pairs.")
+            x, y = point
+            number(x, s["x"][0], s["x"][-1], "Tie station")
+            number(
+                y,
+                at(s, s["layers"][-1]["bottom"], x),
+                at(s, s["ground"], x),
+                "Tie elevation",
+            )
+            if prev is not None and (x - prev[0]) ** 2 + (y - prev[1]) ** 2 < 1e-12:
+                raise ValueError("Coincident reinforcement points.")
+            prev = point
+    number(a["iterations"], 20, 2000, "SSR iterations")
+    number(a["tolerance"], 0.002, 0.1, "Factor tolerance")
+    number(a["k0"], 0, 5, "K₀")
+    number(a["ramp"], 0, 1, "Ramp fraction")
+    number(a["days"], 1e-9, 1e6, "Duration")
     for k, v in s["targets"].items():
         if (
             k not in ("footing", "pile", "wall")

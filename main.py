@@ -47,7 +47,7 @@ def main_menu():
     """Display the terminal main menu and dispatch to calculators."""
     spt = SPT()
     while True:
-        print_header("SPT Calculator - Main Menu")
+        print_header("geo freeware - Main Menu")
         print("\nSelect an option:")
         print("  1. Subsurface Information (SPT)")
         print("  2. N60 Calculator")

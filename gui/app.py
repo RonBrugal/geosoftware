@@ -21,6 +21,7 @@ from gui.main_window import MainWindow  # noqa: E402
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("geo freeware")
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

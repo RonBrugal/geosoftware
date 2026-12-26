@@ -3,6 +3,7 @@ import csv
 
 from gui.panels.boring_panel import BoringPanel
 from gui.qt import QtWidgets
+from gui.hover_help import action_button
 from gui.widgets import Field
 from gui.plots import draw_liquefaction
 from liquefaction import Liquefaction, StressProfile
@@ -31,9 +32,9 @@ class LiquefactionPanel(BoringPanel):
         self.source_label = QtWidgets.QLabel()
         self.source_label.setWordWrap(True)
         layout.addWidget(self.source_label)
-        load = QtWidgets.QPushButton("Import stress CSV…")
+        load = action_button("Import stress CSV…")
         load.clicked.connect(self._choose_csv)
-        self.clear_btn = QtWidgets.QPushButton("Use surface PGA")
+        self.clear_btn = action_button("Use surface PGA")
         self.clear_btn.clicked.connect(self._clear_profile)
         layout.addWidget(load)
         layout.addWidget(self.clear_btn)

@@ -13,9 +13,10 @@ class BoringPanel(BasePanel):
         box = QtWidgets.QGroupBox("Boring")
         v = QtWidgets.QVBoxLayout(box)
         self.boring_combo = QtWidgets.QComboBox()
+        self.boring_combo.setToolTip("Choose a valid SPT profile from Subsurface for this analysis.")
         v.addWidget(self.boring_combo)
         self._hint = QtWidgets.QLabel("")
-        self._hint.setStyleSheet("color: gray; font-size: 11px;")
+        self._hint.setObjectName("small")
         self._hint.setWordWrap(True)
         v.addWidget(self._hint)
         return [box]

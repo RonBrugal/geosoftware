@@ -3,6 +3,8 @@
 from copy import deepcopy
 
 from gui import cad, result_store, stages
+from gui.descriptions import STAGE
+from gui.hover_help import describe
 from gui.qt import Qt, QtCore, Signal
 from gui.qt import QtWidgets as W
 from gui.site_editor import button, caption, row
@@ -92,7 +94,7 @@ class Advanced(W.QDialog):
             label = W.QLabel(description)
             label.setWordWrap(True)
             layout.addRow(label)
-            tabs.addTab(p, name)
+            tabs.setTabToolTip(tabs.addTab(p, name), description.split(". ")[0])
             return layout
 
         def add(k, name, values=None, low=0, high=1, decimals=4):
@@ -107,6 +109,7 @@ class Advanced(W.QDialog):
                 w.setSingleStep(10 ** -min(2, decimals))
             self.controls[k] = w
             form.addRow(name, w)
+            describe(w, STAGE[k], form.labelForField(w))
 
         form = page(
             "Stage",
@@ -271,6 +274,7 @@ class StageDialog(W.QDialog):
             self.index,
         )
         self.stop.setMaximumWidth(270)
+        describe(self.stop, "Calculate all stages up to and including this one.")
         layout.addLayout(row(self.title, None, caption("RUN THROUGH"), self.stop))
         self.rows = []
         self.advanced = []
@@ -323,7 +327,9 @@ class StageDialog(W.QDialog):
                 0,
                 W.QTableWidgetItem(f"{i + 1:02d}   {ed.site['stages'][i]['name']}"),
             )
-            for col, widget in enumerate(settings.values(), 1):
+            for col, (key, widget) in enumerate(settings.items(), 1):
+                describe(widget, STAGE[key])
+                self.grid.horizontalHeaderItem(col).setToolTip(STAGE[key])
                 self.grid.setCellWidget(i, col, widget)
         layout.addWidget(self.grid, 2)
         hint = W.QLabel(
@@ -357,6 +363,7 @@ class StageDialog(W.QDialog):
             n,
         )
         self.compare.setMinimumHeight(108)
+        self.compare.setToolTip("Select a stage to inspect its saved results and available overlays.")
         self.compare.currentCellChanged.connect(self.review)
         layout.addWidget(self.compare, 2)
         self.text = W.QPlainTextEdit()
@@ -364,6 +371,7 @@ class StageDialog(W.QDialog):
         self.text.setStyleSheet("font-family:monospace;font-size:12px;padding:6px")
         layout.addWidget(self.text, 2)
         self.field = W.QComboBox()
+        describe(self.field, "Choose the calculated field to display on the section for the selected stage.")
         self.field.setMinimumWidth(320)
         self.show_btn = button("View on model", self.view)
         self.show_btn.setObjectName("primary")

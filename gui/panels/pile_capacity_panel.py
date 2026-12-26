@@ -7,6 +7,7 @@ from gui.panels.boring_panel import BoringPanel
 from gui.plots import draw_pile_capacity
 from gui.qt import QtWidgets
 from gui.widgets import Field
+from gui.hover_help import action_button, column_help, describe, input_cell
 from pile_capacity import PileGeotechnicalCapacity
 
 
@@ -39,13 +40,14 @@ class PileCapacityPanel(BoringPanel):
 
     def extra_left_widgets(self):
         self.boring_box = super().extra_left_widgets()[0]
-        self.layers_button = QtWidgets.QPushButton("Enter measured layers…")
+        self.layers_button = action_button("Enter measured layers…")
         self.layers_button.clicked.connect(self._edit_layers)
         self.model_box = QtWidgets.QGroupBox("Full model in ft, psf, pcf and lb")
         layout = QtWidgets.QVBoxLayout(self.model_box)
-        load = QtWidgets.QPushButton("Open pile model or example…")
+        load = action_button("Open pile model or example…")
         load.clicked.connect(self._open)
         self.model = QtWidgets.QPlainTextEdit()
+        describe(self.model, "Paste a complete JSON model with pile properties, soil layers and optional load transfer data.")
         self.model.setPlaceholderText(
             "Open or paste a JSON model. Includes all inputs, soil layers and optional load transfer."
         )
@@ -77,6 +79,22 @@ class PileCapacityPanel(BoringPanel):
         )
         table = QtWidgets.QTableWidget(0, len(self.columns))
         table.setHorizontalHeaderLabels([title for _, title in self.columns])
+        table.setToolTip("Enter soil properties one layer at a time, starting at ground level.")
+        column_help(table, [
+            "Vertical extent of the layer before the next soil begins.",
+            "Choose the strength model for this layer.",
+            "Bulk soil weight per unit volume above water.",
+            "Total soil weight per unit volume when saturated.",
+            "Internal friction angle of this layer.",
+            "Undrained shear strength or cohesion for the selected soil model.",
+            "Fraction of resistance lost during driving, from zero to one.",
+            "Bearing factor multiplying effective stress at the toe.",
+            "SPT count corrected to 60% hammer energy.",
+            "Friction angle used for toe resistance.",
+            "Adhesion factor applied to undrained shear strength.",
+            "Shaft resistance divided by effective vertical stress.",
+            "Bearing factor multiplying cohesive strength at the toe.",
+        ])
         layout.addWidget(table)
 
         def add(data=None):
@@ -86,11 +104,12 @@ class PileCapacityPanel(BoringPanel):
                 if key == "kind":
                     choices = QtWidgets.QComboBox()
                     choices.addItems(["sand", "clay", "mixed", "effective"])
+                    describe(choices, table.horizontalHeaderItem(i).toolTip())
                     choices.setCurrentText((data or {}).get(key, "sand"))
                     table.setCellWidget(row, i, choices)
                 else:
                     table.setItem(
-                        row, i, QtWidgets.QTableWidgetItem(str((data or {}).get(key, "")))
+                        row, i, input_cell(table, i, str((data or {}).get(key, "")))
                     )
 
         for data in self.measured or [{}]:
@@ -103,7 +122,7 @@ class PileCapacityPanel(BoringPanel):
             ("Cancel", dlg.reject),
             ("Use layers", dlg.accept),
         ]:
-            btn = QtWidgets.QPushButton(label)
+            btn = action_button(label)
             btn.clicked.connect(action)
             bar.addWidget(btn)
         while dlg.exec():

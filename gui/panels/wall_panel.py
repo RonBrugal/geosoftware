@@ -38,6 +38,7 @@ class WallPanel(BasePanel):
                 k, unit = factors[f.units]
                 box.setValue(box.value()*(k if us else 1/k))
                 self.form.layout().labelForField(box).setText(f"{f.label} ({unit if us else f.units})")
+                self.form.update_help(f, box)
         self.results.clear()
         self.canvas.clear()
         self.canvas.refresh()

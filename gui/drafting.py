@@ -3,6 +3,7 @@
 from copy import deepcopy
 
 from gui import cad, result_store, site_results, stages
+from gui.hover_help import column_help, describe, input_cell
 from gui.qt import Qt
 from gui.qt import QtWidgets as W
 from gui.site_model import COLORS, at, slope_inputs, soil
@@ -11,6 +12,7 @@ from gui.site_model import COLORS, at, slope_inputs, soil
 class Drafting:
     def build_sequence(self, v, button, row, caption):
         self.stage = W.QComboBox()
+        describe(self.stage, "Choose the construction stage whose geometry, loads and results you want to inspect or edit.")
         self.stage.setMinimumWidth(130)
         self.stage.setSizeAdjustPolicy(
             W.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
@@ -20,8 +22,11 @@ class Drafting:
             "•••", lambda: None, "Rename or delete the current stage"
         )
         menu = W.QMenu(self.stage_menu)
-        menu.addAction("Rename stage…", self.rename_stage)
+        menu.setToolTipsVisible(True)
+        rename = menu.addAction("Rename stage…", self.rename_stage)
+        rename.setToolTip("Change the name of the current construction stage.")
         self.remove_stage = menu.addAction("Delete stage", self.delete_stage)
+        self.remove_stage.setToolTip("Remove the current stage from the construction sequence.")
         self.stage_menu.setMenu(menu)
         self.results = W.QComboBox()
         self.results.setMinimumWidth(128)
@@ -66,12 +71,15 @@ class Drafting:
     def rename_stage(self):
         s = deepcopy(self.site)
         d = s["stages"][cad.stage_index(s)]
-        text, ok = W.QInputDialog.getText(
-            self, "Rename stage", "Construction stage", text=d["name"]
-        )
-        if ok:
-            d["name"] = text.strip()
+        dialog = W.QInputDialog(self)
+        dialog.setWindowTitle("Rename stage")
+        dialog.setLabelText("Construction stage")
+        dialog.setTextValue(d["name"])
+        describe(dialog.findChild(W.QLineEdit), "Name this construction step using up to 48 characters.")
+        if dialog.exec():
+            d["name"] = dialog.textValue().strip()
             self.commit(s)
+        dialog.deleteLater()
 
     def delete_stage(self):
         s = deepcopy(self.site)
@@ -173,17 +181,21 @@ class Drafting:
         v = self.page("Draw")
         v.addWidget(caption("SOIL REGIONS   /   BOUNDARIES"))
         self.entities = W.QComboBox()
+        describe(self.entities, "Select a drawn region or boundary condition to edit its coordinates.")
         self.entities.activated.connect(self.select_entity)
         v.addWidget(self.entities)
         self.region_material = W.QComboBox()
+        describe(self.region_material, "Assign soil properties to the polygon. Later polygons take precedence where they overlap.")
         self.region_material.activated.connect(self.assign_material)
         v.addWidget(self.region_material)
         self.bc_type = W.QComboBox()
+        describe(self.bc_type, "Choose a surface pressure, pond elevation, fixed hydraulic head or recharge rate.")
         for k, (name, _, _) in cad.CONDITIONS.items():
             self.bc_type.addItem(name, k)
         self.bc_type.activated.connect(self.change_bc)
         v.addWidget(self.bc_type)
         self.points = W.QTableWidget(0, 2)
+        describe(self.points, "Edit polygon vertices or the location and magnitude of a surface condition.")
         self.points.horizontalHeader().setSectionResizeMode(
             W.QHeaderView.ResizeMode.Stretch
         )
@@ -206,6 +218,7 @@ class Drafting:
         v.addWidget(self.draw_info)
         v.addWidget(caption("QUICK FLOW   /   STEADY DARCY"))
         self.density = W.QComboBox()
+        describe(self.density, "Choose the mesh density for the quick steady groundwater solution.")
         for n in (30, 60, 120):
             self.density.addItem(f"{n} × {n // 2} min.", n)
         self.density.setCurrentIndex(1)
@@ -353,12 +366,26 @@ class Drafting:
                 rows.append((end, item["end"]))
         else:
             rows = c.draft if region else []
+        column_help(t, [
+            "Horizontal station of this polygon vertex.",
+            "Elevation of this polygon vertex relative to the section datum.",
+        ] if region else [
+            "Quantity defining this surface condition.",
+            "Double-click to edit the quantity in the units shown on the left.",
+        ])
         for i, pair in enumerate(rows):
             t.insertRow(i)
             for j, val in enumerate(pair):
-                cell = W.QTableWidgetItem(
-                    val if isinstance(val, str) else f"{val:.10g}"
-                )
+                cell = input_cell(t, j, val if isinstance(val, str) else f"{val:.10g}")
+                if not region:
+                    cell.setToolTip(pair[0] + "\n" + (
+                        "Horizontal station of this end of the boundary." if i < 2 else {
+                            "load": "Downward pressure at this end. Pressure varies linearly across the span.",
+                            "pond": "Elevation of the external water surface above the section datum.",
+                            "head": "Prescribed total hydraulic head along this span.",
+                            "flux": "Water entering the soil per day. Negative values extract water.",
+                        }[item["kind"]]
+                    ))
                 if not active or (not region and j == 0):
                     cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 t.setItem(i, j, cell)

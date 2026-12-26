@@ -25,7 +25,7 @@ class BasePanel(QtWidgets.QWidget):
         self.window_ref = window  # MainWindow, for shared state (e.g. borings_data)
 
         # ---- left: title + form (scrollable) + Run ----
-        self.form = FormBuilder(self.fields())
+        self.form = FormBuilder(self.fields(), context=type(self).__name__)
 
         form_scroll = QtWidgets.QScrollArea()
         form_scroll.setWidgetResizable(True)
@@ -33,6 +33,7 @@ class BasePanel(QtWidgets.QWidget):
 
         self.run_btn = QtWidgets.QPushButton("Run")
         self.run_btn.setDefault(True)
+        self.run_btn.setToolTip("Calculate results from the current inputs and refresh the plot.")
         self.run_btn.clicked.connect(self.on_run)
 
         title_lbl = QtWidgets.QLabel(self.title)

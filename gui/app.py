@@ -17,11 +17,15 @@ if _PROJECT_ROOT not in sys.path:
 
 from gui.qt import QtWidgets  # noqa: E402
 from gui.main_window import MainWindow  # noqa: E402
+from gui.theme import desktop_palette  # noqa: E402
+from gui.hover_help import HoverStyle  # noqa: E402
 
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    app.setStyle(HoverStyle())
     app.setApplicationName("geo freeware")
+    app.setPalette(desktop_palette())
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

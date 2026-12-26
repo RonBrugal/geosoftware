@@ -70,12 +70,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.editor.results_changed.connect(self.new_results)
         self.nav = QtWidgets.QListWidget()
         self.nav.setObjectName("navigation")
+        self.nav.setToolTip("Choose a calculator or return to the shared site model.")
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.stack = QtWidgets.QStackedWidget()
         self.nav.addItem("Site model")
+        self.nav.item(0).setToolTip("Draw the section and manage soils, structures and stages.")
         self.stack.addWidget(self.editor)
         for label, factory in self.panel_specs:
             self.nav.addItem(label)
+            self.nav.item(self.nav.count() - 1).setToolTip(factory.title)
         self.create_panels()
         self.spt.link_site(self.editor.site)
         self.spt.on_profiles_changed = self.profiles_changed

@@ -8,6 +8,7 @@ state the settlement and liquefaction panels consume.
 """
 from gui.qt import QtWidgets, Qt
 from gui.widgets import FormBuilder, Field
+from gui.hover_help import action_button, column_help, describe, input_cell
 
 from soil_properties import store_n_values, DrainedModulus
 
@@ -34,11 +35,12 @@ class SPTPanel(QtWidgets.QWidget):
         self.site = None
         self.on_profiles_changed = None
         self.boring_combo = QtWidgets.QComboBox()
+        describe(self.boring_combo, "Choose the boring whose samples and corrections you want to inspect.")
         self.boring_combo.currentTextChanged.connect(self._on_boring_changed)
 
-        add_boring = QtWidgets.QPushButton("Add boring")
+        add_boring = action_button("Add boring")
         add_boring.clicked.connect(self._add_boring)
-        self.del_boring = QtWidgets.QPushButton("Remove boring")
+        self.del_boring = action_button("Remove boring")
         self.del_boring.clicked.connect(self._remove_boring)
 
         boring_box = QtWidgets.QGroupBox("Boring")
@@ -69,11 +71,11 @@ class SPTPanel(QtWidgets.QWidget):
         # N60/N160/E recompute automatically on any edit; this button is just a
         # manual refresh.
         self.params.connect_changed(self._auto_build)
-        build = QtWidgets.QPushButton("Rebuild now")
+        build = action_button("Rebuild now")
         build.clicked.connect(self._build)
         auto_hint = QtWidgets.QLabel(
             "Groundwater and weight settings are shared with Liquefaction. Layer weights replace the uniform weight.")
-        auto_hint.setStyleSheet("color: gray; font-size: 11px;")
+        auto_hint.setObjectName("small")
         auto_hint.setWordWrap(True)
 
         left = QtWidgets.QWidget()
@@ -138,19 +140,30 @@ class SPTPanel(QtWidgets.QWidget):
         layout.addWidget(label)
         table = QtWidgets.QTableWidget(0, len(headers))
         table.setHorizontalHeaderLabels(headers)
+        table.setToolTip("Add a row and double-click a cell to enter measurements for this boring.")
+        column_help(table, [
+            "Sample depth below local grade.",
+            "Measured SPT blow count before energy and equipment corrections.",
+            "1 NC sand, 2 saturated sand, 3 OC sand, 4 gravelly sand, 5 clayey sand, 6 silt.",
+            "Percent passing the No. 200 sieve. Leave blank for the soil default.",
+            "Rod length correction at this depth. Leave blank for the default factor.",
+        ] if table.columnCount() == 5 else [
+            "Depth below grade where this layer begins. Start at zero.",
+            "Total soil weight per unit volume below this boundary.",
+        ])
         table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
         table.cellChanged.connect(self._on_cell_changed)
         layout.addWidget(table)
         buttons = QtWidgets.QHBoxLayout()
-        add = QtWidgets.QPushButton("Add row")
+        add = action_button("Add row")
         add.clicked.connect(lambda: self._insert(table, ("", 10, 1) if table is self.table else
                                                  (0 if not table.rowCount() else "", 120)))
-        delete = QtWidgets.QPushButton("Delete selected row")
+        delete = action_button("Delete selected row")
         delete.clicked.connect(lambda: self._delete_row(table))
         buttons.addWidget(add)
         buttons.addWidget(delete)
         layout.addLayout(buttons)
-        self.tabs.addTab(page, title)
+        self.tabs.setTabToolTip(self.tabs.addTab(page, title), hint)
         return table
 
     def _insert(self, table, values):
@@ -159,7 +172,7 @@ class SPTPanel(QtWidgets.QWidget):
         table.insertRow(r)
         for c in range(table.columnCount()):
             val = values[c] if c < len(values) else None
-            table.setItem(r, c, QtWidgets.QTableWidgetItem("" if val is None else str(val)))
+            table.setItem(r, c, input_cell(table, c, "" if val is None else str(val)))
         self._loading = prev
         self._auto_build()
 

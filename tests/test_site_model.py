@@ -123,6 +123,39 @@ def test_main_defaults_to_desktop_with_optional_cli(app, monkeypatch, capsys):
     assert launches == ["gui"] and "Main Menu" in capsys.readouterr().out
 
 
+def test_parameter_contrast_with_dark_system_colors(app, window):
+    from gui.qt import QtGui
+
+    def luminance(color):
+        rgb = color.getRgbF()[:3]
+        linear = [
+            c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb
+        ]
+        return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+    def contrast(foreground, background):
+        low, high = sorted(map(luminance, (foreground, background)))
+        return (high + 0.05) / (low + 0.05)
+
+    original = app.palette()
+    try:
+        app.setPalette(QtGui.QPalette(QtGui.QColor("#181818")))
+        window.nav.setCurrentRow(6)  # Slope stability
+        app.processEvents()
+        form = window.stack.currentWidget().form
+        # Sample the painted form behind the transparent labels.
+        background = form.grab().toImage().pixelColor(3, 3)
+        for key in ("method", "slope_height", "num_slices"):
+            editor = form._editors[key][1]
+            label = form.layout().labelForField(editor)
+            assert contrast(label.palette().windowText().color(), background) >= 7
+            p = editor.palette()
+            assert contrast(p.text().color(), p.base().color()) >= 7
+            assert contrast(p.highlightedText().color(), p.highlight().color()) >= 4.5
+    finally:
+        app.setPalette(original)
+
+
 def test_startup_terrace_without_borings_or_structures(window, tmp_path):
     from gui.site_project import read_project
 
@@ -333,3 +366,38 @@ def test_water_at_grade_and_moving_a_pile(sampled_window, app):
     assert p.form.values()["gwt_depth"] == 0
     results, _ = p.compute(p.form.values())
     assert results[0]["sigma_v_at_D_psf"] == pytest.approx(3 * (125 - 62.4))
+
+
+def test_input_hover_help(window):
+    from gui.hover_help import HoverStyle
+    from gui.qt import QtWidgets as W
+    from gui.stage_dialog import Advanced, StageDialog
+    from gui.widgets import FormBuilder
+
+    stage = StageDialog(window.editor)
+    advanced = Advanced(stage, stage.advanced[0], True)
+    assert 1500 <= HoverStyle().styleHint(W.QStyle.StyleHint.SH_ToolTip_WakeUpDelay) <= 3000
+    for kind in (W.QComboBox, W.QLineEdit, W.QCheckBox, W.QAbstractSpinBox, W.QPlainTextEdit):
+        for field in window.findChildren(kind):
+            if isinstance(field, W.QPlainTextEdit) and field.isReadOnly():
+                continue
+            assert field.toolTip().strip(), (kind, field.objectName())
+    for form in window.findChildren(FormBuilder):
+        for _, box in form._editors.values():
+            assert form.layout().labelForField(box).toolTip() == box.toolTip()
+    advanced.close()
+    stage.close()
+
+
+def test_hover_help_tracks_units_and_new_rows(window):
+    wall = window.stack.widget(5)
+    height = wall.form._editors["height"][1]
+    assert "(m)" in height.toolTip()
+    wall.form.apply_values({"units": "US"})
+    assert "(ft)" in height.toolTip()
+    spt = window.spt
+    spt._add_boring()
+    spt._insert(spt.table, [5, 8, 1])
+    for col in range(spt.table.columnCount()):
+        tip = spt.table.horizontalHeaderItem(col).toolTip()
+        assert tip and spt.table.item(0, col).toolTip() == tip

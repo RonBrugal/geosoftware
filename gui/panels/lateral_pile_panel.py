@@ -1,6 +1,7 @@
 """Lateral pile response, capacity and translating pile groups."""
 from gui.panels.boring_panel import BoringPanel
 from gui.widgets import Field
+from gui.hover_help import action_button, column_help, describe, input_cell
 from gui.plots import draw_lateral_pile
 from gui.qt import QtWidgets as W
 from lateral_pile import LateralPileCapacity, LateralPileGroup
@@ -40,12 +41,26 @@ class ProfileEditor(W.QDialog):
                                "Enter bulk weights and use the water setting on the main form."))
         self.table = W.QTableWidget(0, len(self.columns))
         self.table.setHorizontalHeaderLabels([label for _, label in self.columns])
+        self.table.setToolTip("Enter layers from grade downward. The last layer extends to the pile toe.")
+        column_help(self.table, [
+            "Choose the p–y curve relating pile movement to soil reaction in this layer.",
+            "Vertical thickness of the soil layer.",
+            "Bulk unit weight of soil above water.",
+            "Saturated unit weight below the water table.",
+            "Angle of internal friction for granular soil.",
+            "Undrained shear strength of clay.",
+            "Axial strain at half the peak deviator stress.",
+            "Initial subgrade modulus parameter for sand springs.",
+            "Subgrade modulus for the linear spring model.",
+            "Change in subgrade modulus per unit depth.",
+            "Enter space-separated movement,resistance pairs in ft and lb/ft.",
+        ])
         for j, width in enumerate((168, 77, 66, 75, 58, 68, 66, 66, 86, 108, 161)):
             self.table.setColumnWidth(j, width)
         box.addWidget(self.table)
         bar = W.QHBoxLayout()
         for label, callback in [('Add layer', self.add_row), ('Remove selected', self.remove_row)]:
-            button = W.QPushButton(label)
+            button = action_button(label)
             button.clicked.connect(callback)
             bar.addWidget(button)
         box.addLayout(bar)
@@ -54,14 +69,21 @@ class ProfileEditor(W.QDialog):
         box.addWidget(W.QLabel("Optional inputs below apply to either soil source. Leave unused fields blank."))
         form = W.QFormLayout()
         self.entries = {}
+        descriptions = {
+            "moment_curvature": "Define nonlinear bending with space-separated curvature,moment pairs.",
+            "soil_movement": "Enter depth,lateral movement pairs for imposed ground deformation.",
+            "distributed_load": "Enter depth,load pairs for lateral force per unit pile length.",
+            "rows": "Enter pile count,resistance multiplier pairs for successive group rows.",
+        }
         for key, label in [('moment_curvature', 'Section pairs (curvature 1/ft, moment lb-ft)'),
                            ('soil_movement', 'Ground movement (depth from head ft, movement ft)'),
                            ('distributed_load', 'Distributed load (depth from head ft, lb/ft)'),
                            ('rows', 'Group rows (pile count, p-multiplier)')]:
             self.entries[key] = W.QLineEdit()
             form.addRow(label, self.entries[key])
+            describe(self.entries[key], descriptions[key], form.labelForField(self.entries[key]))
         box.addLayout(form)
-        done = W.QPushButton("Done")
+        done = action_button("Done")
         done.clicked.connect(self.accept)
         box.addWidget(done)
         self.add_row()
@@ -72,9 +94,10 @@ class ProfileEditor(W.QDialog):
         model = W.QComboBox()
         for key, name in MODEL_LABELS.items():
             model.addItem(name, key)
+        describe(model, self.table.horizontalHeaderItem(0).toolTip())
         self.table.setCellWidget(i, 0, model)
         for j, val in enumerate(('40', '120', '', '32', '', '0.01', '', '', '', ''), 1):
-            self.table.setItem(i, j, W.QTableWidgetItem(val))
+            self.table.setItem(i, j, input_cell(self.table, j, val))
 
     def remove_row(self):
         i = self.table.currentRow()
@@ -104,7 +127,7 @@ class LateralPilePanel(BoringPanel):
 
     def extra_left_widgets(self):
         self.editor = ProfileEditor(self)
-        button = W.QPushButton("Edit layers, section and group…")
+        button = action_button("Edit layers, section and group…")
         button.clicked.connect(self.editor.exec)
         widgets = super().extra_left_widgets()
         def update():

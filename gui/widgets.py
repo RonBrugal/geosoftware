@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence, Tuple
 
 from gui.qt import QtWidgets, Qt
+from gui.descriptions import CALCULATOR
+from gui.hover_help import describe
 
 
 @dataclass
@@ -36,9 +38,10 @@ class Field:
 class FormBuilder(QtWidgets.QWidget):
     """Builds editors from Field specs; `values()` returns {key: value}."""
 
-    def __init__(self, fields, parent=None):
+    def __init__(self, fields, parent=None, *, context=""):
         super().__init__(parent)
         self._fields = list(fields)
+        self._context = context
         self._editors = {}
 
         form = QtWidgets.QFormLayout(self)
@@ -51,6 +54,13 @@ class FormBuilder(QtWidgets.QWidget):
             self._editors[f.key] = (f, editor)
             label = f.label if not f.units else f"{f.label} ({f.units})"
             form.addRow(label, editor)
+            self.update_help(f, editor)
+
+    def update_help(self, field, editor):
+        key = f"{self._context}.{field.key}"
+        text = CALCULATOR.get(key) or CALCULATOR.get(field.key)
+        if text:
+            describe(editor, text, self.layout().labelForField(editor))
 
     def _make_editor(self, f):
         if f.kind == "choice":

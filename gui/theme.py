@@ -1,9 +1,29 @@
-"""Palette scoped to the project window."""
+"""Light surface colors for the desktop and its parameter editors."""
+
+from gui.qt import QtGui
+
+
+def desktop_palette():
+    # Native controls and plot toolbar icons pick their colors before the
+    # main window's stylesheet is applied, even on a dark system desktop.
+    palette = QtGui.QPalette(QtGui.QColor("#eff4f6"))
+    role = QtGui.QPalette.ColorRole
+    palette.setColor(role.ToolTipBase, QtGui.QColor("#152f3e"))
+    palette.setColor(role.ToolTipText, QtGui.QColor("white"))
+    palette.setColor(role.Highlight, QtGui.QColor("#006b61"))
+    palette.setColor(role.HighlightedText, QtGui.QColor("white"))
+    palette.setColor(role.PlaceholderText, QtGui.QColor("#52616c"))
+    return palette
+
 
 STYLE = """
-QMainWindow, QWidget#workspace {background:#eff4f6; color:#19394a}
-QWidget {font-size:13px; color:#1c3847}
+QMainWindow, QWidget#workspace, QDialog {background:#eff4f6}
+QWidget {font-size:13px; color:#17212b; selection-background-color:#006b61; selection-color:white}
 QLabel {background:transparent}
+QScrollArea, QScrollArea > QWidget, FormBuilder {background-color:white}
+QComboBox QAbstractItemView, QMenu {background:white; color:#17212b}
+QMenu::item:selected {background:#006b61; color:white}
+QHeaderView::section, QTableCornerButton::section {background:#e2edf0;color:#17212b;border:1px solid #c9d8df;padding:3px}
 QFrame#sidebar {background:#122f40; border:none}
 QLabel#brand {font-size:19px;font-weight:700;color:white;padding:6px}
 QLabel#sideTitle {font-size:10px;font-weight:700;color:#8eb1bf;letter-spacing:1px;padding:8px}
@@ -21,10 +41,10 @@ QWidget#siteEditor QScrollArea, QWidget#siteEditor QScrollArea QWidget,
 QWidget#siteEditor QTabWidget QWidget {background-color:white}
 QPushButton {border:1px solid #c9d8df;background:white;border-radius:5px;padding:6px 10px;font-weight:500}
 QPushButton:hover {background:#e5f5f2;border-color:#479b96}
-QPushButton:disabled {color:#9caeba;background:#f5f8fa}
 QPushButton#primary,QPushButton:checked {background:#00796e;color:white;border:1px solid #00796e;font-weight:600}
 QPushButton#primary:hover,QPushButton:checked:hover {background:#00645e}
-QSpinBox,QDoubleSpinBox,QLineEdit,QComboBox {background:white;border:1px solid #c9d8df;padding:5px 4px;border-radius:4px;selection-background-color:#16786d}
+QPushButton:disabled,QPushButton#primary:disabled {color:#536572;background:#edf1f3;border:1px solid #c9d8df}
+QSpinBox,QDoubleSpinBox,QLineEdit,QComboBox {background:white;border:1px solid #7c909c;padding:5px 4px;border-radius:4px}
 QSpinBox:focus,QDoubleSpinBox:focus,QLineEdit:focus,QComboBox:focus {border:1px solid #00877e}
 QLineEdit#siteName {background:transparent;border:1px solid transparent;font-size:19px;font-weight:bold}
 QLineEdit#siteName:hover,QLineEdit#siteName:focus {border:1px solid #c1d4db;background:white}

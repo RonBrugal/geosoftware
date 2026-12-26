@@ -5,6 +5,7 @@ import json
 from gui.panels.base_panel import BasePanel
 from gui.plots import draw_slope
 from gui.qt import QtWidgets
+from gui.hover_help import action_button
 from gui.widgets import Field
 from slope_analysis import noncircular_multimodal
 from slope_seepage import solve_section
@@ -34,7 +35,7 @@ class SlopePanel(BasePanel):
 
     def extra_left_widgets(self):
         self.advanced = {}
-        button = QtWidgets.QPushButton("Profile, layers, loads and slip paths…")
+        button = action_button("Profile, layers, loads and slip paths…")
 
         self.advanced_button = button
 
@@ -53,6 +54,7 @@ class SlopePanel(BasePanel):
                 )
             )
             box = QtWidgets.QPlainTextEdit(json.dumps(self.advanced, indent=2))
+            box.setToolTip("Edit slope geometry, soil layers, water and loads as JSON. Enter {} to clear advanced inputs.")
             layout.addWidget(box)
             buttons = QtWidgets.QDialogButtonBox(
                 QtWidgets.QDialogButtonBox.StandardButton.Ok

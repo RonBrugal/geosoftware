@@ -3,6 +3,8 @@
 from copy import deepcopy
 
 from gui import cad
+from gui.descriptions import OBJECT, SOIL as SOIL_HELP
+from gui.hover_help import action_button, column_help, describe, input_cell
 from gui.drafting import Drafting
 from gui.qt import Qt, Signal
 from gui.qt import QtGui as G
@@ -21,9 +23,8 @@ from gui.site_model import (
 
 
 def button(title, callback, tip=""):
-    b = W.QPushButton(title)
+    b = action_button(title, tip)
     b.clicked.connect(callback)
-    b.setToolTip(tip)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
 
@@ -72,9 +73,11 @@ class SiteEditor(Drafting, W.QWidget):
         self.undo = button("Undo", lambda: self.history(False), "Undo section edit")
         self.redo = button("Redo", lambda: self.history(True), "Redo section edit")
         self.snap = W.QCheckBox("Snap 1 ft")
+        describe(self.snap, "Round drawing and dragging coordinates to the nearest foot.")
         self.snap.setChecked(True)
         self.snap.toggled.connect(lambda checked: setattr(c, "snap", checked))
         self.show_objects = W.QCheckBox("Show objects")
+        describe(self.show_objects, "Show or hide structures, loads and borings without changing the analysis.")
         self.show_objects.setChecked(True)
         self.show_objects.toggled.connect(self.toggle_objects)
         v.addLayout(
@@ -211,7 +214,13 @@ class SiteEditor(Drafting, W.QWidget):
 
     def page(self, name):
         page = W.QWidget()
-        self.tabs.addTab(page, name)
+        index = self.tabs.addTab(page, name)
+        self.tabs.setTabToolTip(index, {
+            "Soils": "Set material properties for the soil layers.",
+            "Geometry": "Edit station positions, layer elevations and groundwater levels.",
+            "Objects": "Select and configure structures and loads.",
+            "Draw": "Draw soil regions and assign boundary conditions.",
+        }[name])
         v = W.QVBoxLayout(page)
         v.setContentsMargins(10, 12, 10, 10)
         v.setSpacing(9)
@@ -225,6 +234,7 @@ class SiteEditor(Drafting, W.QWidget):
         form = W.QFormLayout(inner)
         form.setContentsMargins(0, 2, 2, 4)
         form.setVerticalSpacing(7)
+        form.setRowWrapPolicy(W.QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setFieldGrowthPolicy(W.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         editors = {}
         for k, label, lo, hi in keys:
@@ -263,6 +273,11 @@ class SiteEditor(Drafting, W.QWidget):
             box.setAlignment(Qt.AlignmentFlag.AlignRight)
             box.valueChanged.connect(lambda value, k=k: callback(k, value))
             form.addRow(label, box)
+            if keys is SOIL:
+                text = SOIL_HELP[k]
+            else:
+                text = OBJECT.get(f"{cad.kind(self.item)}.{k}") or OBJECT[k]
+            describe(box, text, form.labelForField(box))
             editors[k] = box
         area.setWidget(inner)
         v.addWidget(area, 1)
@@ -272,6 +287,7 @@ class SiteEditor(Drafting, W.QWidget):
         v = self.page("Soils")
         v.addWidget(caption("BANDS   /   REGION MATERIALS"))
         self.list = W.QListWidget()
+        describe(self.list, "Select a soil band or region material to edit its properties.")
         self.list.setObjectName("materials")
         self.list.setFixedHeight(124)
         self.list.currentRowChanged.connect(self.choose_layer)
@@ -289,9 +305,11 @@ class SiteEditor(Drafting, W.QWidget):
         )
         v.addWidget(caption("SELECTED MATERIAL"))
         self.name = W.QLineEdit()
+        describe(self.name, "Name this soil material in the section and material list.")
         self.name.setMaxLength(60)
         self.name.editingFinished.connect(self.rename)
         self.kind = W.QComboBox()
+        describe(self.kind, "Choose sand or clay to set the soil classification for analysis.")
         self.kind.addItems(["Sand", "Clay"])
         self.kind.activated.connect(
             lambda i: self.edit_layer("kind", ("sand", "clay")[i])
@@ -308,6 +326,7 @@ class SiteEditor(Drafting, W.QWidget):
             self.swatches.append(b)
         v.addLayout(row(*self.swatches, None))
         self.law = W.QComboBox()
+        describe(self.law, "Choose the stress–strain law used when the stage soil setting is Per material.")
         for label, key in cad.LAWS:
             self.law.addItem(label, key)
         self.law.activated.connect(
@@ -326,10 +345,16 @@ class SiteEditor(Drafting, W.QWidget):
         v = self.page("Geometry")
         v.addWidget(caption("BOUNDARY"))
         self.boundary = W.QComboBox()
+        describe(self.boundary, "Choose ground, groundwater or a layer bottom to edit its elevations.")
         self.boundary.activated.connect(self.boundary_changed)
         v.addWidget(self.boundary)
         self.table = W.QTableWidget(0, 2)
         self.table.setHorizontalHeaderLabels(["Station (ft)", "Elev. (ft)"])
+        column_help(self.table, [
+            "Horizontal coordinate shared by all boundaries at this station.",
+            "Vertical coordinate of the selected boundary relative to the section datum.",
+        ])
+        self.table.setToolTip("Double-click a station or elevation to edit the selected profile.")
         self.table.horizontalHeader().setSectionResizeMode(
             W.QHeaderView.ResizeMode.Stretch
         )
@@ -352,11 +377,13 @@ class SiteEditor(Drafting, W.QWidget):
         v = self.page("Objects")
         v.addWidget(caption("SECTION OBJECT"))
         self.object_box = W.QComboBox()
+        describe(self.object_box, "Select an object to edit its geometry, properties and inclusion in this stage.")
         self.object_box.activated.connect(
             lambda i: self.select_object(self.object_box.itemData(i))
         )
         v.addWidget(self.object_box)
         self.enabled = W.QCheckBox("Include in site")
+        describe(self.enabled, "Include this object in the current stage and applicable analyses.")
         self.enabled.clicked.connect(self.enable_object)
         v.addWidget(self.enabled)
         self.duplicate_btn = button(
@@ -554,6 +581,7 @@ class SiteEditor(Drafting, W.QWidget):
             icon.fill(G.QColor(COLORS[lay["color"]]))
             prefix = f"{i + 1:02d}" if i < len(s["layers"]) else "◆"
             item = W.QListWidgetItem(G.QIcon(icon), f"{prefix}   {lay['name']}")
+            item.setToolTip(self.list.toolTip())
             self.list.addItem(item)
             if i < len(s["layers"]):
                 names.append(f"{i + 1} · {lay['name']} base")
@@ -584,7 +612,7 @@ class SiteEditor(Drafting, W.QWidget):
         self.table.setRowCount(len(s["x"]))
         for i, (x, z) in enumerate(zip(s["x"], lines(s)[j])):
             for col, value in enumerate([x, z]):
-                self.table.setItem(i, col, W.QTableWidgetItem(f"{value:.10g}"))
+                self.table.setItem(i, col, input_cell(self.table, col, f"{value:.10g}"))
         self.table.setCurrentCell(c.station, 1)
         self.table.blockSignals(False)
         self.show_object()

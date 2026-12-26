@@ -27,6 +27,7 @@ def test_columns_keep_total_and_effective_stress_separate():
     assert col.weights == [(0, 115), (10, 125), (14, 120), (29, 132)]
     assert col.column.stresses(15) == pytest.approx((1770, 1458))
     assert col.material(14)["kind"] == "clay"
+    s["enabled"]["footing"] = True
     s["footing"]["x"] = 45
     s["footing"]["depth"] = 15
     a = analysis_inputs(s, "SettlementPanel")[0]
@@ -68,7 +69,7 @@ def test_slope_reverses_direction_and_translates_all_coordinates():
 
 def test_piles_use_local_water_and_separate_strengths():
     s = initial_site()
-    s["enabled"]["pile"] = True
+    s["enabled"].update(pile=True, wall=True)
     a, axial, _ = analysis_inputs(s, "PileCapacityPanel")
     b, lateral, _ = analysis_inputs(s, "LateralPilePanel")
     assert a["gwt_depth"] == b["gwt_depth"] == pytest.approx(9.4)
@@ -122,21 +123,23 @@ def test_main_defaults_to_desktop_with_optional_cli(app, monkeypatch, capsys):
     assert launches == ["gui"] and "Main Menu" in capsys.readouterr().out
 
 
-def test_startup_terrace_without_borings_pile_or_bond(window, tmp_path):
+def test_startup_terrace_without_borings_or_structures(window, tmp_path):
     from gui.site_project import read_project
 
     w = window
     site = w.editor.site
-    assert {k for k, on in site["enabled"].items() if on} == {"wall", "footing", "strip"}
+    assert {k for k, on in site["enabled"].items() if on} == {"strip"}
+    assert site["strip"]["q"] == 350
     assert not site["borings"] and not w.borings_data and not w.spt._raw
     assert not w.spt.tabs.isEnabled()
-    for panel in ("PileCapacityPanel", "TiebackPanel"):
+    for panel in ("BearingPanel", "WallPanel", "PileCapacityPanel", "TiebackPanel"):
         with pytest.raises(ValueError, match="Enable"):
             analysis_inputs(site, panel)
 
     path = tmp_path / "empty.geo.json"
     w.save_to(path)
     empty = read_project(path)
+    assert empty["site"]["enabled"] == site["enabled"]
     assert empty["samples"] == empty["site"]["borings"] == {}
     w.spt._add_boring()
     w.spt._insert(w.spt.table, [5, 10, 1])
@@ -154,6 +157,8 @@ def test_startup_terrace_without_borings_pile_or_bond(window, tmp_path):
 
 @pytest.fixture
 def sampled_window(window):
+    window.editor.select_object("footing")
+    window.editor.enabled.click()
     spt = window.spt
     spt._add_boring()
     for row in [(5, 8, 1), (10, 12, 1), (15, 18, 1), (20, 25, 4), (25, 30, 4)]:
@@ -217,13 +222,14 @@ def test_canvas_drag_undo_table_and_invalid_edit(window, app):
     assert "water table" in ed.hint.text()
     ed.table.item(2, 1).setText("20")
     assert ed.site["water"][2] == 20
-    ed.select_object("wall")
-    ed.enabled.click()
-    assert not ed.site["enabled"]["anchor"]
     ed.select_object("anchor")
     ed.enabled.click()
     assert ed.site["enabled"]["wall"]
+    ed.select_object("wall")
+    ed.enabled.click()
+    assert not ed.site["enabled"]["anchor"]
     ed.select_object("footing")
+    ed.enabled.click()
     ed.object_boxes["width"].setValue(10)
     assert ed.site["footing"]["width"] == 10
 

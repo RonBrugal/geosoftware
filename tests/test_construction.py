@@ -169,6 +169,8 @@ def test_archived_fields_overlays_and_invalidation(tmp_path):
     try:
         ed = w.editor
         ed.new_stage()
+        ed.select_object("footing")
+        ed.enabled.click()
         ed.edit_object("q", 4000)
         w.nav.setCurrentRow(2)
         w.stack.currentWidget().on_run()

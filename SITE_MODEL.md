@@ -7,7 +7,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-In PyCharm, run `main.py` to open the desktop GUI. The example terrace starts with a wall, footing and surface load. Use **Subsurface (SPT) → Add boring** to enter field data. To include a pile or a wall tieback, select **Pile** or **Anchor** under **Objects** and check **Include in site**.
+In PyCharm, run `main.py` to open the desktop GUI. The example terrace starts with three soil layers, a water table and a 350 psf surface load. Use **Subsurface (SPT) → Add boring** to enter field data. To add a structure, select **Footing**, **Wall**, **Pile** or **Anchor** under **Objects** and check **Include in site**.
 
 Use **New** for a flat template with one soil, one empty boring and no enabled structures. The supplied numerical values are examples throughout the program. Replace them with project data and review every calculation independently.
 

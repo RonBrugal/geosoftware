@@ -93,7 +93,7 @@ def test_transformed_region_load_pond_and_slices():
 
 def test_instance_targets_and_anchored_wall():
     s = initial_site()
-    s["enabled"]["anchor"] = True
+    s["enabled"].update(wall=True, anchor=True)
     for k in ("wall", "footing", "pile"):
         key = cad.duplicate(s, k)
         assert cad.target(s, k) == key

@@ -245,7 +245,7 @@ def soil(name, kind, bottom, color, gamma=115, sat=125, phi=32, c=0, E=350):
 def initial_site(example=True):
     site = {
         **cad.defaults(),
-        "enabled": {k: example and k in ("footing", "wall", "strip") for k in OBJECTS},
+        "enabled": {k: example and k == "strip" for k in OBJECTS},
         "name": "Terrace study" if example else "Untitled site",
         "x": [0, 25, 45, 65, 90, 120],
         "ground": [22, 22, 32, 42, 42, 42],

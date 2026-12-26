@@ -3,9 +3,9 @@
   "units": "ft-pcf-psf",
   "site": {
     "enabled": {
-      "footing": true,
+      "footing": false,
       "pile": false,
-      "wall": true,
+      "wall": false,
       "anchor": false,
       "strip": true
     },

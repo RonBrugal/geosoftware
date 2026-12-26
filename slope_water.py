@@ -252,7 +252,8 @@ def rapid_drawdown(
     ):
         raise ValueError("Specify pool levels only for drawdown")
     if method != "b_bar" and any(
-        "power" in l or "directional" in l for l in model.layers
+        any(k in l for k in ("power", "directional", "hoek_brown", "joints"))
+        for l in model.layers
     ):
         raise ValueError("R-envelope stages require Mohr-Coulomb materials")
     if model.supports:
@@ -403,6 +404,7 @@ def search_drawdown(
     iterations=16,
     crack_depths=(),
     allow_tension=False,
+    starts=1,
     **parameters,
 ):
     """Search each stage independently while retaining full same-circle histories.
@@ -421,6 +423,8 @@ def search_drawdown(
         and method in ("three_stage", "two_stage", "b_bar")
         and isinstance(iterations, int)
         and iterations >= 0
+        and isinstance(starts, int)
+        and starts >= 1
     ):
         raise ValueError("Invalid drawdown search")
     names = ["initial", "second"]
@@ -441,6 +445,7 @@ def search_drawdown(
     best = {}
     rejected = Counter()
     scores = {}
+    excluded = None
     trial_count = 0
     valid = 0
     limits = options.get("max_depth_below_toe")
@@ -448,7 +453,7 @@ def search_drawdown(
         limits = model.H
 
     def evaluate(v, depth):
-        nonlocal trial_count, valid
+        nonlocal trial_count, valid, excluded
         x, y, r = map(float, v)
         entry = options.get("entry_range")
         if entry and entry[0] == entry[1]:
@@ -510,6 +515,19 @@ def search_drawdown(
                 )
             ):
                 rejected[name + " stress"] += 1
+                terminal = history.get(names[-1])
+                if (
+                    terminal
+                    and model._valid(terminal)
+                    and (excluded is None or terminal["FS"] < excluded["FS"])
+                ):
+                    excluded = {
+                        "circle": (x, y, r),
+                        "crack_depth": depth,
+                        "stage": name,
+                        "FS": terminal["FS"],
+                        "warnings": history.get("warnings", []),
+                    }
                 return values
             values[name] = stage["FS"]
             if name not in best or values[name] < best[name]["FS"]:
@@ -541,15 +559,34 @@ def search_drawdown(
     for name in names:
         if name not in best or not iterations:
             continue
-        origin = np.array(best[name]["circle"])
-        d = best[name]["crack_depth"]
+        origins = []
+        for key in sorted(
+            (k for k, v in scores.items() if name in v), key=lambda k: scores[k][name]
+        ):
+            if all(
+                key[3] != other[3] or math.dist(key[:3], other[:3]) > 0.1 * model.H
+                for other in origins
+            ):
+                origins.append(key)
+                if len(origins) == starts:
+                    break
+        for key in origins:
+            origin = np.array(key[:3])
+            d = key[3]
+            reached = [scores[key][name]]
 
-        def objective(step, origin=origin, d=d, name=name):
-            return evaluate(origin + model.H * step, d).get(name, 1e9)
+            def objective(step, origin=origin, d=d, name=name, reached=reached):
+                value = evaluate(origin + model.H * step, d).get(name, 1e9)
+                reached[0] = min(reached[0], value)
+                return value
 
-        converged = _pattern_minimum(objective, 3, iterations, step=0.05)
-        if converged and best[name]["crack_depth"] == d:
-            optimized[name] = best[name]["circle"]
+            converged = _pattern_minimum(objective, 3, iterations, step=0.05)
+            if (
+                converged
+                and best[name]["crack_depth"] == d
+                and reached[0] == best[name]["FS"]
+            ):
+                optimized[name] = best[name]["circle"]
     for name, record in best.items():
         record["refinement_converged"] = optimized.get(name) == record["circle"]
     last = best.get(names[-1])
@@ -560,6 +597,11 @@ def search_drawdown(
     if any("stress" in reason for reason in rejected):
         warnings.append(
             "Stress screening excluded mechanisms. Review tension, cracks and strength assumptions."
+        )
+    lower = bool(excluded and (not last or excluded["FS"] < last["FS"]))
+    if lower:
+        warnings.append(
+            f"Lower terminal FS {excluded['FS']:.4g} excluded at {excluded['stage']} stage. Check stress path and trial bounds."
         )
     if last:
         if any(
@@ -575,6 +617,8 @@ def search_drawdown(
     if last and iterations and not last["refinement_converged"]:
         warnings.append("Final surface refinement unconfirmed")
     return {
+        "lowest_excluded": excluded,
+        "requires_review": bool(warnings or not last),
         "critical_by_stage": best,
         "stages": history,
         "FS": last["FS"] if last else None,

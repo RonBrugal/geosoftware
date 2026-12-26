@@ -20,10 +20,14 @@ from soil_regions import intervals, validate_polygon
 
 __all__ = [
     "BishopSimplifiedMethod",
+    "CorpsOneMethod",
+    "CorpsTwoMethod",
     "JanbuSimplifiedMethod",
+    "LoweKarafiathMethod",
     "ModifiedSwedishMethod",
     "MorgensternPriceMethod",
     "OrdinaryMethodOfSlices",
+    "SarmaMethod",
     "SpencerMethod",
 ]
 
@@ -72,6 +76,7 @@ class OrdinaryMethodOfSlices:
         water_line=None,
         inclined_water=False,
         pressure_points=None,
+        pressure_extrapolation="warn",
         pressure_interpolation="thin_plate",
         surcharges=(),
         kh=0.0,
@@ -105,6 +110,10 @@ class OrdinaryMethodOfSlices:
                 "Inclination correction needs an explicit water line without ru"
             )
         self.inclined_water = inclined_water
+        if pressure_extrapolation not in ("warn", "reject"):
+            raise ValueError("Use warn or reject for pressure extrapolation")
+        self.pressure_extrapolation = pressure_extrapolation
+        self.pressure_domain = None
         self.pressure_field = None
         if pressure_points is not None:
             if ru is not None or self.water_line or gwt_depth is not None:
@@ -121,6 +130,9 @@ class OrdinaryMethodOfSlices:
                 # Do not silently substitute a pressure outside the convex hull.
                 self.pressure_field = LinearNDInterpolator(data[:, :2], data[:, 2])
             elif pressure_interpolation == "thin_plate":
+                from scipy.spatial import Delaunay
+
+                self.pressure_domain = Delaunay(data[:, :2])
                 self.pressure_field = RBFInterpolator(
                     data[:, :2], data[:, 2], kernel="thin_plate_spline"
                 )
@@ -419,7 +431,21 @@ class OrdinaryMethodOfSlices:
                 mechanics.reservoir(self, slices[-1], a, b)
             mechanics.strength_at(soil, slices[-1])
         if self.pressure_field is not None:
-            pressures = self.pressure_field([(s["x_mid"], s["base_y"]) for s in slices])
+            points = [(s["x_mid"], s["base_y"]) for s in slices]
+            if self.pressure_domain is not None:
+                outside = int(
+                    np.count_nonzero(self.pressure_domain.find_simplex(points) < 0)
+                )
+                if outside:
+                    if self.pressure_extrapolation == "reject":
+                        return dict(
+                            r,
+                            FS=None,
+                            converged=False,
+                            note="Slip base outside pressure grid",
+                        )
+                    r["extrapolated_slices"] = outside
+            pressures = self.pressure_field(points)
             if not np.isfinite(pressures).all():
                 return dict(
                     r, FS=None, converged=False, note="Slip base outside pressure grid"
@@ -441,13 +467,61 @@ class OrdinaryMethodOfSlices:
         )
         if self.supports:
             mechanics.apply_supports(self, base, r)
+        if self.mode == "sarma":
+            for s in slices[:-1]:
+                x = s["right"]
+                h = self.surface_y(x) - base(x)
+                soil = self._layer_at(base(x) + h / 2, x)
+                if any(
+                    k in soil
+                    for k in (
+                        "directional",
+                        "power",
+                        "hoek_brown",
+                        "joints",
+                        "c_gradient",
+                    )
+                ):
+                    raise ValueError(
+                        "Sarma face requires constant Mohr-Coulomb parameters"
+                    )
+                if self.pressure_field is not None or self.ru is not None:
+                    raise ValueError(
+                        "Sarma face pressure requires a water line or dry model"
+                    )
+                level = self._water_elev(x)
+                wet = max(0.0, level - base(x))
+                s["side"] = {
+                    "angle": 0.0,
+                    "length": h,
+                    "c": soil["c"],
+                    "phi": soil["phi"],
+                    "U": self.gamma_w * (wet**2 - max(0.0, wet - h) ** 2) / 2,
+                }
         solved = solve(self, r)
         return self._review(solved)
 
     def _review(self, solved):
         slices = solved["slices"]
         warnings = solved["warnings"] = []
+        if solved.get("extrapolated_slices"):
+            warnings.append(
+                f"Pressure extrapolated on {solved['extrapolated_slices']} slices"
+            )
+        if self.mode == "ordinary":
+            solved["ordinary_pressure"] = self.ordinary_pressure
+            if (
+                solved.get("FS")
+                and abs(solved["FS_other_pressure"] / solved["FS"] - 1) > 0.05
+            ):
+                warnings.append(
+                    "Ordinary FS changes over 5% with the other pore-force convention. Repeat the search under both conventions."
+                )
         if solved.get("converged"):
+            if self.mode == "sarma" and any(
+                s["side_effective"] < -1e-7 for s in slices
+            ):
+                warnings.append("Tensile interslice force")
             if any(s["N_eff"] < 0 for s in slices):
                 warnings.append(
                     "Tensile effective normal. Review cracking and pore pressures."
@@ -997,3 +1071,23 @@ class MorgensternPriceMethod(OrdinaryMethodOfSlices):
 class ModifiedSwedishMethod(OrdinaryMethodOfSlices):
     mode = "swedish"
     METHOD_TITLE = "Modified Swedish"
+
+
+class CorpsOneMethod(OrdinaryMethodOfSlices):
+    mode = "corps1"
+    METHOD_TITLE = "Corps #1"
+
+
+class CorpsTwoMethod(OrdinaryMethodOfSlices):
+    mode = "corps2"
+    METHOD_TITLE = "Corps #2"
+
+
+class LoweKarafiathMethod(OrdinaryMethodOfSlices):
+    mode = "lowe"
+    METHOD_TITLE = "Lowe–Karafiath"
+
+
+class SarmaMethod(OrdinaryMethodOfSlices):
+    mode = "sarma"
+    METHOD_TITLE = "Sarma vertical"

@@ -9,6 +9,21 @@ from scipy.optimize import brentq
 
 
 def validate_strength(d):
+    if "hoek_brown" in d:
+        hoek_brown(0, **d["hoek_brown"])
+        if any(k in d for k in ("power", "directional", "phi_b", "c_gradient")):
+            raise ValueError("Hoek-Brown replaces the intact strength envelope")
+    if "joints" in d:
+        for dip, band, c, phi in d["joints"]:
+            if not (
+                -90 <= dip <= 90
+                and 0 < band <= 90
+                and 0 <= c < math.inf
+                and 0 <= phi < 90
+            ):
+                raise ValueError("Invalid weak plane dip, band, cohesion or friction")
+        if "phi_b" in d:
+            raise ValueError("Joint suction strength is unsupported")
     if not 0 <= d.get("phi_b", 0) < 90 or ("power" in d and "phi_b" in d):
         raise ValueError("Suction angle requires Mohr-Coulomb and 0 <= phi_b < 90")
     if "directional_interpolation" in d and (
@@ -72,11 +87,31 @@ def strength_at(d, s):
             s["phi_base"] = float(np.interp(angle, ang, p))
     if "power" in d:
         s["power"] = d["power"]
+    if "hoek_brown" in d or "joints" in d:
+        planes = [
+            (c, math.tan(math.radians(phi)))
+            for dip, band, c, phi in d.get("joints", [])
+            if abs((s["alpha_deg"] - dip + 90) % 180 - 90) <= band
+        ]
+        if planes or "hoek_brown" in d:
+            s["envelope"] = (d.get("hoek_brown"), planes, s.get("power"))
+            s["power"] = None  # nonlinear branch of the equilibrium solve
 
 
 def power_strength(s, n):
-    a, b, c, shift = s["power"]
     length = s["base_length"]
+    if "envelope" in s:
+        hb, planes, power = s["envelope"]
+        sigma = max(0.0, n / length)
+        if hb is not None:
+            tau = hoek_brown(sigma, **hb)
+        elif power:
+            a, b, c, shift = power
+            tau = c + a * (shift + sigma) ** b
+        else:
+            tau = s["c_base"] + sigma * math.tan(math.radians(s["phi_base"]))
+        return length * min([tau] + [c + sigma * t for c, t in planes])
+    a, b, c, shift = s["power"]
     return length * (c + a * (shift + max(0.0, n / length)) ** b)
 
 
@@ -84,7 +119,8 @@ def power_normal(s, A, B, F, rhs):
     """Solve A*N' + B*strength(N')/F = rhs on the positive-stiffness branch."""
     if A <= 1.0e-7:
         raise ArithmeticError
-    a, b, _, shift = s["power"]
+    if "envelope" not in s:
+        a, b, _, shift = s["power"]
 
     def residual(n):
         return A * n + B * power_strength(s, n) / F - rhs
@@ -92,7 +128,7 @@ def power_normal(s, A, B, F, rhs):
     if residual(0) >= 0:
         return -residual(0) / A
     lo = 0.0
-    if B < 0:
+    if B < 0 and "envelope" not in s:
         if b == 1:
             if A + B * a / F <= 1e-7:
                 raise ArithmeticError
@@ -202,6 +238,34 @@ def wall_thrust(profile, height, depth):
 
 
 def validate_support(d):
+    if "py_interaction" in d:
+        args = d["py_interaction"]
+        if (
+            d.get("angle") != 90
+            or d.get("force_angle", 0) != 0
+            or any(key in d for key in ("wall_pressure", "helix", "centroid"))
+        ):
+            raise ValueError(
+                "Use vertical p-y piles with horizontal shear at the slip plane"
+            )
+        if (
+            not 0 < args["movement"] < math.inf
+            or not 0 < args["moment_limit"] < math.inf
+            or not 0 < args["shear_limit"] < math.inf
+        ):
+            raise ValueError("Expected positive movement and section limits")
+    if "ito_diameter" in d:
+        if d.get("angle") != 90 or "wall_pressure" in d or "helix" in d:
+            raise ValueError("Use a vertical pile for Ito-Matsui")
+        ito_matsui(d.get("spacing", 0), d["ito_diameter"], 0.0, 0.0, 0.0)
+    if "series_stiffness" in d and (
+        "stiffness" in d
+        or not d["series_stiffness"]
+        or not all(0 < v < math.inf for v in d["series_stiffness"])
+    ):
+        raise ValueError(
+            "Supply positive series stiffnesses without a separate stiffness"
+        )
     if "helix" in d:
         helical_limits(0.0, **d["helix"])
         if d["helix"]["plates"][-1] > d["length"]:
@@ -243,7 +307,7 @@ def validate_support(d):
         raise ValueError("Invalid support force direction")
     if "moment" in d and not 0 < d.get("lever", 0) < math.inf:
         raise ValueError("Invalid moment arm")
-    if ("displacement" in d) != ("stiffness" in d):
+    if ("displacement" in d) != ("stiffness" in d or "series_stiffness" in d):
         raise ValueError("Specify displacement and stiffness together")
 
 
@@ -352,11 +416,25 @@ def mobilize(model, d, base, r):
         limits["bending"] = d["moment"] / d["lever"]
     if "stiffness" in d:
         limits["mobilized"] = d["stiffness"] * d["displacement"]
+    if "series_stiffness" in d:
+        limits["mobilized"] = d["displacement"] / sum(
+            1 / k for k in d["series_stiffness"]
+        )
+    if "ito_diameter" in d:
+        limits["arching"], centroid = pile_resultant(model, d, split)
+        if d.get("centroid"):
+            py = y - centroid
+    interaction = {}
+    if "py_interaction" in d:
+        if not math.isclose(model.gamma_w, 62.4):
+            raise ValueError("The lateral pile solver uses feet and pounds")
+        interaction = pile_transfer(split, d["length"], **d["py_interaction"])
+        limits["py_transfer"] = interaction["shear"]
     governing = min(limits, key=limits.get)
     force = limits[governing] / d.get("spacing", 1)
     direction = (
         0.0
-        if "wall_pressure" in d
+        if "wall_pressure" in d or "ito_diameter" in d or "py_interaction" in d
         else math.radians(d.get("force_angle", d.get("angle", 0)))
     )
     if not math.isfinite(direction):
@@ -368,6 +446,7 @@ def mobilize(model, d, base, r):
         "force": force,
         "governing": governing,
         "limits": limits,
+        **({"py_interaction": interaction} if interaction else {}),
         "V": force * math.sin(direction),
         "H": -force * math.cos(direction),
         "mode": d.get("mode", "active"),
@@ -395,3 +474,160 @@ def apply_supports(model, base, r):
             ),
         ]:
             s[prefix + key] = s.get(prefix + key, 0.0) + value
+
+
+def ito_matsui(spacing, diameter, c, phi, stress):
+    """Ito & Matsui (1975) line load per pile. D1 = pitch, D2 = clear gap."""
+    if not (
+        0 < diameter < spacing < math.inf
+        and 0 <= c < math.inf
+        and 0 <= phi < 90
+        and 0 <= stress < math.inf
+    ):
+        raise ValueError("Invalid pile spacing, strength or vertical stress")
+    gap = spacing - diameter
+    p = math.radians(phi)
+    t = math.tan(p)
+    root = math.tan(math.pi / 4 + p / 2)
+    n = root**2
+    logratio = math.log(spacing / gap)
+    power = root * t + n - 1
+    b = diameter / gap * n * t * math.tan(math.pi / 8 + p / 4)
+    if power * logratio + b > 700:
+        raise ValueError("Pile arching outside numerical range")
+    if phi < 1e-6:
+        return (
+            c
+            * (
+                spacing * (3 * logratio + diameter / gap * math.tan(math.pi / 8))
+                - 2 * diameter
+            )
+            + stress * diameter
+        )
+    soil = spacing * math.exp(power * logratio) * (math.expm1(b) / (n * t) - 2 / root)
+    soil += (
+        spacing * math.expm1(power * logratio) * (2 * t + 2 * root + 1 / root) / power
+        + 2 * gap / root
+    )
+    return c * soil + stress / n * (spacing * math.exp(power * logratio + b) - gap)
+
+
+def pile_resultant(model, d, depth):
+    """Integrate layered effective overburden; retain per-member units."""
+    x, y = d["x"], d["y"]
+    if model.pressure_field is not None or model.ru is not None or model.regions:
+        raise ValueError("Ito-Matsui requires layered dry or phreatic soil")
+    cuts = sorted(
+        {
+            0.0,
+            depth,
+            *[
+                y - z
+                for z in [*model._levels(x), model._water_elev(x)]
+                if y - depth < z < y
+            ],
+        }
+    )
+    force = moment = 0.0
+    for a, b in pairwise(cuts):
+        for f in (-1, 1):
+            z = (a + b) / 2 + f * (b - a) / math.sqrt(12)
+            material = model._layer_at(y - z, x)
+            if any(
+                k in material
+                for k in ("power", "directional", "hoek_brown", "joints", "c_gradient")
+            ):
+                raise ValueError(
+                    "Pile arching requires constant Mohr-Coulomb strength per layer"
+                )
+            stress = model._column_weight(
+                x, y - z, model.surface_y(x), 1.0
+            ) - model._pressure(x, y - z)
+            df = (
+                ito_matsui(
+                    d["spacing"],
+                    d["ito_diameter"],
+                    material["c"],
+                    material["phi"],
+                    max(0.0, stress),
+                )
+                * (b - a)
+                / 2
+            )
+            force += df
+            moment += z * df
+    return force, moment / force if force else depth
+
+
+def hoek_brown(sigma, sci, gsi, mi, disturbance=0):
+    """Generalized Hoek–Brown shear envelope from tangent Mohr circles."""
+    if not (
+        0 < sci < math.inf
+        and 0 <= gsi <= 100
+        and 0 < mi < math.inf
+        and 0 <= disturbance <= 1
+        and 0 <= sigma < math.inf
+    ):
+        raise ValueError("Invalid compressive stress or Hoek-Brown parameters")
+    mb = mi * math.exp((gsi - 100) / (28 - 14 * disturbance))
+    s = math.exp((gsi - 100) / (9 - 3 * disturbance))
+    a = 0.5 + (math.exp(-gsi / 15) - math.exp(-20 / 3)) / 6
+
+    def state(x):
+        u = max(0.0, mb * x + s)
+        if not u:
+            return x, 0.0
+        q = u**a
+        dq = a * mb * u ** (a - 1)
+        return x + q / (2 + dq), sci * q * math.sqrt(1 + dq) / (2 + dq)
+
+    p = brentq(lambda x: state(x)[0] - sigma / sci, -s / mb, sigma / sci, xtol=1e-16)
+    return state(p)[1]
+
+
+def pile_transfer(depth, length, *, movement, moment_limit, shear_limit, pile):
+    """Free pile in moving soil above a slip plane. Units ft, lb, lb-ft."""
+    from lateral_pile import LateralPileCapacity
+
+    if not (
+        0 < depth < length < math.inf
+        and 0 < movement < math.inf
+        and 0 < moment_limit < math.inf
+        and 0 < shear_limit < math.inf
+    ):
+        raise ValueError("Invalid pile movement or structural limits")
+    if (
+        any(
+            pile.get(key)
+            for key in (
+                "head_displacement",
+                "lateral_load",
+                "applied_moment",
+                "free_length",
+            )
+        )
+        or "distributed_load" in pile
+        or "soil_movement" in pile
+    ):
+        raise ValueError("Use an unloaded pile starting at grade")
+    p = LateralPileCapacity(pile_length=length, **pile)
+
+    def trial(d):
+        p.movement = np.where(p.z < depth, d, 0.0)
+        r = p.solve()
+        utilization = max(abs(r["M_max"]) / moment_limit, r["V_max"] / shear_limit)
+        return utilization, r
+
+    u, r = trial(movement)
+    mobilized = movement
+    if u > 1:
+        mobilized = brentq(lambda d: trial(d)[0] - 1, 0.0, movement, xtol=1e-12)
+        u, r = trial(mobilized)
+    # Integrate actual spring reactions on the moving side, not peak section shear.
+    shear = -float(p.weights[p.z < depth] @ r["soil_reaction"][p.z < depth])
+    return {
+        "shear": max(0.0, shear),
+        "movement": mobilized,
+        "maximum_moment": r["M_max"],
+        "utilization": u,
+    }

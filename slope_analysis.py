@@ -9,7 +9,7 @@ from scipy.optimize import brentq, minimize
 from scipy.stats import norm, truncnorm
 
 
-def reliability(evaluate, variables, *, samples=1000, seed=0, correlation=None):
+def _draw(variables, samples, seed, correlation, latin):
     """Monte Carlo on scalar FS or minimum of a set. Correlation applies to latent normals."""
     n = len(variables)
     if samples < 2 or n == 0:
@@ -23,7 +23,16 @@ def reliability(evaluate, variables, *, samples=1000, seed=0, correlation=None):
     ):
         raise ValueError("Invalid correlation matrix")
     rng = np.random.default_rng(seed)
-    z = rng.multivariate_normal(np.zeros(n), C, size=samples, check_valid="raise")
+    if latin:
+        from scipy.stats import qmc
+
+        raw = norm.ppf(qmc.LatinHypercube(n, seed=seed).random(samples))
+        eigen, vectors = np.linalg.eigh(C)
+        if eigen.min() < -1e-10:
+            raise ValueError("Indefinite correlation matrix")
+        z = raw @ ((vectors * np.sqrt(eigen.clip(0))) @ vectors.T)
+    else:
+        z = rng.multivariate_normal(np.zeros(n), C, size=samples, check_valid="raise")
     for i, spec in enumerate(variables.values()):
         m, sd = spec["mean"], spec["sd"]
         if not math.isfinite(m) or not 0 < sd < math.inf:
@@ -31,7 +40,16 @@ def reliability(evaluate, variables, *, samples=1000, seed=0, correlation=None):
         family = spec.get("distribution", "normal")
         if family == "lognormal" and m > 0:
             sig = math.sqrt(math.log1p((sd / m) ** 2))
-            z[:, i] = np.exp(math.log(m) - sig**2 / 2 + sig * z[:, i])
+            mu = math.log(m) - sig**2 / 2
+            if "bounds" in spec:
+                a, b = spec["bounds"]
+                if not 0 <= a < b:
+                    raise ValueError("Invalid lognormal truncation")
+                left = (math.log(a) - mu) / sig if a else -np.inf
+                z[:, i] = truncnorm.ppf(
+                    norm.cdf(z[:, i]), left, (math.log(b) - mu) / sig
+                )
+            z[:, i] = np.exp(mu + sig * z[:, i])
         elif family == "normal":
             a, b = spec.get("bounds", (-np.inf, np.inf))
             if not a < b:
@@ -43,6 +61,14 @@ def reliability(evaluate, variables, *, samples=1000, seed=0, correlation=None):
             z[:, i] = m + math.sqrt(3) * sd * (2 * norm.cdf(z[:, i]) - 1)
         else:
             raise ValueError("Unknown distribution or invalid lognormal mean")
+    return z
+
+
+def reliability(
+    evaluate, variables, *, samples=1000, seed=0, correlation=None, latin=False
+):
+    """Evaluate the governing surface in each realization."""
+    z = _draw(variables, samples, seed, correlation, latin)
     valid = []
     for row in z:
         fs = np.atleast_1d(np.asarray(evaluate(**dict(zip(variables, row))), float))
@@ -74,7 +100,8 @@ def reliability(evaluate, variables, *, samples=1000, seed=0, correlation=None):
         "valid": N,
         "rejected": samples - N,
         "seed": seed,
-        "interval": (max(0, centre - delta), min(1, centre + delta)),
+        "interval": None if latin else (max(0, centre - delta), min(1, centre + delta)),
+        "sampling": "latin" if latin else "monte_carlo",
     }
 
 
@@ -147,13 +174,19 @@ def multimodal(model, *, separation=None, limit=5, iterations=120, **search):
     return kept[:limit]
 
 
-def critical_acceleration(model, circle, upper=1.0):
-    """Yield coefficient for the specified circle, assuming a downhill horizontal load."""
+def critical_acceleration(model, circle=None, upper=1.0, *, path=None):
+    """Yield coefficient on one specified circle or polyline for downhill loading."""
+    if (path is None) == (circle is None):
+        raise ValueError("Specify exactly one circle or path")
     temp = copy(model)
 
     def objective(k):
         temp.kh = k
-        f = temp.analyze_circle(*circle)["FS"]
+        f = (
+            temp.analyze_circle(*circle)
+            if path is None
+            else temp.analyze_surface(path, resolve_layers=True)
+        )["FS"]
         if f is None:
             raise ArithmeticError("No equilibrium while bracketing yield")
         return f - 1.0
@@ -296,6 +329,9 @@ def noncircular_multimodal(
     resolve_layers=False,
     confirm_slices=None,
     check_crest=False,
+    swarm_steps=0,
+    particles=16,
+    track_layers=False,
 ):
     """Generate, cluster and independently optimize polyline slip surfaces.
 
@@ -335,6 +371,13 @@ def noncircular_multimodal(
         raise ValueError("No positive span available")
     if refinement not in ("simplex", "pattern"):
         raise ValueError("Select simplex or pattern refinement")
+    if (
+        not isinstance(swarm_steps, int)
+        or swarm_steps < 0
+        or not isinstance(particles, int)
+        or particles < 2
+    ):
+        raise ValueError("Invalid particle swarm controls")
     depths = tuple(dict.fromkeys([model.crack_depth, *crack_depths]))
     sections = {}
     for d in depths:
@@ -359,10 +402,25 @@ def noncircular_multimodal(
             < -1e-7 * sum(s["W"] for s in r["slices"])
         ):
             r["warnings"].append("Tensile interslice force")
-        return bool(r.get("warnings"))
+        return any(
+            "tensile" in w.lower() or "tension" in w.lower()
+            for w in r.get("warnings", [])
+        )
 
     rejected = {}
     trials = valid = 0
+    excluded = None
+
+    def screen(r, depth, reason):
+        nonlocal excluded
+        if excluded is None or r["FS"] < excluded["FS"]:
+            excluded = {
+                "FS": r["FS"],
+                "path": r["path"],
+                "crack_depth": depth,
+                "reason": reason,
+            }
+        return reject(reason)
 
     def reject(reason):
         rejected[reason] = rejected.get(reason, 0) + 1
@@ -396,7 +454,7 @@ def noncircular_multimodal(
         if max(s["height"] for s in r["slices"]) < min_depth:
             return reject("shallow")
         if has_tension(r) and not allow_tension:
-            return reject("tension")
+            return screen(r, depth, "tension")
         if confirm_slices is not None:
             fine = sections[depth].analyze_surface(
                 path, confirm_slices, resolve_layers=resolve_layers
@@ -404,7 +462,7 @@ def noncircular_multimodal(
             if not model._valid(fine):
                 return reject("fine equilibrium")
             if has_tension(fine) and not allow_tension:
-                return reject("fine tension")
+                return screen(fine, depth, "fine tension")
             if max(s["height"] for s in fine["slices"]) < min_depth:
                 return reject("fine shallow")
             fine["coarse_FS"] = r["FS"]
@@ -414,7 +472,7 @@ def noncircular_multimodal(
             r["crest_margin"] = dry_crest_margin(sections[depth], r)
             if r["crest_margin"] < -1e-8:
                 if not allow_tension:
-                    return reject("crest tension")
+                    return screen(r, depth, "crest tension")
                 r["warnings"].append("Tensile limit at crest")
         r["crack_depth"] = depth
         valid += 1
@@ -439,6 +497,48 @@ def noncircular_multimodal(
             if res is not None:
                 candidates.append(res)
 
+    if track_layers:
+        # Follow the middle of each bounded stratum including its slope breaks.
+        from slope_stability import interp
+
+        for upper, lower in pairwise(model.layers[:-1]):
+            knots = sorted(
+                {x for d in (upper, lower) for x, y in d.get("boundary", [])}
+            )
+
+            def level(d, x):
+                return interp(d["boundary"], x) if "boundary" in d else d["bottom_elev"]
+
+            for a in (
+                np.linspace(*entry_range, 3)
+                if entry_range[0] != entry_range[1]
+                else [entry_range[0]]
+            ):
+                for b in (
+                    np.linspace(*exit_range, 3)
+                    if exit_range[0] != exit_range[1]
+                    else [exit_range[0]]
+                ):
+                    if a >= b:
+                        continue
+                    for u in (0.08, 0.2, 0.32):
+                        for v in (0.68, 0.8, 0.92):
+                            l, h = a + (b - a) * u, a + (b - a) * v
+                            xs = [l, *[x for x in knots if l < x < h], h]
+                            inner = [
+                                (x, (level(upper, x) + level(lower, x)) / 2) for x in xs
+                            ]
+                            if all(
+                                math.isfinite(y) and y < model.surface_y(x)
+                                for x, y in inner
+                            ):
+                                seed_path(
+                                    [
+                                        (a, model.surface_y(a)),
+                                        *inner,
+                                        (b, model.surface_y(b) - model.crack_depth),
+                                    ]
+                                )
     if bedding is not None:
         for path in bedding_paths(model, **bedding):
             seed_path(path)
@@ -483,6 +583,71 @@ def noncircular_multimodal(
                 if len(kept) == count:
                     break
         return kept
+
+    if swarm_steps:
+        # Independent swarms for each crack and topology. Include virgin particles
+        # over the full span to avoid restricting the search to one seeded seam.
+        rng = np.random.default_rng(seed)
+        for depth in depths:
+            initial = [r for r in candidates if r["crack_depth"] == depth]
+            for count in sorted({vertices, *(len(r["path"]) for r in initial)}):
+                seeds = distinct(
+                    [r for r in initial if len(r["path"]) == count], particles // 2
+                )
+                lo = entry_range[0]
+                hi = exit_range[1]
+                bottom = (
+                    floor
+                    if floor is not None
+                    else min(model.surface_y(lo), model.surface_y(hi)) - model.H
+                )
+                top = max(
+                    [
+                        model.surface_y(lo),
+                        model.surface_y(hi),
+                        *[y for x, y in (model.ground or [])],
+                    ]
+                )
+                if top <= bottom:
+                    continue
+                bounds = np.array(
+                    [entry_range, exit_range] + [(lo, hi), (bottom, top)] * (count - 2)
+                )
+                span = bounds[:, 1] - bounds[:, 0]
+                pos = rng.uniform(*bounds.T, size=(particles, len(span)))
+                for i, rec in enumerate(seeds):
+                    pts = rec["path"]
+                    pos[i] = [pts[0][0], pts[-1][0], *np.ravel(pts[1:-1])]
+                vel = rng.uniform(-0.08, 0.08, pos.shape) * span
+                personal = pos.copy()
+                costs = np.full(particles, np.inf)
+                for step in range(swarm_steps):
+                    for i, z in enumerate(pos):
+                        a, b = z[:2]
+                        inner = sorted(map(tuple, z[2:].reshape(-1, 2)))
+                        path = [
+                            (a, model.surface_y(a)),
+                            *inner,
+                            (b, model.surface_y(b) - depth),
+                        ]
+                        r = evaluate(path, depth)
+                        if r and r["FS"] < costs[i]:
+                            personal[i] = z
+                            costs[i] = r["FS"]
+                            candidates.append(r)
+                    leader = (
+                        personal[costs.argmin()]
+                        if np.isfinite(costs).any()
+                        else rng.uniform(*bounds.T)
+                    )
+                    vel = (
+                        0.72 * vel
+                        + 1.49 * rng.random(pos.shape) * (personal - pos)
+                        + 1.49 * rng.random(pos.shape) * (leader - pos)
+                    )
+                    pos = np.clip(
+                        pos + np.clip(vel, -0.25 * span, 0.25 * span), *bounds.T
+                    )
 
     refined = []
     for start in distinct(candidates, 2 * limit):
@@ -531,13 +696,19 @@ def noncircular_multimodal(
     for mode in modes:
         mode.setdefault("refinement_converged", False)
         mode.setdefault("seed_FS", mode["FS"])
+    notes = list(modes[0]["warnings"]) if modes else []
+    if excluded and (not modes or excluded["FS"] < modes[0]["FS"]):
+        notes.append(
+            f"Lower FS {excluded['FS']:.4g} excluded by tension screening. Review the excluded path and crack geometry."
+        )
     return {
+        "lowest_excluded": excluded,
         "critical": modes[0] if modes else None,
         "modes": modes,
         "n_trials": trials,
         "n_valid": valid,
         "rejected": rejected,
-        "warnings": modes[0]["warnings"] if modes else [],
+        "warnings": notes,
     }
 
 
@@ -557,3 +728,206 @@ def polyline_seed(model, circle_result, vertices=9):
         *((x, cy - math.sqrt(max(0.0, r * r - (x - cx) ** 2))) for x in sorted(knots)),
         (b, model.surface_y(b) - model.crack_depth),
     ]
+
+
+def spatial_field(points, lengths, *, mean, sd, samples=1, seed=0, lognormal=False):
+    """Anisotropic exponential covariance at arbitrary 2D sample points."""
+    xy = np.asarray(points, float)
+    lengths = np.asarray(lengths, float)
+    if (
+        xy.ndim != 2
+        or xy.shape[1] != 2
+        or not len(xy)
+        or not np.isfinite(xy).all()
+        or lengths.shape != (2,)
+        or not np.isfinite(lengths).all()
+        or min(lengths) <= 0
+        or not 0 <= sd < math.inf
+        or not math.isfinite(mean)
+        or samples < 1
+        or (lognormal and mean <= 0)
+    ):
+        raise ValueError("Invalid field parameters")
+    from scipy.spatial.distance import cdist
+
+    cov = np.exp(-cdist(xy / lengths, xy / lengths))
+    z = np.random.default_rng(seed).multivariate_normal(
+        np.zeros(len(xy)), cov, size=samples, check_valid="raise"
+    )
+    if lognormal:
+        scale = math.sqrt(math.log1p((sd / mean) ** 2))
+        return mean * np.exp(scale * z - 0.5 * scale**2)
+    return mean + sd * z
+
+
+def response_surface(
+    evaluate,
+    variables,
+    *,
+    training,
+    validation=50,
+    samples=10000,
+    correlation=None,
+    seed=0,
+):
+    """Quadratic response per mechanism. Check held-out errors before using Pf."""
+    n = len(variables)
+    if training < (n + 1) * (n + 2) // 2 or validation < 2:
+        raise ValueError("Insufficient training or validation points")
+
+    def design(x):
+        return np.column_stack(
+            [
+                np.ones(len(x)),
+                x,
+                *[x[:, i] * x[:, j] for i in range(n) for j in range(i + 1)],
+            ]
+        )
+
+    mean = np.array([v["mean"] for v in variables.values()])
+    sd = np.array([v["sd"] for v in variables.values()])
+
+    def batch(size, key):
+        x = _draw(variables, size, key, correlation, True)
+        y = np.array(
+            [np.atleast_1d(evaluate(**dict(zip(variables, row)))) for row in x], float
+        )
+        if y.ndim != 2 or not np.isfinite(y).all() or not y.shape[1]:
+            raise ArithmeticError("Missing equilibrium in response surface sample")
+        return design((x - mean) / sd), y
+
+    a, y = batch(training, seed)
+    fit, _, rank, _ = np.linalg.lstsq(a, y, rcond=None)
+    if rank < a.shape[1]:
+        raise ValueError("Rank-deficient response surface")
+    hold, target = batch(validation, seed + 1)
+    truth = target.min(axis=1)
+    prediction = (hold @ fit).min(axis=1)
+
+    def predict(**kw):
+        x = np.array([[kw[k] for k in variables]])
+        return (design((x - mean) / sd) @ fit)[0]
+
+    report = reliability(
+        predict, variables, samples=samples, correlation=correlation, seed=seed + 2
+    )
+    report.update(
+        validation_rmse=float(np.mean((prediction - truth) ** 2) ** 0.5),
+        max_error=float(np.max(abs(prediction - truth))),
+        validation_crossings=int(sum((truth < 1) != (prediction < 1))),
+        training=training,
+        validation=validation,
+        coefficients=fit.tolist(),
+    )
+    return report
+
+
+def sliding_history(
+    acceleration, dt, ky, *, reverse=None, period=None, damping=0.05, g=9.80665
+):
+    """Signed sliding under interval acceleration in g, with optional linear site oscillator."""
+    from scipy.linalg import expm
+
+    a = np.asarray(acceleration, float)
+    if (
+        a.ndim != 1
+        or not a.size
+        or not np.isfinite(a).all()
+        or not 0 < dt < math.inf
+        or not 0 <= ky < math.inf
+        or not 0 < g < math.inf
+        or (reverse is not None and not 0 <= reverse < math.inf)
+    ):
+        raise ValueError("Invalid record or yield data")
+    if period is not None:
+        if not (
+            0 < period < math.inf and 0 <= damping < math.inf and dt <= period / 10
+        ):
+            raise ValueError("Use at least ten intervals per oscillator period")
+        w = 2 * math.pi / period
+        step = expm(
+            np.array([[0, 1, 0], [-w * w, -2 * w * damping, -1], [0, 0, 0]]) * dt
+        )
+        x = v = 0.0
+        filtered = []
+        for value in a:
+            x, next_v, _ = step @ [x, v, value]
+            filtered.append(value + (next_v - v) / dt)
+            v = next_v
+        a = np.asarray(filtered)
+    v = d = 0.0
+    velocities = [v]
+    displacements = [d]
+    for load in a:
+        remaining = dt
+        for _ in range(2):
+            if v > 0 or (v == 0 and load > ky):
+                acc = g * (load - ky)
+            elif reverse is not None and (v < 0 or (v == 0 and load < -reverse)):
+                acc = g * (load + reverse)
+            else:
+                break
+            stop = -v / acc if v * acc < 0 else math.inf
+            t = min(stop, remaining)
+            d += v * t + 0.5 * acc * t * t
+            v = 0.0 if stop <= remaining else v + acc * t
+            remaining -= t
+            if remaining <= 0:
+                break
+        velocities.append(v)
+        displacements.append(d)
+    return {
+        "displacement": d,
+        "velocity": v,
+        "displacements": displacements,
+        "velocities": velocities,
+        "acceleration": a.tolist(),
+    }
+
+
+def seismic_envelope(
+    model, acceleration, dt, *, circles=(), paths=(), upper=1, **options
+):
+    """Compare candidate surfaces. Report unresolved roots, never infer zero movement."""
+    runs = []
+    failed = []
+    for name, items in (("circle", circles), ("path", paths)):
+        for item in items:
+            try:
+                ky = critical_acceleration(model, upper=upper, **{name: item})
+            except (ArithmeticError, ValueError) as error:
+                failed.append({name: item, "reason": str(error)})
+                continue
+            runs.append(
+                {
+                    name: item,
+                    "ky": ky,
+                    **sliding_history(acceleration, dt, ky, **options),
+                }
+            )
+    return {
+        "results": runs,
+        "failed": failed,
+        "critical": max(runs, key=lambda r: abs(r["displacement"]), default=None),
+    }
+
+
+def comparison_status(reference, computed, *, error_free=None):
+    """Manual verification classification only. Never used to select or alter FS."""
+    if not 0 < reference < math.inf:
+        raise ValueError("Positive finite reference required")
+    if computed is None or not 0 < computed < math.inf:
+        return "unsolved"
+    if error_free is False:
+        return "error"
+    if reference < 1 < computed:
+        if computed >= reference * 1.05 or math.isclose(
+            computed, reference * 1.05, rel_tol=1e-14
+        ):
+            return "discrepancy"
+        return "adequate" if error_free is True else "review"
+    if computed < 1 <= reference or computed == 1 and reference < 1:
+        return "review"
+    return (
+        "within 5%" if abs(computed - reference) <= 0.05 * reference else "discrepancy"
+    )

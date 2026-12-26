@@ -2,19 +2,23 @@
 
 import json
 
+from gui.hover_help import action_button
 from gui.panels.base_panel import BasePanel
 from gui.plots import draw_slope
 from gui.qt import QtWidgets
-from gui.hover_help import action_button
 from gui.widgets import Field
 from slope_analysis import noncircular_multimodal
 from slope_seepage import solve_section
 from slope_stability import (
     BishopSimplifiedMethod,
+    CorpsOneMethod,
+    CorpsTwoMethod,
     JanbuSimplifiedMethod,
+    LoweKarafiathMethod,
     ModifiedSwedishMethod,
     MorgensternPriceMethod,
     OrdinaryMethodOfSlices,
+    SarmaMethod,
     SpencerMethod,
 )
 from slope_water import rapid_drawdown, search_drawdown
@@ -27,6 +31,10 @@ _METHODS = [
     ("Spencer", SpencerMethod),
     ("Morgenstern-Price", MorgensternPriceMethod),
     ("Modified Swedish (USACE)", ModifiedSwedishMethod),
+    ("Corps #1 (chord)", CorpsOneMethod),
+    ("Corps #2 (surface)", CorpsTwoMethod),
+    ("Lowe–Karafiath", LoweKarafiathMethod),
+    ("Sarma (vertical)", SarmaMethod),
 ]
 
 
@@ -54,7 +62,9 @@ class SlopePanel(BasePanel):
                 )
             )
             box = QtWidgets.QPlainTextEdit(json.dumps(self.advanced, indent=2))
-            box.setToolTip("Edit slope geometry, soil layers, water and loads as JSON. Enter {} to clear advanced inputs.")
+            box.setToolTip(
+                "Edit slope geometry, soil layers, water and loads as JSON. Enter {} to clear advanced inputs."
+            )
             layout.addWidget(box)
             buttons = QtWidgets.QDialogButtonBox(
                 QtWidgets.QDialogButtonBox.StandardButton.Ok
@@ -365,6 +375,10 @@ class SlopePanel(BasePanel):
                 f"R = {crit['R']:.1f} ft",
                 f"Valid trials = {search['n_valid']} / {search['n_trials']}",
             ]
+            if "FS_other_pressure" in crit:
+                lines.append(
+                    f"Ordinary pore force • {model.ordinary_pressure}. Other convention on this circle FS = {crit['FS_other_pressure']:.4f}"
+                )
             if "FS_uncorrected" in crit:
                 lines.append(
                     f"Janbu raw {crit['FS_uncorrected']:.4f}, corrected {crit['FS_corrected']:.4f}"
@@ -394,6 +408,13 @@ class SlopePanel(BasePanel):
                 lines.append(
                     "Prescribed forces only. Check pullout and capacity separately."
                 )
+        if search.get("lowest_excluded") and (
+            not crit or search["lowest_excluded"]["FS"] < crit["FS"]
+        ):
+            lines.insert(
+                0,
+                "Review required • stress screening excluded a lower factor of safety.",
+            )
         if search.get("rejected"):
             lines.append(
                 "Rejected trials • "

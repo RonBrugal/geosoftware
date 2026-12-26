@@ -3,6 +3,7 @@
 import math
 
 from scipy.optimize import brentq, root
+
 from slope_mechanics import power_normal, power_strength
 
 
@@ -17,6 +18,36 @@ def solve(model, result):
     """
     slices = result["slices"]
     mode = model.mode
+    if mode == "sarma":
+        from slope_wedges import sarma
+
+        if any("power" in s for s in slices):
+            raise ValueError("Sarma requires linear shear strength")
+        wedges = [
+            {
+                "weight": s["W"],
+                "V": s["vertical"],
+                "H": s["horizontal"],
+                "angle": s["alpha_deg"],
+                "length": s["base_length"],
+                "passive_H": s.get("passive_horizontal", 0),
+                "passive_V": s.get("passive_vertical", 0),
+                "U": s["u"] * s["base_length"],
+                "c": s["c_base"],
+                "phi": s["phi_base"],
+            }
+            for s in slices
+        ]
+        answer = sarma(wedges, [s["side"] for s in slices[:-1]])
+        for s, forces in zip(slices, answer.pop("forces", [])):
+            s.update(forces)
+        result.update(answer)
+        if answer["converged"]:
+            result.update(
+                sum_resisting=sum(s["resisting"] for s in slices),
+                sum_driving=sum(s["driving"] for s in slices),
+            )
+        return result
     circle = "R" in result
     if not circle and mode in ("ordinary", "bishop"):
         raise ValueError("Use Spencer, M-P, Janbu or Modified Swedish for a polyline")
@@ -49,6 +80,13 @@ def solve(model, result):
         )
         nonlinear = nonlinear or "power" in s or "passive_vertical" in s
         n = V * cs - H * sn - u
+        if mode == "ordinary":
+            alternative = n + (u * sn * sn if model.ordinary_pressure == "base" else 0)
+            s["alternate_resistance"] = (
+                power_strength(s, alternative)
+                if "power" in s
+                else c + max(alternative, 0) * t
+            )
         if model.ordinary_pressure == "vertical":
             n += u * sn * sn
         strength = power_strength(s, n) if "power" in s else c + max(n, 0) * t
@@ -56,6 +94,12 @@ def solve(model, result):
         if mode == "ordinary":
             s.update(N_eff=n, resisting=strength, driving=-moment / result["R"])
         f = 1.0
+        if mode in ("corps2", "lowe"):
+            left = s["right"] - s["width"]
+            surface = math.atan2(
+                model.surface_y(s["right"]) - model.surface_y(left), s["width"]
+            )
+            f = math.tan(surface if mode == "corps2" else (surface + math.asin(sn)) / 2)
         if mode == "mp":
             f = model.interslice_factor((s["right"] - result["x_entry"]) / span)
         terms.append((sn, cs, V, H, u, c, t, x * cs + y * sn, x * sn - y * cs, f))
@@ -79,6 +123,9 @@ def solve(model, result):
             return reject("Nonfinite equilibrium")
         result.update(
             FS=result["FS_oms"],
+            FS_other_pressure=sum(s["alternate_resistance"] for s in slices)
+            * result["R"]
+            / (-applied),
             sum_resisting=oms,
             sum_driving=-applied / result["R"],
             converged=True,
@@ -122,9 +169,10 @@ def solve(model, result):
         # Start above all singularities. A sign change across a pole is invalid.
         floor = 0.00001
         for sn, cs, V, H, u, c, t, mn, ms, f in terms:
-            if cs + k * sn <= 1e-7:
+            slope = k * f
+            if cs + slope * sn <= 1e-7:
                 raise ArithmeticError
-            floor = max(floor, -t * (sn - k * cs) / (cs + k * sn) + 1.0e-6)
+            floor = max(floor, -t * (sn - slope * cs) / (cs + slope * sn) + 1.0e-6)
 
         def residual(F):
             return balance(F, k)[int(moment)]
@@ -209,6 +257,10 @@ def solve(model, result):
         else:
             if mode == "swedish":
                 k = math.tan(math.radians(model.interslice_angle_deg))
+            elif mode == "corps1":
+                k = (result["end_heights"][1] - result["end_heights"][0]) / span
+            elif mode in ("corps2", "lowe"):
+                k = 1.0
             F = scalar(mode == "bishop", k)
         force, moment = balance(F, k, True)
     except (ValueError, ArithmeticError, RuntimeError):

@@ -87,6 +87,7 @@ class OrdinaryMethodOfSlices:
         supports=(),
         ponds=(),
         regions=(),
+        resolve_contacts=False,
         ordinary_pressure="base",
         janbu_corrected=True,
         force_function="half-sine",
@@ -240,6 +241,7 @@ class OrdinaryMethodOfSlices:
             elif not -math.inf <= d["bottom_elev"] < math.inf:
                 raise ValueError("Invalid layer elevation")
             self.layers.append(d)
+        self.resolve_contacts = resolve_contacts
         self.regions = list(regions)
         for region in self.regions:
             validate_polygon(region["points"])
@@ -518,6 +520,38 @@ class OrdinaryMethodOfSlices:
                     "Ordinary FS changes over 5% with the other pore-force convention. Repeat the search under both conventions."
                 )
         if solved.get("converged"):
+            # Separate tensile base contact from interslice thrust. Bishop
+            # does not enforce horizontal closure and has no usable side test.
+            weight = sum(s["W"] for s in slices)
+            side = self.mode in (
+                "mp",
+                "spencer",
+                "janbu",
+                "swedish",
+                "lowe",
+                "corps1",
+                "corps2",
+            )
+            tension = [i for i, s in enumerate(slices) if s["N_eff"] < 0]
+            faces = [
+                i
+                for i, s in enumerate(slices[:-1])
+                if side and s["E_right"] < -1e-7 * weight
+            ]
+            solved["contact_review"] = {
+                "base_indices": tension,
+                "side_indices": faces,
+                "minimum_stress": min(s["N_eff"] / s["base_length"] for s in slices),
+                "base_fraction": sum(slices[i]["base_length"] for i in tension)
+                / sum(s["base_length"] for s in slices),
+                "side_checked": side,
+                "min_side_ratio": min(
+                    (s["E_right"] / weight for s in slices[:-1] if side and weight > 0),
+                    default=None,
+                ),
+                "crest_only": bool(tension)
+                and tension == list(range(tension[0], len(slices))),
+            }
             if self.mode == "sarma" and any(
                 s["side_effective"] < -1e-7 for s in slices
             ):
@@ -533,6 +567,47 @@ class OrdinaryMethodOfSlices:
                     "Tensile interslice force. Check admissibility before using this result."
                 )
         return solved
+
+    def _contact_edges(self, edges, xc, yc, radius):
+        """Cut circular slices at grade corners and intersections with soil contacts."""
+        a, b = edges[0], edges[-1]
+        cuts = [x for x, y in (self.ground or [(0, 0), (self.L_slope, self.H)])]
+        lines = []
+        for d in self.layers[:-1]:
+            if "boundary" in d:
+                pts = d["boundary"]
+                lines.append(
+                    [
+                        (min(a, pts[0][0]), pts[0][1]),
+                        *pts,
+                        (max(b, pts[-1][0]), pts[-1][1]),
+                    ]
+                )
+            elif math.isfinite(d["bottom_elev"]):
+                lines.append([(a, d["bottom_elev"]), (b, d["bottom_elev"])])
+        for region in self.regions:
+            pts = region["points"]
+            lines.append([*pts, pts[0]])
+        for line in lines:
+            cuts.extend(x for x, y in line)
+            for (x, y), (u, v) in itertools.pairwise(line):
+                dx, dy = u - x, v - y
+                norm = dx * dx + dy * dy
+                if norm == 0:
+                    continue
+                mid = ((xc - x) * dx + (yc - y) * dy) / norm
+                disc = (
+                    radius**2 - (x + mid * dx - xc) ** 2 - (y + mid * dy - yc) ** 2
+                ) / norm
+                if disc >= 0:
+                    for t in (mid - math.sqrt(disc), mid + math.sqrt(disc)):
+                        if 0 <= t <= 1 and y + t * dy <= yc:
+                            cuts.append(x + t * dx)
+        tol = self.H * 1e-9
+        for x in cuts:
+            if a < x < b and all(abs(x - z) > tol for z in edges):
+                edges.append(x)
+        return sorted(edges)
 
     def analyze_circle(
         self, xc, yc, R, num_slices=None, *, entry_range=None, exit_range=None
@@ -584,6 +659,8 @@ class OrdinaryMethodOfSlices:
             ):
                 continue
             edges = [a + (b - a) * i / n for i in range(n)] + [b]
+            if self.resolve_contacts:
+                edges = self._contact_edges(edges, xc, yc, R)
             rec = {"xc": xc, "yc": yc, "R": R, "lowest": base(min(b, max(a, xc)))}
             candidates.append(self._slices(rec, base, lambda x: (x - xc) / R, edges))
         if not candidates:

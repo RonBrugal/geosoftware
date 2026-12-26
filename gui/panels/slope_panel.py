@@ -356,7 +356,8 @@ class SlopePanel(BasePanel):
         crit = search["critical"]
         if crit is None:
             lines = [
-                "No admissible solution. Check geometry, loading and solver limits."
+                "No admissible solution. Check geometry, loading and solver limits.",
+                *search.get("warnings", []),
             ]
         else:
             lines = [
@@ -375,6 +376,17 @@ class SlopePanel(BasePanel):
                 f"R = {crit['R']:.1f} ft",
                 f"Valid trials = {search['n_valid']} / {search['n_trials']}",
             ]
+            review = crit.get("contact_review", {})
+            if review.get("base_indices"):
+                lines.append(
+                    f"Tensile effective normal along {review['base_fraction']:.2%} of slip length"
+                )
+            if review.get("side_indices"):
+                lines.append(
+                    f"Tensile thrust at {len(review['side_indices'])} internal faces. Minimum thrust / weight = {review['min_side_ratio']:.3g}"
+                )
+            if "mesh_change" in crit:
+                lines.append(f"FS change with finer slices = {crit['mesh_change']:.2%}")
             if "FS_other_pressure" in crit:
                 lines.append(
                     f"Ordinary pore force • {model.ordinary_pressure}. Other convention on this circle FS = {crit['FS_other_pressure']:.4f}"

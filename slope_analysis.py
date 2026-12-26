@@ -332,6 +332,9 @@ def noncircular_multimodal(
     swarm_steps=0,
     particles=16,
     track_layers=False,
+    seam_samples=0,
+    mesh_tolerance=None,
+    audit_slices=None,
 ):
     """Generate, cluster and independently optimize polyline slip surfaces.
 
@@ -372,7 +375,9 @@ def noncircular_multimodal(
     if refinement not in ("simplex", "pattern"):
         raise ValueError("Select simplex or pattern refinement")
     if (
-        not isinstance(swarm_steps, int)
+        not isinstance(seam_samples, int)
+        or seam_samples < 0
+        or not isinstance(swarm_steps, int)
         or swarm_steps < 0
         or not isinstance(particles, int)
         or particles < 2
@@ -385,13 +390,24 @@ def noncircular_multimodal(
             raise ValueError("Crack must be finite and accommodate prescribed water")
         sections[d] = copy(model)
         sections[d].crack_depth = d
+    if mesh_tolerance is not None and (
+        confirm_slices is None or not 0 < mesh_tolerance < 1
+    ):
+        raise ValueError(
+            "Specify confirmation slices and a relative tolerance between 0 and 1"
+        )
     if confirm_slices is not None and model._count(confirm_slices) <= model.num_slices:
         raise ValueError("Confirmation needs a finer slice count")
+    if audit_slices is not None and (
+        mesh_tolerance is None or model._count(audit_slices) <= confirm_slices
+    ):
+        raise ValueError("Final audit requires a finer mesh and mesh_tolerance")
     check_sides = (
         len(depths) > 1
         or bedding is not None
         or confirm_slices is not None
         or check_crest
+        or seam_samples > 0
     )
 
     def has_tension(r):
@@ -419,6 +435,7 @@ def noncircular_multimodal(
                 "path": r["path"],
                 "crack_depth": depth,
                 "reason": reason,
+                "contact_review": r["contact_review"],
             }
         return reject(reason)
 
@@ -465,6 +482,9 @@ def noncircular_multimodal(
                 return screen(fine, depth, "fine tension")
             if max(s["height"] for s in fine["slices"]) < min_depth:
                 return reject("fine shallow")
+            fine["mesh_change"] = abs(r["FS"] / fine["FS"] - 1)
+            if mesh_tolerance is not None and fine["mesh_change"] > mesh_tolerance:
+                return screen(fine, depth, "mesh change")
             fine["coarse_FS"] = r["FS"]
             fine["warnings"] = list(dict.fromkeys(r["warnings"] + fine["warnings"]))
             r = fine
@@ -497,6 +517,77 @@ def noncircular_multimodal(
             if res is not None:
                 candidates.append(res)
 
+    # Use variables tied to the seam rather than independent Cartesian
+    # vertex offsets. This preserves very thin, dipping and kinked bands.
+    if seam_samples:
+        from slope_stability import interp
+
+        if len(model.layers) < 3:
+            raise ValueError("Seam search requires a bounded stratum")
+        resolve_layers = True
+        samples6 = qmc.LatinHypercube(d=6, seed=seed).random(seam_samples)
+        for upper, lower in pairwise(model.layers[:-1]):
+            knots = sorted(
+                {x for d in (upper, lower) for x, _ in d.get("boundary", [])}
+            )
+
+            def elevation(layer, x):
+                return (
+                    interp(layer["boundary"], x)
+                    if "boundary" in layer
+                    else layer["bottom_elev"]
+                )
+
+            for depth in depths:
+                seeds = []
+
+                def seam(t, depth=depth, upper=upper, lower=lower, knots=knots):
+                    if np.any(t < 0) or np.any(t > 1):
+                        return None
+                    a = entry_range[0] + t[0] * (entry_range[1] - entry_range[0])
+                    b = exit_range[0] + t[1] * (exit_range[1] - exit_range[0])
+                    l = a + (b - a) * (0.01 + 0.44 * t[2])
+                    h = b - (b - a) * (0.01 + 0.44 * t[3])
+                    if h <= l:
+                        return None
+                    inner = []
+                    for x in [l, *[k for k in knots if l < k < h], h]:
+                        top, bottom = elevation(upper, x), elevation(lower, x)
+                        if not math.isfinite(top - bottom) or top <= bottom:
+                            return None
+                        f = t[4] + (t[5] - t[4]) * (x - l) / (h - l)
+                        y = bottom + (0.001 + 0.998 * f) * (top - bottom)
+                        if y >= model.surface_y(x):
+                            return None
+                        inner.append((float(x), float(y)))
+                    return evaluate(
+                        [
+                            (float(a), model.surface_y(a)),
+                            *inner,
+                            (float(b), model.surface_y(b) - depth),
+                        ],
+                        depth,
+                    )
+
+                for t in samples6:
+                    r = seam(t)
+                    if r is not None:
+                        seeds.append((r, t))
+                for initial, t in sorted(seeds, key=lambda pair: pair[0]["FS"])[:limit]:
+                    pool = [initial]
+
+                    def score(step, t=t, pool=pool):
+                        r = seam(t + step)
+                        if not r:
+                            return 1e9
+                        if r["FS"] < pool[0]["FS"]:
+                            pool[0] = r
+                        return r["FS"]
+
+                    done = _pattern_minimum(score, 6, iterations, step=0.08)
+                    pool[0]["seam_converged"] = done
+                    pool[0]["seam_seed_FS"] = initial["FS"]
+                    candidates.append(pool[0])
     if track_layers:
         # Follow the middle of each bounded stratum including its slope breaks.
         from slope_stability import interp
@@ -692,16 +783,72 @@ def noncircular_multimodal(
         best["seed_FS"] = start["FS"]
         best["refinement_converged"] = converged
         refined.append(best)
-    modes = distinct(refined + candidates, limit)
+    finalists = refined + candidates
+    if audit_slices is not None:
+        # The optimizer never sees this mesh. Repeat screening at higher
+        # density to detect branch switching and contact loss near the crest.
+        audited = []
+        seen = set()
+        for r in sorted(finalists, key=lambda z: z["FS"]):
+            depth = r["crack_depth"]
+            key = (depth, tuple(map(tuple, r["path"])))
+            if key in seen:
+                continue
+            seen.add(key)
+            final = sections[depth].analyze_surface(
+                r["path"], audit_slices, resolve_layers=resolve_layers
+            )
+            trials += 1
+            if not model._valid(final):
+                reject("audit equilibrium")
+                continue
+            if has_tension(final) and not allow_tension:
+                screen(final, depth, "audit tension")
+                continue
+            if max(s["height"] for s in final["slices"]) < min_depth:
+                reject("audit depth")
+                continue
+            if check_crest:
+                final["crest_margin"] = dry_crest_margin(sections[depth], final)
+                if final["crest_margin"] < -1e-8 and not allow_tension:
+                    screen(final, depth, "audit crest tension")
+                    continue
+            change = abs(r["FS"] / final["FS"] - 1)
+            if change > mesh_tolerance:
+                screen(r, depth, "audit mesh change")
+                continue
+            valid += 1
+            for field in (
+                "crack_depth",
+                "mode_location",
+                "seed_FS",
+                "refinement_converged",
+                "seam_seed_FS",
+                "seam_converged",
+                "coarse_FS",
+            ):
+                if field in r:
+                    final[field] = r[field]
+            final.update(
+                confirmation_FS=r["FS"],
+                mesh_change=change,
+                warnings=list(dict.fromkeys(r["warnings"] + final["warnings"])),
+            )
+            audited.append(final)
+        finalists = audited
+    modes = distinct(finalists, limit)
     for mode in modes:
         mode.setdefault("refinement_converged", False)
         mode.setdefault("seed_FS", mode["FS"])
     notes = list(modes[0]["warnings"]) if modes else []
     if excluded and (not modes or excluded["FS"] < modes[0]["FS"]):
         notes.append(
-            f"Lower FS {excluded['FS']:.4g} excluded by tension screening. Review the excluded path and crack geometry."
+            f"Lower FS {excluded['FS']:.4g} excluded by {excluded['reason']} screening. Review the excluded path and crack geometry."
         )
     return {
+        "requires_review": bool(
+            notes or not modes or not modes[0]["refinement_converged"]
+        ),
         "lowest_excluded": excluded,
         "critical": modes[0] if modes else None,
         "modes": modes,

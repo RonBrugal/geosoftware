@@ -225,7 +225,20 @@ def solve(model, result):
             # Solve horizontal force and total moment together. A successful
             # optimizer exit alone is insufficient evidence of equilibrium.
             seed = result.get("FS_oms", 1.0)
-            for guess in (0.5 * model.beta_rad, 0.0, model.beta_rad, -0.2):
+            guesses = [
+                (seed, k0) for k0 in (0.5 * model.beta_rad, 0.0, model.beta_rad, -0.2)
+            ]
+            if model.resolve_contacts and result.get("support_results"):
+                # Concentrated support loads can make the Ordinary seed unreliable.
+                # Use the zero-thrust-angle moment solution as an independent scale.
+                try:
+                    estimate = scalar(True, 0.0)
+                except (ArithmeticError, ValueError, RuntimeError):
+                    estimate = 1.0
+                guesses.extend(
+                    (estimate, k0) for k0 in (0.25, 0.5, 0.75, 1.0, 1.5, -0.5)
+                )
+            for start_fs, guess in guesses:
 
                 def objective(pair):
                     F, lam = map(float, pair)
@@ -236,7 +249,7 @@ def solve(model, result):
                     except ArithmeticError:
                         return (10.0, 10.0)
 
-                sol = root(objective, [seed, guess], tol=1.0e-9)
+                sol = root(objective, [start_fs, guess], tol=1.0e-9)
                 F, k = map(float, sol.x)
                 if (
                     0 < F < 1e4

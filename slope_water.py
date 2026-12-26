@@ -229,6 +229,8 @@ def rapid_drawdown(
     b_bar=1.0,
     initial_pressure=None,
     final_pressure=None,
+    iterate_strength=False,
+    endpoint="lower",
     entry_range=None,
     exit_range=None,
 ):
@@ -240,6 +242,8 @@ def rapid_drawdown(
         not -math.inf < final < initial < math.inf
         or method not in ("two_stage", "three_stage", "b_bar")
         or not 0 <= b_bar <= 1
+        or endpoint not in ("lower", "upper")
+        or (method != "three_stage" and (iterate_strength or endpoint != "lower"))
     ):
         raise ValueError("Invalid drawdown")
     if (
@@ -353,6 +357,12 @@ def rapid_drawdown(
         if method == "three_stage":
             tau = t["resisting"] / first.get("FS_uncorrected", first["FS"]) / length
             path = dww_strength(sigma, tau, t["c_base"], t["phi_base"], c, phi)
+            if endpoint == "upper" and (path["Kc"] is None or path["Kf"] is None):
+                path["su"] = max(path["su_iso"], path["su_failure"])
+                path["fraction"] = float(path["su_failure"] >= path["su_iso"])
+                path["warning"] = (
+                    "Noncompressive principal stress. Upper endpoint sensitivity only."
+                )
             if path["warning"]:
                 warnings.append(f"x={x:g} {path['warning']}")
             s["stress_path"] = path
@@ -379,6 +389,46 @@ def rapid_drawdown(
             if drained < s["su"]:
                 s.update(c_base=t["c_base"], phi_base=t["phi_base"], u=u)
         out["third"] = lowered._review(solve(lowered, third))
+        if iterate_strength:
+            # Re-evaluate the drained/undrained minimum under the revised
+            # normal forces. Do not accept cycling branch assignments.
+            for step in range(1, 26):
+                if not third["converged"]:
+                    break
+                changed = False
+                for s, t in zip(third["slices"], trial["slices"]):
+                    if "su" not in s:
+                        continue
+                    info = s["stress_path"]
+                    sigma = max(
+                        0.0, s["N_eff"] / s["base_length"] + s["u"] - s["final_u"]
+                    )
+                    strength = t["c_base"] + sigma * math.tan(
+                        math.radians(t["phi_base"])
+                    )
+                    info.update(sigma_d=sigma, drained_strength=strength)
+                    choice = "drained" if strength < s["su"] else "undrained"
+                    if choice == info["governing"]:
+                        continue
+                    changed = True
+                    info["governing"] = choice
+                    if choice == "drained":
+                        s.update(
+                            c_base=t["c_base"], phi_base=t["phi_base"], u=s["final_u"]
+                        )
+                    else:
+                        s.update(c_base=s["su"], phi_base=0.0, u=0.0)
+                third["strength_iterations"] = step
+                if not changed:
+                    break
+                third = lowered._review(solve(lowered, fresh(third)))
+                out["third"] = third
+            else:
+                third.update(
+                    converged=False,
+                    FS=None,
+                    note="Drawdown strength branches did not stabilize",
+                )
     result = out.get("third", second)
     return dict(
         out,
@@ -405,6 +455,10 @@ def search_drawdown(
     crack_depths=(),
     allow_tension=False,
     starts=1,
+    crack_limit=None,
+    crack_steps=8,
+    audit_slices=None,
+    mesh_tolerance=0.01,
     **parameters,
 ):
     """Search each stage independently while retaining full same-circle histories.
@@ -430,6 +484,18 @@ def search_drawdown(
     names = ["initial", "second"]
     if method == "three_stage":
         names.append("third")
+    if crack_limit is not None and (
+        allow_tension
+        or not model.crack_depth < crack_limit < math.inf
+        or not isinstance(crack_steps, int)
+        or crack_steps < 2
+    ):
+        raise ValueError(
+            "Adaptive crack search needs strict screening and a finite upper bound"
+        )
+    crack_depths = tuple(crack_depths)
+    if crack_limit is not None and any(v > crack_limit for v in crack_depths):
+        raise ValueError("Trial cracks exceed adaptive depth bound")
     seeds = list(circles)
     options = dict(grid or {})
     options["refine"] = False
@@ -451,6 +517,27 @@ def search_drawdown(
     limits = options.get("max_depth_below_toe")
     if limits is None and (grid is not None or not seeds):
         limits = model.H
+
+    def stress_issue(stage, name):
+        return (
+            any("tensile" in w.lower() for w in stage.get("warnings", []))
+            or stage.get("contact_review", {}).get("side_indices")
+            or (
+                name != "initial"
+                and any(
+                    s.get("stress_path", {}).get("warning") for s in stage["slices"]
+                )
+            )
+        )
+
+    if audit_slices is not None and (
+        allow_tension
+        or model._count(audit_slices) <= model.num_slices
+        or not 0 < mesh_tolerance < 1
+    ):
+        raise ValueError(
+            "Drawdown audit needs a finer mesh, strict screening and relative tolerance"
+        )
 
     def evaluate(v, depth):
         nonlocal trial_count, valid, excluded
@@ -505,15 +592,7 @@ def search_drawdown(
             if not stage or not model._valid(stage):
                 rejected[name + " equilibrium"] += 1
                 return values
-            if not allow_tension and (
-                stage.get("warnings")
-                or (
-                    name != "initial"
-                    and any(
-                        s.get("stress_path", {}).get("warning") for s in stage["slices"]
-                    )
-                )
-            ):
+            if not allow_tension and stress_issue(stage, name):
                 rejected[name + " stress"] += 1
                 terminal = history.get(names[-1])
                 if (
@@ -554,6 +633,30 @@ def search_drawdown(
         for circle in seeds:
             evaluate(circle, d)
 
+    if crack_limit is not None:
+        # Bracket the first admissible depth at each seed. Rebuild the full
+        # circle and pool loading at every trial, including crack water.
+        def at_depth(v, d):
+            if d not in sections:
+                m = sections[d] = copy(model)
+                m.crack_depth = d
+            return names[-1] in evaluate(v, d)
+
+        for key, values in list(scores.items()):
+            if key[3] != model.crack_depth or names[-1] in values:
+                continue
+            v = key[:3]
+            lo = model.crack_depth
+            for hi in np.linspace(lo, crack_limit, crack_steps + 1)[1:]:
+                if at_depth(v, float(hi)):
+                    for _ in range(10):
+                        mid = float((lo + hi) / 2)
+                        if at_depth(v, mid):
+                            hi = mid
+                        else:
+                            lo = mid
+                    break
+                lo = hi
     # Re-evaluate the full stress path even when optimizing a later stage.
     optimized = {}
     for name in names:
@@ -576,24 +679,77 @@ def search_drawdown(
             reached = [scores[key][name]]
 
             def objective(step, origin=origin, d=d, name=name, reached=reached):
-                value = evaluate(origin + model.H * step, d).get(name, 1e9)
+                v = origin + model.H * step[:3]
+                depth = d
+                if crack_limit is not None:
+                    depth = float(d + model.H * step[3])
+                    if not model.crack_depth <= depth <= crack_limit:
+                        return 1e9
+                    at_depth(v, depth)
+                value = evaluate(v, depth).get(name, 1e9)
                 reached[0] = min(reached[0], value)
                 return value
 
-            converged = _pattern_minimum(objective, 3, iterations, step=0.05)
+            converged = _pattern_minimum(
+                objective, 3 if crack_limit is None else 4, iterations, step=0.05
+            )
             if (
                 converged
-                and best[name]["crack_depth"] == d
+                and (crack_limit is not None or best[name]["crack_depth"] == d)
                 and reached[0] == best[name]["FS"]
             ):
                 optimized[name] = best[name]["circle"]
     for name, record in best.items():
         record["refinement_converged"] = optimized.get(name) == record["circle"]
+    audit_failures = {}
+    if audit_slices is not None:
+        for name, record in list(best.items()):
+            checked = copy(sections[record["crack_depth"]])
+            checked.num_slices = audit_slices
+            coarse = record["history"]
+            span = coarse["initial"]
+            fine = rapid_drawdown(
+                checked,
+                record["circle"],
+                initial,
+                final,
+                entry_range=(span["x_entry"],) * 2,
+                exit_range=(span["x_exit"],) * 2,
+                **parameters,
+            )
+            for stage in names[: names.index(name) + 1]:
+                t = fine.get(stage)
+                if not t or not model._valid(t):
+                    reason = "equilibrium"
+                elif stress_issue(t, stage):
+                    reason = "stress"
+                elif abs(coarse[stage]["FS"] / t["FS"] - 1) > mesh_tolerance:
+                    reason = "mesh change"
+                else:
+                    continue
+                audit_failures[name] = {
+                    "stage": stage,
+                    "reason": reason,
+                    "circle": record["circle"],
+                    "crack_depth": record["crack_depth"],
+                    "coarse_FS": record["FS"],
+                    "fine_FS": fine.get(name, {}).get("FS"),
+                    "contact_review": (t or {}).get("contact_review"),
+                    "warnings": fine.get("warnings", []),
+                }
+                del best[name]
+                break
+            else:
+                record.update(coarse_FS=record["FS"], FS=fine[name]["FS"], history=fine)
     last = best.get(names[-1])
     history = last["history"] if last else None
     warnings = (
         list(history["warnings"]) if last else ["No admissible terminal mechanism"]
     )
+    for name, issue in audit_failures.items():
+        warnings.append(
+            f"{name.capitalize()} minimum withheld after finer mesh check at {issue['stage']} stage ({issue['reason']})."
+        )
     if any("stress" in reason for reason in rejected):
         warnings.append(
             "Stress screening excluded mechanisms. Review tension, cracks and strength assumptions."
@@ -610,13 +766,16 @@ def search_drawdown(
             for bound in options.get(k, ())
         ):
             warnings.append("Governing center at a search limit. Expand the grid.")
-        if len(depths) > 1 and last["crack_depth"] == max(depths):
+        if (len(depths) > 1 or crack_limit is not None) and math.isclose(
+            last["crack_depth"], crack_limit or max(depths)
+        ):
             warnings.append(
                 "Governing crack at maximum trial depth. Check geological plausibility."
             )
     if last and iterations and not last["refinement_converged"]:
         warnings.append("Final surface refinement unconfirmed")
     return {
+        "audit_failures": audit_failures,
         "lowest_excluded": excluded,
         "requires_review": bool(warnings or not last),
         "critical_by_stage": best,

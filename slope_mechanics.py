@@ -237,7 +237,60 @@ def wall_thrust(profile, height, depth):
     return force, moment / force if force else 0.0
 
 
+def pullout_transfer(capacities, segment, axial_rigidity, slip_yield, slip):
+    """Discrete axial bar with tributary elastic-plastic soil springs, free far end.
+    capacities are integrated two-face resistance per segment, ordered from cut.
+    """
+    if not (
+        capacities
+        and all(0 <= v < math.inf for v in capacities)
+        and all(0 < v < math.inf for v in (segment, axial_rigidity, slip_yield))
+        and 0 <= slip < math.inf
+    ):
+        raise ValueError("Invalid pullout transfer data")
+
+    def integrate(tip):
+        force = 0.0
+        displacement = tip
+        for cap in reversed(capacities):
+            displacement += 0.5 * segment * force / axial_rigidity
+            force += cap * min(1.0, displacement / slip_yield)
+            displacement += 0.5 * segment * force / axial_rigidity
+        return displacement, force
+
+    tip = brentq(lambda v: integrate(v)[0] - slip, 0.0, slip, xtol=1e-300, maxiter=1000)
+    head, force = integrate(tip)
+    if not math.isclose(head, slip, rel_tol=1e-7):
+        raise ArithmeticError("Pullout compatibility failed")
+    return force
+
+
 def validate_support(d):
+    if d.get("distribute_bond") and (
+        "facing" not in d
+        or not ("adhesion" in d or "friction" in d)
+        or d.get("force_angle", d.get("angle", 0)) != d.get("angle", 0)
+        or any(
+            k in d for k in ("wall_pressure", "ito_diameter", "py_interaction", "helix")
+        )
+    ):
+        raise ValueError(
+            "Distributed transfer needs axial reinforcement, interface and facing"
+        )
+    if "pullout_law" in d:
+        law = d["pullout_law"]
+        if not ("friction" in d or "adhesion" in d) or set(law) != {
+            "axial_rigidity",
+            "slip_yield",
+            "slip",
+        }:
+            raise ValueError("Specify interface strength and pullout law")
+        pullout_transfer([1.0], 1.0, **law)
+    if "facing_length" in d and not (
+        0 < d["facing_length"] < d["length"] and "facing" in d
+    ):
+        raise ValueError("Specify facing capacity and embedded connection length")
+
     if "py_interaction" in d:
         args = d["py_interaction"]
         if (
@@ -367,11 +420,15 @@ def mobilize(model, d, base, r):
             if cover(v) < 0:
                 L = brentq(cover, u, v)
                 break
-    start = max(split, d.get("free", 0))
+    # A connected facing can transmit tension through a cut inside the block.
+    # Only the sheet beyond the back of the facing develops soil bond.
+    free = max(d.get("free", 0), d.get("facing_length", 0))
+    start = max(split, free)
     anchored = max(0.0, L - start)
     if anchored <= 1e-9 and "wall_pressure" not in d:
         return None
     limits = {"structural": d["capacity"]}
+    bond_weights = []
     if "helix" in d:
         info = dict(d["helix"])
         info["plates"] = [p for p in info["plates"] if p <= L]
@@ -385,12 +442,13 @@ def mobilize(model, d, base, r):
         limits["pullout"] = anchored * d["bond"]
     if "friction" in d or "adhesion" in d:
 
-        def interface(a, b):
+        def interface(a, b, anchored_side=False):
             if b <= a:
                 return 0.0
-            force = 0.0
-            for i in range(16):
-                t = a + (i + 0.5) * (b - a) / 16
+            caps = []
+            count = 64 if "pullout_law" in d or "facing_length" in d else 16
+            for i in range(count):
+                t = a + (i + 0.5) * (b - a) / count
                 X, Y = x + t * dx, y + t * dy
                 wt = model._column_weight(X, Y, model.surface_y(X), 1.0)
                 u = model.ru * wt if model.ru is not None else model._pressure(X, Y)
@@ -398,18 +456,31 @@ def mobilize(model, d, base, r):
                     u = float(model.pressure_field([(X, Y)])[0])
                     if not math.isfinite(u):
                         raise ValueError("Support extends outside pressure grid")
-                force += d.get("adhesion", 0) + d.get("friction", 0) * max(
+                if d.get("include_surcharge"):
+                    for lo, hi, q, *end in model.surcharges:
+                        if lo <= X < hi:
+                            wt += q + (
+                                (end[0] - q) * (X - lo) / (hi - lo) if end else 0.0
+                            )
+                strength = d.get("adhesion", 0) + d.get("friction", 0) * max(
                     0, wt - max(0, u)
                 )
-            return 2 * force * (b - a) / 16
+                caps.append(2 * strength * (b - a) / count)
+            if not anchored_side and d.get("distribute_bond"):
+                for i, cap in enumerate(caps):
+                    t = a + (i + 0.5) * (b - a) / count
+                    bond_weights.append((x + t * dx, y + t * dy, cap))
+            if anchored_side and "pullout_law" in d:
+                limits["transfer"] = pullout_transfer(
+                    caps, (b - a) / count, **d["pullout_law"]
+                )
+            return sum(caps)
 
-        limits["interface"] = interface(start, L)
+        limits["interface"] = interface(start, L, True)
         if "facing" in d:
-            limits["connection"] = d["facing"] + interface(d.get("free", 0), split)
+            limits["connection"] = d["facing"] + interface(free, split)
     elif "facing" in d:
-        limits["connection"] = d["facing"] + max(0.0, split - d.get("free", 0)) * d.get(
-            "bond", 0
-        )
+        limits["connection"] = d["facing"] + max(0.0, split - free) * d.get("bond", 0)
     if "shear" in d:
         limits["shear"] = d["shear"]
     if "moment" in d:
@@ -430,6 +501,8 @@ def mobilize(model, d, base, r):
             raise ValueError("The lateral pile solver uses feet and pounds")
         interaction = pile_transfer(split, d["length"], **d["py_interaction"])
         limits["py_transfer"] = interaction["shear"]
+    if d.get("distribute_bond"):
+        bond_weights.append((x, y, d["facing"]))
     governing = min(limits, key=limits.get)
     force = limits[governing] / d.get("spacing", 1)
     direction = (
@@ -443,6 +516,18 @@ def mobilize(model, d, base, r):
         "x": px,
         "y": py,
         "anchored": anchored,
+        "through_facing": split < d.get("facing_length", 0),
+        **(
+            {
+                "load_shares": [
+                    (X, Y, cap / limits["connection"])
+                    for X, Y, cap in bond_weights
+                    if cap > 0
+                ]
+            }
+            if bond_weights
+            else {}
+        ),
         "force": force,
         "governing": governing,
         "limits": limits,
@@ -462,18 +547,17 @@ def apply_supports(model, base, r):
         if not res:
             continue
         r["support_results"].append(res)
-        s = slices[min(len(slices) - 1, bisect_right(edges, res["x"]))]
         prefix = "passive_" if res["mode"] == "passive" else ""
-        for key, value in [
-            ("vertical", res["V"]),
-            ("horizontal", res["H"]),
-            (
-                "couple",
-                res["H"] * (res["y"] - s["base_y"])
-                - res["V"] * (res["x"] - s["x_mid"]),
-            ),
-        ]:
-            s[prefix + key] = s.get(prefix + key, 0.0) + value
+        # Equal mobilization fraction along the moving side. Collinear
+        # traction preserves both the resultant and moment of the cut force.
+        for x, y, fraction in res.get("load_shares", [(res["x"], res["y"], 1.0)]):
+            s = slices[min(len(slices) - 1, bisect_right(edges, x))]
+            for key, value in [
+                ("vertical", res["V"]),
+                ("horizontal", res["H"]),
+                ("couple", res["H"] * (y - s["base_y"]) - res["V"] * (x - s["x_mid"])),
+            ]:
+                s[prefix + key] = s.get(prefix + key, 0.0) + fraction * value
 
 
 def ito_matsui(spacing, diameter, c, phi, stress):

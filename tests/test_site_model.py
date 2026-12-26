@@ -2,7 +2,10 @@
 
 import json
 import os
+import runpy
+import sys
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -65,6 +68,7 @@ def test_slope_reverses_direction_and_translates_all_coordinates():
 
 def test_piles_use_local_water_and_separate_strengths():
     s = initial_site()
+    s["enabled"]["pile"] = True
     a, axial, _ = analysis_inputs(s, "PileCapacityPanel")
     b, lateral, _ = analysis_inputs(s, "LateralPilePanel")
     assert a["gwt_depth"] == b["gwt_depth"] == pytest.approx(9.4)
@@ -103,10 +107,66 @@ def window(app):
     app.processEvents()
 
 
-def test_site_round_trip_and_profile_locations(window, tmp_path):
+def test_main_defaults_to_desktop_with_optional_cli(app, monkeypatch, capsys):
+    from gui import app as desktop
+
+    script = str(Path(__file__).parents[1] / "main.py")
+    launches = []
+    monkeypatch.setattr(desktop, "main", lambda: launches.append("gui"))
+    monkeypatch.setattr(sys, "argv", [script])
+    monkeypatch.setattr("builtins.input", lambda _: "16")
+    runpy.run_path(script, run_name="__main__")
+    assert launches == ["gui"] and "Main Menu" not in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", [script, "--cli"])
+    runpy.run_path(script, run_name="__main__")
+    assert launches == ["gui"] and "Main Menu" in capsys.readouterr().out
+
+
+def test_startup_terrace_without_borings_pile_or_bond(window, tmp_path):
     from gui.site_project import read_project
 
     w = window
+    site = w.editor.site
+    assert {k for k, on in site["enabled"].items() if on} == {"wall", "footing", "strip"}
+    assert not site["borings"] and not w.borings_data and not w.spt._raw
+    assert not w.spt.tabs.isEnabled()
+    for panel in ("PileCapacityPanel", "TiebackPanel"):
+        with pytest.raises(ValueError, match="Enable"):
+            analysis_inputs(site, panel)
+
+    path = tmp_path / "empty.geo.json"
+    w.save_to(path)
+    empty = read_project(path)
+    assert empty["samples"] == empty["site"]["borings"] == {}
+    w.spt._add_boring()
+    w.spt._insert(w.spt.table, [5, 10, 1])
+    assert w.spt.tabs.isEnabled() and "B-1" in w.borings_data
+    w.replace(empty)
+    assert not w.spt._raw and not w.borings_data and not w.spt.tabs.isEnabled()
+    w.editor.new_stage()
+    w.spt._add_boring()
+    w.spt._insert(w.spt.table, [5, 10, 1])
+    w.spt.del_boring.click()
+    w.editor.change_stage(0)
+    assert not w.editor.site["borings"] and not w.borings_data and not w.spt._raw
+    assert not w.spt.tabs.isEnabled()
+
+
+@pytest.fixture
+def sampled_window(window):
+    spt = window.spt
+    spt._add_boring()
+    for row in [(5, 8, 1), (10, 12, 1), (15, 18, 1), (20, 25, 4), (25, 30, 4)]:
+        spt._insert(spt.table, row)
+    window.editor.select_object("B-1")
+    window.editor.object_boxes["x"].setValue(96)
+    return window
+
+
+def test_site_round_trip_and_profile_locations(sampled_window, tmp_path):
+    from gui.site_project import read_project
+
+    w = sampled_window
     w.spt._add_boring()
     w.spt._insert(w.spt.table, [12, 10, 1, 15, 0.85])
     w.editor.select_object("B-2")
@@ -168,8 +228,8 @@ def test_canvas_drag_undo_table_and_invalid_edit(window, app):
     assert ed.site["footing"]["width"] == 10
 
 
-def test_site_changes_refresh_unedited_panels_and_protect_edits(window):
-    w = window
+def test_site_changes_refresh_unedited_panels_and_protect_edits(sampled_window):
+    w = sampled_window
     w.nav.setCurrentRow(8)
     p = w.stack.currentWidget()
     assert p.form.values()["gwt_depth"] == 10.64
@@ -209,10 +269,13 @@ def test_new_project_no_fabricated_samples_or_applied_objects(window):
     assert window.stack.currentWidget().run_btn.isEnabled()
 
 
-def test_all_calculators_run_from_same_saved_site(window, tmp_path, app):
+def test_all_calculators_run_from_same_saved_site(sampled_window, tmp_path, app):
     from gui.site_project import read_project
 
-    w = window
+    w = sampled_window
+    for key in ("pile", "anchor"):
+        w.editor.select_object(key)
+        w.editor.enabled.click()
     path = tmp_path / "terrace.geo.json"
     w.save_to(path)
     w.replace(read_project(path), path)
@@ -240,14 +303,15 @@ def test_all_calculators_run_from_same_saved_site(window, tmp_path, app):
     assert w.editor.site == before
 
 
-def test_water_at_grade_and_moving_a_pile(window, app):
+def test_water_at_grade_and_moving_a_pile(sampled_window, app):
     from PyQt6.QtTest import QTest
 
     from gui.qt import Qt, QtCore
 
-    w = window
+    w = sampled_window
     ed = w.editor
     trial = deepcopy(ed.site)
+    trial["enabled"]["pile"] = True
     trial["water"] = trial["ground"].copy()
     ed.commit(trial)
     app.processEvents()

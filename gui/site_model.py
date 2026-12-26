@@ -245,7 +245,7 @@ def soil(name, kind, bottom, color, gamma=115, sat=125, phi=32, c=0, E=350):
 def initial_site(example=True):
     site = {
         **cad.defaults(),
-        "enabled": {k: example for k in OBJECTS},
+        "enabled": {k: example and k in ("footing", "wall", "strip") for k in OBJECTS},
         "name": "Terrace study" if example else "Untitled site",
         "x": [0, 25, 45, 65, 90, 120],
         "ground": [22, 22, 32, 42, 42, 42],
@@ -262,7 +262,7 @@ def initial_site(example=True):
         "wall": {"x": 12, "height": 10, "width": 5, "cover": 2, "q": 0},
         "anchor": {"length": 16, "diameter": 6, "angle": 15, "code": 1},
         "strip": {"x": 72, "width": 10, "q": 350},
-        "borings": {"B-1": 96},
+        "borings": {} if example else {"B-1": 96},
     }
     if not example:
         site.update(
@@ -404,8 +404,8 @@ def _validate_section(s):
             raise ValueError("Front cover must be less than wall height.")
         if k == "anchor" and type(item["code"]) is not int:
             raise ValueError("Use an integer bond soil code.")
-    if not isinstance(s["borings"], dict) or not s["borings"]:
-        raise ValueError("Keep at least one boring location.")
+    if not isinstance(s["borings"], dict):
+        raise ValueError("Expected a mapping of boring names to stations.")
     for bid, x in s["borings"].items():
         title(bid)
         number(x, xs[0], xs[-1], "Boring station")

@@ -38,6 +38,7 @@ def test_concave_lens_column_overlap_and_stresses():
     s["regions"].append({"material": 0, "points": [[43, 4], [50, 4], [50, 8], [43, 8]]})
     assert Column(s, 45).material(26)["name"] == "Sandy fill"
     s["pile"]["x"] = 45
+    s["enabled"]["pile"] = True
     _, layers, _ = analysis_inputs(s, "PileCapacityPanel")
     assert layers[2]["phi"] == 38 and layers[4]["phi"] == 32
 
@@ -92,6 +93,7 @@ def test_transformed_region_load_pond_and_slices():
 
 def test_instance_targets_and_anchored_wall():
     s = initial_site()
+    s["enabled"]["anchor"] = True
     for k in ("wall", "footing", "pile"):
         key = cad.duplicate(s, k)
         assert cad.target(s, k) == key
@@ -150,6 +152,7 @@ def test_stages_and_v1_migration(window, tmp_path):
     data = read_project(Path(__file__).parents[1] / "examples/sites/Terrace.geo.json")
     assert data["version"] == 2 and data["site"] == initial_site()
     w.replace(data)
+    w.spt._add_boring()
     ed = w.editor
     ed.new_stage()
     ed.select_object("footing")

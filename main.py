@@ -1,4 +1,4 @@
-"""Entry point and backward-compatible facade for the geotechnical calculators.
+"""Launch the desktop GUI by default or run the calculator menu with --cli.
 
 The calculators now live in domain modules (soil_properties, settlements,
 lateral_earth_pressures, liquefaction, bearing_capacity, slope_stability) with
@@ -114,4 +114,11 @@ def main_menu():
 
 
 if __name__ == "__main__":
-    main_menu()
+    import sys
+
+    if "--cli" in sys.argv[1:]:
+        main_menu()
+    else:
+        from gui.app import main as launch_gui
+
+        launch_gui()

@@ -4,10 +4,14 @@ Run the following commands in the repository root with your Python environment a
 
 ```sh
 python -m pip install -r requirements.txt
-python -m gui.app
+python main.py
 ```
 
-In PyCharm, run `gui/app.py`. The desktop starts with a fictitious terrace section. Use **New** for a flat template with one soil, one empty boring and no enabled structures. The supplied numerical values are examples throughout the program. Replace them with project data and review every calculation independently.
+In PyCharm, run `main.py` to open the desktop GUI. The example terrace starts with a wall, footing and surface load. Use **Subsurface (SPT) → Add boring** to enter field data. To include a pile or a wall tieback, select **Pile** or **Anchor** under **Objects** and check **Include in site**.
+
+Use **New** for a flat template with one soil, one empty boring and no enabled structures. The supplied numerical values are examples throughout the program. Replace them with project data and review every calculation independently.
+
+The terminal menu is available with `python main.py --cli`. The desktop also runs with `python -m gui.app`.
 
 ## Analyze construction stages
 See [the engine comparison](ENGINE_COMPARISON.md) for supported formulations and benchmark differences.

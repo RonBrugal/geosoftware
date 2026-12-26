@@ -19,6 +19,9 @@ def test_shared_settings_csv_and_boring_edits(app, tmp_path):
     from gui.panels.spt_panel import SPTPanel
     window = SimpleNamespace(borings_data={})
     spt = SPTPanel(window)
+    spt._add_boring()
+    for row in [(5, 8, 1), (10, 12, 1), (15, 18, 1), (20, 25, 4), (25, 30, 4)]:
+        spt._insert(spt.table, row)
     spt.table.item(0, 3).setText("16")
     spt.table.item(0, 4).setText("0.8")
     spt.params._editors["gwt_depth"][1].setValue(3)

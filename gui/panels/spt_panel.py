@@ -17,15 +17,6 @@ _SOIL_TYPES = (
     "5 Clayey sand  6 Silt"
 )
 
-_SEED_ROWS = [  # a usable starting boring
-    (5.0, 8, 1),
-    (10.0, 12, 1),
-    (15.0, 18, 1),
-    (20.0, 25, 4),
-    (25.0, 30, 4),
-]
-
-
 class SPTPanel(QtWidgets.QWidget):
     title = "Subsurface (SPT) Data Entry"
 
@@ -33,29 +24,29 @@ class SPTPanel(QtWidgets.QWidget):
         super().__init__(parent)
         self.window_ref = window
         # Keep unfinished edits separate from valid, published profiles.
-        self._raw = {"B-1": [list(r) for r in _SEED_ROWS]}
+        self._raw = {}
+        self._layers = {}
+        self._prev_bid = ""
         # Suppress auto-rebuild while the table is being populated programmatically.
         self._loading = False
-        self._layers = {"B-1": []}
 
         # ----- left: boring management + correction params + build -----
         self.site = None
         self.on_profiles_changed = None
         self.boring_combo = QtWidgets.QComboBox()
-        self.boring_combo.addItems(list(self._raw.keys()))
         self.boring_combo.currentTextChanged.connect(self._on_boring_changed)
 
         add_boring = QtWidgets.QPushButton("Add boring")
         add_boring.clicked.connect(self._add_boring)
-        del_boring = QtWidgets.QPushButton("Remove boring")
-        del_boring.clicked.connect(self._remove_boring)
+        self.del_boring = QtWidgets.QPushButton("Remove boring")
+        self.del_boring.clicked.connect(self._remove_boring)
 
         boring_box = QtWidgets.QGroupBox("Boring")
         bb = QtWidgets.QVBoxLayout(boring_box)
         bb.addWidget(self.boring_combo)
         row = QtWidgets.QHBoxLayout()
         row.addWidget(add_boring)
-        row.addWidget(del_boring)
+        row.addWidget(self.del_boring)
         bb.addLayout(row)
 
         self.params = FormBuilder([
@@ -127,8 +118,8 @@ class SPTPanel(QtWidgets.QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(splitter)
 
-        self._load_table("B-1")
-        self._build()  # auto-store the seed boring so analyses work immediately
+        self._load_table("")
+        self._build()
 
     # ---- auto-rebuild ----
     def _on_cell_changed(self, *args):
@@ -180,6 +171,9 @@ class SPTPanel(QtWidgets.QWidget):
 
     def _load_table(self, bid):
         prev, self._loading = self._loading, True
+        self.tabs.setEnabled(bool(bid))
+        self.boring_combo.setEnabled(bool(bid))
+        self.del_boring.setEnabled(bool(bid))
         for table, source in ((self.table, self._raw), (self.layer_table, self._layers)):
             table.setRowCount(0)
             for row in source.get(bid, []):
@@ -187,6 +181,8 @@ class SPTPanel(QtWidgets.QWidget):
         self._loading = prev
 
     def _save_table(self, bid):
+        if bid not in self._raw:
+            return
         for table, target in ((self.table, self._raw), (self.layer_table, self._layers)):
             target[bid] = [[table.item(r, c).text().strip() for c in range(table.columnCount())]
                            for r in range(table.rowCount())]
@@ -213,13 +209,10 @@ class SPTPanel(QtWidgets.QWidget):
     # ---- boring management ----
     def _on_boring_changed(self, new_bid):
         # Save the table we are leaving, then load the new one.
-        if self._prev_bid and self._prev_bid in self._raw:
-            self._save_table(self._prev_bid)
+        self._save_table(self._prev_bid)
         self._load_table(new_bid)
         self._prev_bid = new_bid
         self._show_station()
-
-    _prev_bid = "B-1"
 
     def _add_boring(self):
         i = len(self._raw) + 1
@@ -227,7 +220,6 @@ class SPTPanel(QtWidgets.QWidget):
         while bid in self._raw:
             i += 1
             bid = f"B-{i}"
-        self._save_table(self.boring_combo.currentText())
         self._raw[bid] = []
         self.boring_combo.addItem(bid)
         self.boring_combo.setCurrentText(bid)
@@ -235,8 +227,8 @@ class SPTPanel(QtWidgets.QWidget):
 
     def _remove_boring(self):
         bid = self.boring_combo.currentText()
-        if len(self._raw) <= 1:
-            return  # keep at least one boring
+        if not bid:
+            return
         self._raw.pop(bid, None)
         self._layers.pop(bid, None)
         self.window_ref.borings_data.pop(bid, None)
@@ -248,7 +240,9 @@ class SPTPanel(QtWidgets.QWidget):
         if self.site is None:
             return
         bid = self.boring_combo.currentText()
-        if bid in self.site["borings"]:
+        if not bid:
+            self.auto_hint.setText("Use Add boring to create a location in the site model.")
+        elif bid in self.site["borings"]:
             from gui.site_model import Column
             x = self.site["borings"][bid]
             col = Column(self.site, x)
@@ -322,7 +316,9 @@ class SPTPanel(QtWidgets.QWidget):
                                  f"{n160:7.2f} {e_str}")
             out_lines.append("")
 
-        if not out_lines:
+        if not self._raw:
+            out_lines = ["No borings. Select Add boring to enter SPT samples."]
+        elif not out_lines:
             out_lines = ["No valid rows to build. Enter depth / N / soil type."]
 
         self.preview.setPlainText("\n".join(out_lines))

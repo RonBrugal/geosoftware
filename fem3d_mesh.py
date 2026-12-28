@@ -186,7 +186,9 @@ class Mesh:
             raise ValueError("Non-manifold tetrahedral mesh.")
         return faces[count == 1], ix[first[count == 1] // 4]
 
-    def split_plane(self, axis, value, *, kn, kt, mu):
+    def split_plane(
+        self, axis, value, *, kn, kt, mu, integrated=False, sliding=False, **options
+    ):
         """Split an existing planar internal mesh boundary, pairing both sides for contact.
         Return a new mesh and Contacts. Rebuild boundary masks after splitting.
         """
@@ -214,13 +216,19 @@ class Mesh:
         left, right = m.face_nodes(f), m.face_nodes(mapping[f])
         a, b, c = self.vertices[f].transpose(1, 0, 2)
         area = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
+        if integrated or sliding:
+            from fem3d_extensions import SurfaceJoint
+
+            return m, SurfaceJoint(
+                m, left, right, axis, area, kn, kt, mu, sliding=sliding, **options
+            )
         pairs, idx = np.unique(
             np.column_stack([left.ravel(), right.ravel()]), axis=0, return_inverse=True
         )
         weights = np.bincount(
             idx.ravel(), np.repeat(area / left.shape[1], left.shape[1])
         )
-        return m, Contacts(pairs, np.eye(3)[axis], weights, kn, kt, mu)
+        return m, Contacts(pairs, np.eye(3)[axis], weights, kn, kt, mu, **options)
 
     def plane(self, dim, value):
         return np.flatnonzero(np.isclose(self.xyz[:, dim], value, atol=1e-9, rtol=0))

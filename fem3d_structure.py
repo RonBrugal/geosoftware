@@ -172,3 +172,45 @@ class Structure:
     def forces(self, displacement):
         u = self.T @ np.asarray(displacement).ravel()[self.ids]
         return [k @ u[ix] for ix, k in self.members]
+
+
+def flexure(length, EI, mass, n, *, shear=None, cantilever=False):
+    """Uniform beam or unit-width plate strip, consistent translational mass.
+    Return full bending stiffness, mass and free DOFs in (deflection, slope) order.
+    """
+    from fem3d_mesh import assemble
+
+    if n < 1 or min(length, EI, mass) <= 0 or (shear is not None and shear <= 0):
+        raise ValueError("Invalid flexural member.")
+    h = length / n
+    k = frame(np.zeros(3), np.array([h, 0, 0]), 1, EI, 1)
+    ix = [1, 5, 7, 11]
+    k = k[np.ix_(ix, ix)]
+    if shear is not None:
+        phi = 12 * EI / (shear * h * h)
+        rot = np.array([0, 1, 0, -1])
+        k = (k + phi * EI / h * np.outer(rot, rot)) / (1 + phi)
+    m = (
+        mass
+        * h
+        / 420
+        * np.array(
+            [
+                [156, 22 * h, 54, -13 * h],
+                [22 * h, 4 * h * h, 13 * h, -3 * h * h],
+                [54, 13 * h, 156, -22 * h],
+                [-13 * h, -3 * h * h, -22 * h, 4 * h * h],
+            ]
+        )
+    )
+    ids = 2 * np.arange(n)[:, None] + np.arange(4)
+    size = 2 * n + 2
+
+    def build(a):
+        return assemble(np.broadcast_to(a, (n, 4, 4)), ids, ids, (size, size))
+
+    return (
+        build(k),
+        build(m),
+        np.setdiff1d(np.arange(size), [0, 1 if cantilever else 2 * n]),
+    )

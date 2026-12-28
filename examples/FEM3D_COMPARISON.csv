@@ -1,0 +1,131 @@
+case,measurement,unit,geo_freeware,reference,difference_pct,status,scope
+RS3 Consolidation 1,analytical Tv=0.0001,m,0.0002900090748991285,0.0002794084924659208,3.7939370917656197,selected outputs,Settlement samples
+RS3 Consolidation 1,analytical Tv=0.0005,m,0.0008902973163371722,0.0008886129629214677,0.18954859831967003,selected outputs,Settlement samples
+RS3 Consolidation 1,analytical Tv=0.001,m,0.0012929800282501414,0.0012916415723656235,0.10362440425841384,selected outputs,Settlement samples
+RS3 Consolidation 1,analytical Tv=0.005,m,0.0029400622189350123,0.002948703602661599,-0.29305704780862785,selected outputs,Settlement samples
+RS3 Consolidation 1,analytical Tv=0.01,m,0.004172948520450962,0.0041806272852623035,-0.18367494367199383,selected outputs,Settlement samples
+RS3 Consolidation 1,analytical Tv=0.05,m,0.00933156363548406,0.009366947700254395,-0.377754482064348,selected outputs,Settlement samples
+RS3 Consolidation 1,analytical Tv=0.1,m,0.013218705408696073,0.013250126962342254,-0.23714152879805125,selected outputs,Settlement samples
+RS3 Consolidation 1,analytical Tv=0.5,m,0.028162964300563205,0.0283742162060644,-0.7445206731597515,selected outputs,Settlement samples
+RS3 Consolidation 1,analytical Tv=1,m,0.034431688404828645,0.03458933018425961,-0.45575262253185084,selected outputs,Settlement samples
+RS3 Consolidation 1,plotted Tv=1,m,0.034431688404828645,0.0341,0.9726932692922183,selected outputs,Settlement samples
+RS3 Consolidation 2,center pressure Tv=0.0001,kPa,0.5030915393687678,0.5028043049859869,0.05712647643080399,selected outputs,Mandel pressure series
+RS3 Consolidation 2,center pressure Tv=0.0005,kPa,0.5064292669123845,0.5063048717960306,0.024569211809617953,selected outputs,Mandel pressure series
+RS3 Consolidation 2,center pressure Tv=0.001,kPa,0.5090429303194688,0.508953030223192,0.017663731412958954,selected outputs,Mandel pressure series
+RS3 Consolidation 2,center pressure Tv=0.005,kPa,0.5204635509566671,0.5203712591358085,0.017735764463979214,selected outputs,Mandel pressure series
+RS3 Consolidation 2,center pressure Tv=0.01,kPa,0.5292852610601458,0.529146503277412,0.026222942393917984,selected outputs,Mandel pressure series
+RS3 Consolidation 2,center pressure Tv=0.05,kPa,0.4968093065313444,0.49677140541622494,0.007629488071625324,selected outputs,Mandel pressure series
+RS3 Consolidation 2,center pressure Tv=0.1,kPa,0.3823126228295304,0.38218634810176494,0.03304009376384569,selected outputs,Mandel pressure series
+RS3 Consolidation 2,center pressure Tv=0.5,kPa,0.04146488202258766,0.04097760226869863,1.1891368135544886,selected outputs,Mandel pressure series
+RS3 Consolidation 2,center pressure Tv=1,kPa,0.0025876791522949846,0.0025112386386296546,3.043936664937683,selected outputs,Mandel pressure series
+RS3 Dynamics 1,vertical period,s,0.2554203390259713,0.256,-0.22643006797997203,selected outputs,Period only
+RS3 Dynamics 2,first bending mode,Hz,24.836471330280492,24.836470664490257,2.680695837914841e-06,reduced,"Equivalent beam, first mode only"
+RS3 Dynamics 3,first bending mode,Hz,3.1626063612998876,3.162592614726594,0.00043466152514992217,reduced,"Equivalent beam, first mode only"
+RS3 Dynamics 4,first bending mode,Hz,3.162606350911152,3.162592614726594,0.00043433303719984164,reduced,"Equivalent beam, first mode only"
+RS3 Dynamics 5,peak magnitude 1 s alpha=0.0,m,0.0817578236352745,0.08175856887572572,-0.0009115135715544566,selected outputs,Harmonic peak and RMS vs analytical oscillator
+RS3 Dynamics 5,RMS 1 s alpha=0.0,m,0.043763554139429915,0.04376385309899983,-0.0006831198551829865,selected outputs,Harmonic peak and RMS vs analytical oscillator
+RS3 Dynamics 5,peak magnitude 1 s alpha=5.657,m,0.06693065836261651,0.0669312051481156,-0.0008169365811903102,selected outputs,Harmonic peak and RMS vs analytical oscillator
+RS3 Dynamics 5,RMS 1 s alpha=5.657,m,0.02441864718001698,0.0244188862739269,-0.000979135195759922,selected outputs,Harmonic peak and RMS vs analytical oscillator
+RS3 Dynamics 6,mid-height half-step arrival fixed,s,0.1575,0.16,-1.5625000000000013,selected outputs,Half-step arrival only
+RS3 Dynamics 6,mid-height half-step arrival viscous,s,0.1575,0.16,-1.5625000000000013,selected outputs,Half-step arrival only
+RS3 Dynamics 7,peak absolute vertical displacement time,s,0.71,0.62,14.516129032258059,timing proxy,Displacement peak vs first arrival
+RS3 Groundwater 1,maximum head,m,4.247057805117369,4.46,-4.774488674498451,reduced,Dupuit approximation
+RS3 Groundwater 1,location,m,4.0,4.25,-5.882352941176471,reduced,Dupuit approximation
+RS3 Groundwater 2,head x=-1,m,0.6935215837104891,0.7,-0.9254880413586924,selected outputs,Cylinder flow samples
+RS3 Groundwater 2,head x=1,m,0.30652130928522625,0.3,2.1737697617420877,selected outputs,Cylinder flow samples
+RS3 Groundwater 3,plotted head x=0m,m,4.474432923885141,4.49,-0.346705481399982,selected outputs,Graph samples
+RS3 Groundwater 3,plotted head x=8m,m,3.8359745169278625,3.86,-0.622421841247082,selected outputs,Graph samples
+RS3 Groundwater 3,plotted head x=16m,m,1.9539052148813176,1.87,4.486909886701472,selected outputs,Graph samples
+RS3 Groundwater 3,plotted head x=24m,m,0.5006274883697786,0.45,11.250552971061898,selected outputs,Graph samples
+RS3 Groundwater 3,plotted head x=32m,m,0.14323892618531892,0.14,2.3135187037992155,selected outputs,Graph samples
+RS3 Groundwater 3,plotted head x=40m,m,0.07503945241563714,0.08,-6.200684480453574,selected outputs,Graph samples
+RS3 Groundwater 14,analytical v=0.000864 z=0.5,m,-0.4371461053748561,-0.4371452765262696,-0.00018960483642268552,selected outputs,Steady Gardner column
+RS3 Groundwater 14,analytical v=0.000864 z=1,m,-0.841436788184509,-0.8414349212595709,-0.00022187395494507645,selected outputs,Steady Gardner column
+RS3 Groundwater 14,analytical v=-0.000864 z=0.5,m,-0.5670705910702335,-0.567071996552622,0.0002478490204095197,selected outputs,Steady Gardner column
+RS3 Groundwater 14,analytical v=-0.000864 z=1,m,-1.1885300061447488,-1.1885346374836052,0.00038966797519891143,selected outputs,Steady Gardner column
+RS3 Groundwater 15,steady head r=0.15,m,4.894166337123539,4.887007214682809,0.14649297875437656,selected outputs,Confined steady well
+RS3 Groundwater 15,steady head r=1.0,m,8.666378507079953,8.661207505095433,0.059703014637136814,selected outputs,Confined steady well
+RS3 Groundwater 15,steady head r=10.0,m,13.244212373807231,13.242054998091856,0.016291849835139156,selected outputs,Confined steady well
+RS3 Groundwater 16,well head,m,12.03881399569228,12.036198409249828,0.021731001380322305,reduced,Dupuit approximation
+RS3 Groundwater 17,case 1 t=100,ratio,0.9987461866288493,0.9990719249358494,-0.0326040897426907,reduced,Pressure diffusion only
+RS3 Groundwater 17,case 1 t=500,ratio,0.765461115827676,0.7651023083575831,0.046896665475119115,reduced,Pressure diffusion only
+RS3 Groundwater 17,case 1 t=1000,ratio,0.4659781558052966,0.46522172242349674,0.16259631598012103,reduced,Pressure diffusion only
+RS3 Groundwater 17,case 1 t=2000,ratio,0.17059957498050582,0.1700207388307392,0.3404503202064449,reduced,Pressure diffusion only
+RS3 Groundwater 17,case 2 t=100,ratio,0.9999999997132875,0.9999999999949316,-2.8164415244589876e-08,reduced,Pressure diffusion only
+RS3 Groundwater 17,case 2 t=500,ratio,0.9963804686923234,0.9965171974943482,-0.013720666574400013,reduced,Pressure diffusion only
+RS3 Groundwater 17,case 2 t=1000,ratio,0.9462527040324715,0.9463475619027613,-0.01002357633795856,reduced,Pressure diffusion only
+RS3 Groundwater 17,case 2 t=2000,ratio,0.7653561732359553,0.7651023083575831,0.033180513978210736,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 1 t=0.1,ratio,0.9485365103336846,0.9493053626844702,-0.0809910468230611,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 1 t=0.25,ratio,0.6858486893588677,0.6854457668903521,0.05878254531259528,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 1 t=0.5,ratio,0.3713434669487976,0.3707774297995239,0.15266224526659433,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 1 t=1.0,ratio,0.10831386315234637,0.10797704444410902,0.3119354766296555,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 2 t=0.1,ratio,0.9906360046807745,0.9907781850673876,-0.014350375165294568,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 2 t=0.25,ratio,0.9400093794428817,0.9400033598227988,0.0006403828262887217,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 2 t=0.5,ratio,0.8558927390855712,0.8558671945863794,0.0029846335218085478,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 2 t=1.0,ratio,0.7095067657150909,0.7094596169925729,0.0066457232221126305,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 3 t=0.1,ratio,0.9064821198870239,0.9078740132495835,-0.15331349308893383,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 3 t=0.25,ratio,0.45703711633036803,0.4557026347396654,0.2928404378142376,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 3 t=0.5,ratio,0.10167794468132126,0.10067353563650501,0.9976892521613586,reduced,Pressure diffusion only
+RS3 Groundwater 18,case 3 t=1.0,ratio,0.004260961043622138,0.004170422846788219,2.1709596403070925,reduced,Pressure diffusion only
+RS3 Joint 1,T4 top movement,mm,1.5996969696969667,1.6,-0.01893939393958488,selected outputs,Column displacement
+RS3 Joint 1,T10 top movement,mm,1.5996969696968697,1.6,-0.018939393945649474,selected outputs,Column displacement
+RS3 Joint 2,T4 top movement,mm,24.49682323795788,24.5,-0.012966375682122116,selected outputs,Gravity displacement
+RS3 Joint 2,T10 top movement,mm,24.495454545452628,24.5,-0.018552875703560935,selected outputs,Gravity displacement
+RS3 Joint 3,T4 opening,mm,0.9374881606364833,0.9375,-0.001262865441778634,selected outputs,Bonded pressure displacement
+RS3 Joint 3,T10 opening,mm,0.9374881606364821,0.9375,-0.0012628654419089003,selected outputs,Bonded pressure displacement
+RS3 Stress 1,Boussinesq 2m r=0.1,m per MN,0.00013692372623224706,0.00014483099821362475,-5.459654410248915,selected outputs,Finite domain vs half-space
+RS3 Stress 1,Boussinesq 2m r=0.2,m per MN,6.494689238980956e-05,7.241549910681237e-05,-10.313547250412054,selected outputs,Finite domain vs half-space
+RS3 Stress 1,Boussinesq 2m r=0.3,m per MN,4.091558695728746e-05,4.827699940454159e-05,-15.248280833629476,selected outputs,Finite domain vs half-space
+RS3 Stress 1,Boussinesq 20m r=0.1,m per MN,0.00014271196559992533,0.00014483099821362475,-1.4631070971242353,selected outputs,Finite domain vs half-space
+RS3 Stress 1,Boussinesq 20m r=0.2,m per MN,7.075161333032351e-05,7.241549910681237e-05,-2.297692893112067,selected outputs,Finite domain vs half-space
+RS3 Stress 1,Boussinesq 20m r=0.3,m per MN,4.682601308438728e-05,4.827699940454159e-05,-3.0055437124325692,selected outputs,Finite domain vs half-space
+RS3 Stress 2,radial closure r=1,m,0.0035691723543722345,0.0036,-0.8563234896601507,selected outputs,Radial closure
+RS3 Stress 2,radial closure r=2,m,0.0017691591534423404,0.0018,-1.7133803643144196,selected outputs,Radial closure
+RS3 Stress 3,outermost yielded point dilation 0,m,1.7147300190085553,1.7349981445794187,-1.1681929248274003,selected outputs,Yield radius only
+RS3 Stress 3,outermost yielded point dilation 30,m,1.7147300190085553,1.7349981445794187,-1.1681929248274003,selected outputs,Yield radius only
+RS3 Stress 15,fixed soil shaft,kN,271.4342981394822,282.0,-3.7467027874176515,reduced,Fixed soil axial load transfer
+RS3 Stress 15,fixed soil shaft + toe,kN,493.4342981394338,502.0,-1.7063151116665751,reduced,Fixed soil axial load transfer
+RS3 Stress 16,analytical thin plate n=8,m,219.67801705565975,221.80445527497983,-0.9586995070427456,selected outputs,"Analytical plate only, manual load conflict"
+RS3 Stress 16,analytical thin plate n=16,m,221.27802263078013,221.80445527497983,-0.2373408791753357,selected outputs,"Analytical plate only, manual load conflict"
+RS3 Stress 16,analytical thin plate n=32,m,221.67314881629883,221.80445527497983,-0.05919919801349793,selected outputs,"Analytical plate only, manual load conflict"
+PLAXIS Dam,crest spectrum peak 1,Hz,2.9,2.9,0.0,selected outputs,"Crest spectrum, two dominant peaks only"
+PLAXIS Dam,crest spectrum peak 2,Hz,6.4,6.4,0.0,selected outputs,"Crest spectrum, two dominant peaks only"
+PLAXIS Ground response,fundamental,Hz,1.5000562651788518,1.5,0.003751011923454802,reduced,"First mode only, no accelerogram"
+PLAXIS Lamb,peak absolute vertical displacement time,s,0.5650000000000001,0.6115731468245069,-7.615302775527387,timing proxy,Displacement peak vs estimated Rayleigh timing
+PLAXIS Beam,first frequency,Hz,1.5715975907621105,1.57,0.10175737338282881,reduced,"Equivalent unit strip, first mode and displacement"
+PLAXIS Beam,first period,s,0.636295197878913,0.637,-0.11064397505290952,reduced,"Equivalent unit strip, first mode and displacement"
+PLAXIS Beam,midspan,m,0.13014322916621726,0.1302,-0.04360279092377022,reduced,"Equivalent unit strip, first mode and displacement"
+PLAXIS Biot,active fluid stress,kPa,35720.0,35720.0,0.0,reduced,"Equivalent borehole increments, modified boundary"
+PLAXIS Biot,normalized closure r=0.1,ratio,0.49808318993944106,0.5,-0.38336201211178755,reduced,"Equivalent borehole increments, modified boundary"
+PLAXIS Biot,normalized closure r=0.5,ratio,0.09862695182746874,0.1,-1.3730481725312687,reduced,"Equivalent borehole increments, modified boundary"
+PLAXIS TheisThiem,steady head r=10.0,m,13.53591900183532,13.534,0.01417911803841117,selected outputs,Steady only
+PLAXIS TheisThiem,steady head r=100.0,m,14.267959042446066,14.267,0.006722103077494565,selected outputs,Steady only
+PLAXIS Earth dam,upstream discharge,m3/s,0.0005634404652495354,0.000546,3.194224404676808,selected outputs,Assumed coarse soil curve and toe outlet
+PLAXIS Wells,top outflow,m3/day,1.0000000000000115,1.0,1.1546319456101628e-12,selected outputs,Total discharge only
+PLAXIS compression,1 ux,mm,-0.9374999999999991,-0.9375,9.473903143468003e-14,selected outputs,Constrained displacements
+PLAXIS compression,1 uz,mm,0.3124999999999995,0.3125,-1.5987211554602254e-13,selected outputs,Constrained displacements
+PLAXIS compression,2 ux,mm,0.3124999999999995,0.3125,-1.5987211554602254e-13,selected outputs,Constrained displacements
+PLAXIS compression,2 uz,mm,-0.9374999999999991,-0.9375,9.473903143468003e-14,selected outputs,Constrained displacements
+PLAXIS compression,3 ux,mm,-0.6249999999999996,-0.625,7.105427357601002e-14,selected outputs,Constrained displacements
+PLAXIS compression,3 uz,mm,-0.6249999999999993,-0.625,1.0658141036401503e-13,selected outputs,Constrained displacements
+PLAXIS shear,magnitude,strain,0.002499999999999995,0.0025,-2.0816681711721685e-13,selected outputs,Shear magnitude
+PLAXIS Bishop,vertical z=0,kPa,-43.263544827400274,-43.264,0.00105208163768682,selected outputs,Effective stresses
+PLAXIS Bishop,vertical z=2,kPa,-3.263544827401006,-3.264000000000003,0.013945238939858039,selected outputs,Effective stresses
+PLAXIS Bishop,horizontal z=0,kPa,-10.815886206850069,-10.816,0.00105208163768682,selected outputs,Effective stresses
+PLAXIS Bishop,horizontal z=2,kPa,-0.8158862068502515,-0.8160000000000007,0.013945238939858039,selected outputs,Effective stresses
+PLAXIS Undrained,case 1 local volumetric strain,strain,-0.00019801980198019822,-0.000198,-0.01000100010011854,reduced,"Equivalent constrained tangent, local strain"
+PLAXIS Undrained,case 2 local volumetric strain,strain,-0.009457159069415534,-0.009569,1.1687838915713826,reduced,"Equivalent constrained tangent, local strain"
+PLAXIS Undrained,case 3 local volumetric strain,strain,-0.0075884049172863744,-0.007799,2.7002831480141802,reduced,"Equivalent constrained tangent, local strain"
+PLAXIS MC,failure (displacement control),kPa,6.464101615137754,6.4641,2.498627425638985e-05,selected outputs,Displacement controlled failure
+PLAXIS HS,triaxial compression,kPa,-372.85919747234686,-372.85,-0.002466802292300146,selected outputs,Failure stresses only
+PLAXIS HS,triaxial extension,kPa,-26.057871310931223,-26.06,0.008168415459616917,selected outputs,Failure stresses only
+PLAXIS Anchor,loose uniform,kN,200.00000000000364,200.0,1.8189894035458565e-12,reduced,Prescribed shaft limits in fixed ground
+PLAXIS Anchor,loose linear,kN,200.0,200.0,0.0,reduced,Prescribed shaft limits in fixed ground
+PLAXIS Anchor,dense uniform,kN,752.0000000000146,752.0,1.9350951101551664e-12,reduced,Prescribed shaft limits in fixed ground
+PLAXIS Anchor,dense linear,kN,752.0,752.0,0.0,reduced,Prescribed shaft limits in fixed ground
+PLAXIS Plates,case 1 deflection,mm,25.600000000026377,25.6,1.0302869668521453e-10,reduced,Reduced unit strips
+PLAXIS Plates,case 1 support shear,kN/m,50.00000000005298,51.49,-2.8937657796601743,reduced,Reduced unit strips
+PLAXIS Plates,case 1 moment,kNm/m,25.00000000002649,25.0,1.0595613275654614e-10,reduced,Reduced unit strips
+PLAXIS Plates,case 2 deflection,mm,31.85000000003598,31.85,1.1296179411369756e-10,reduced,Reduced unit strips
+PLAXIS Plates,case 2 support shear,kN/m,100.00000000007685,101.34,-1.3222814287775322,reduced,Reduced unit strips
+PLAXIS Plates,case 2 moment,kNm/m,25.000000000038426,25.02,-0.0799360510054893,reduced,Reduced unit strips

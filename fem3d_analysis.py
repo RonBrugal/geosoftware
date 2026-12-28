@@ -7,7 +7,7 @@ from fem3d_mesh import assemble
 
 
 def material(spec, stress, history, days):
-    from fem_hardening import HardeningSoil, SoftSoil
+    from fem_hardening import CyclicSand, HardeningSoil, SoftSoil
 
     p = {
         "ocr": 0,
@@ -21,6 +21,8 @@ def material(spec, stress, history, days):
         "gamma07": 0.0001,
     }
     p.update(spec)
+    if p["model"] == "cyclic":
+        return CyclicSand(stress, p, history)
     if p["pc"] <= 0 or not 0 < p["phi"] < 90 or not 0 <= p["nu"] < 0.5:
         raise ValueError("Check preconsolidation, friction and Poisson ratio.")
     if p["model"] in ("hs", "hss"):
@@ -41,7 +43,13 @@ def material(spec, stress, history, days):
 class Contacts:
     """Paired surface nodes. Normal points from first to second. Stiffness per area."""
 
-    def __init__(self, pairs, normal, area, kn, kt, mu, gap=0):
+    def __init__(
+        self, pairs, normal, area, kn, kt, mu, gap=0, *, normal_bond=False, cohesion=0
+    ):
+        self.normal_bond = normal_bond
+        self.cohesion = np.broadcast_to(np.asarray(cohesion, float), (len(pairs),))
+        if not np.isfinite(self.cohesion).all() or np.any(self.cohesion < 0):
+            raise ValueError("Invalid interface cohesion.")
         self.pairs = np.asarray(pairs)
         n = len(self.pairs)
         self.N = np.broadcast_to(np.asarray(normal, float), (n, 3)).copy()
@@ -70,22 +78,25 @@ class Contacts:
         P = np.eye(3) - N[:, :, None] * N[:, None, :]
         d = u[b] - u[a]
         gap = (d * N).sum(1) + self.gap
-        pressure = self.kn * np.maximum(-gap, 0)
+        pressure = -self.kn * gap if self.normal_bond else self.kn * np.maximum(-gap, 0)
         t = np.einsum("nij,nj->ni", P, d)
         trial = self.kt[:, None] * (t - slip)
         mag = np.linalg.norm(trial, axis=1)
         direction = trial / np.maximum(mag, 1e-30)[:, None]
-        limit = self.mu * pressure
+        limit = self.mu * np.maximum(0, pressure) + self.cohesion
+        if not self.normal_bond:
+            limit[gap > 0] = 0
         shear = direction * np.minimum(limit, mag)[:, None]
         sliding = mag > limit
         D = self.kn[:, None, None] * (np.eye(3) - P) + self.kt[:, None, None] * P
         ix = sliding
-        D[ix] = (-self.kn * self.mu)[ix, None, None] * direction[ix, :, None] * N[
-            ix, None, :
-        ] + (self.kt[ix] * limit[ix] / mag[ix])[:, None, None] * (
+        D[ix] = (-self.kn * self.mu * (gap <= 0))[ix, None, None] * direction[
+            ix, :, None
+        ] * N[ix, None, :] + (self.kt[ix] * limit[ix] / mag[ix])[:, None, None] * (
             P[ix] - direction[ix, :, None] * direction[ix, None, :]
         )
-        D[gap > 0] = 0
+        if not self.normal_bond:
+            D[gap > 0] = 0
         force = (shear - pressure[:, None] * N) * self.area[:, None]
         r = np.zeros_like(u)
         np.add.at(r, b, force)
@@ -149,6 +160,7 @@ class Procedures:
         acceleration,
         *,
         absorbing=None,
+        free_field=None,
         rayleigh=(0.0, 0.0),
         previous=None,
         load=None,
@@ -165,8 +177,11 @@ class Procedures:
             raise ValueError("Check time step, damping and active volume.")
         M = self.mass(g)
         C = a * M + b * self.stiffness()
+        if free_field is not None and absorbing is None:
+            raise ValueError("Free field needs absorbing faces.")
         if absorbing is not None:
-            C += self.absorbing(absorbing, g)
+            impedance = self.absorbing(absorbing, g)
+            C += impedance
         eff = 4 / dt**2 * M + 2 / dt * C
         v = acc = np.zeros(m.ndof)
         base = (
@@ -183,6 +198,13 @@ class Procedures:
                 pred = u + dt * v + dt**2 / 4 * acc
                 vp = v + dt / 2 * acc
                 rhs = base - M @ np.tile(ag, len(m.xyz)) + eff @ pred - C @ vp
+                if free_field is not None:
+                    velocity, forces = free_field(i * dt)
+                    if any(np.shape(z) != m.xyz.shape for z in (velocity, forces)):
+                        raise ValueError(
+                            "Supply free field nodal velocities and equivalent forces."
+                        )
+                    rhs += impedance @ np.ravel(velocity) + np.ravel(forces)
                 previous = self.solve(
                     rhs.reshape(-1, 3), fixed, previous=previous, _extra=eff, **opts
                 )
@@ -204,6 +226,7 @@ class Procedures:
         *,
         source=None,
         steady=False,
+        relaxation=1.0,
         permeability_feedback=False,
         storage=0.0,
         gamma_w=9.81,
@@ -218,6 +241,8 @@ class Procedures:
 
         m = self.mesh
         z = m.vertices[:, 2]
+        if not 0 < relaxation <= 1:
+            raise ValueError("Require 0 < relaxation ≤ 1.")
         h = np.broadcast_to(np.asarray(head, float), z.shape).copy()
         _, ks = self.hydraulic(k)
         lump = np.repeat(m.volume / 4, 4)
@@ -230,7 +255,9 @@ class Procedures:
         state = None if mechanics is None else mechanics[2]
         if state is not None and not state.active.all():
             raise ValueError("Richards coupling requires the full active mesh.")
-        if permeability_feedback and (mechanics is None or not 0 < law.theta_s < 1):
+        if permeability_feedback and (
+            mechanics is None or np.any((law.theta_s <= 0) | (law.theta_s >= 1))
+        ):
             raise ValueError(
                 "Permeability feedback needs mechanics and porosity between zero and one."
             )
@@ -295,7 +322,7 @@ class Procedures:
                         .reshape(self.n, self.q)
                         .mean(1)
                     )
-                    n0 = law.theta_s
+                    n0 = np.broadcast_to(law.theta_s, z.shape)[m.corners].mean(1)
                     if np.any(vol <= -n0):
                         raise ArithmeticError(
                             "Nonpositive porosity in seepage coupling."
@@ -316,7 +343,7 @@ class Procedures:
                 if mechanics is not None:
                     diag += se**2 * gamma_w * collect(self.biot**2 / self.E)
                 J = H + diags(diag / dt)
-                h[free] -= factor(J[free][:, free])(r[free])
+                h[free] -= relaxation * factor(J[free][:, free])(r[free])
             else:
                 raise ArithmeticError(
                     "Richards balance failed. Reduce the time increment."
@@ -349,7 +376,7 @@ class Procedures:
             else np.asarray(prescribed, float)
         )
         if (
-            self.law
+            self.piles
             or self.advanced
             or self.contacts
             or self.structure
@@ -359,13 +386,17 @@ class Procedures:
             or not np.isfinite([bc, f]).all()
         ):
             raise ValueError(
-                "Finite strain requires a standalone elastic continuum and nodal inputs."
+                "Finite strain requires a standalone continuum and nodal inputs."
             )
         free = np.flatnonzero(~np.asarray(fixed, bool).ravel())
         lock = np.asarray(fixed, bool)
         mu = np.repeat(self.E / (2 * (1 + self.nu)), self.q)
         lam = np.repeat(self.E * self.nu / ((1 + self.nu) * (1 - 2 * self.nu)), self.q)
         grad = np.stack([m.B[:, i, i::3] for i in range(3)], axis=-1)
+        from fem3d_extensions import hencky_return
+
+        metric = np.broadcast_to(np.eye(3), (len(grad), 3, 3))
+        plastic = np.zeros(len(grad))
         u = np.zeros_like(f)
         for step in range(1, steps + 1):
             u[lock] = bc[lock] * step / steps
@@ -380,6 +411,8 @@ class Procedures:
                 inv = np.linalg.inv(F)
                 b = mu - lam * np.log(J)
                 P = mu[:, None, None] * F - b[:, None, None] * inv.transpose(0, 2, 1)
+                if self.law is not None:
+                    P, updated, dl = hencky_return(self, F, metric)
                 fint = (grad @ P.transpose(0, 2, 1)) * m.weights[:, None, None]
                 r = (
                     np.bincount(
@@ -402,6 +435,19 @@ class Procedures:
                 local += np.einsum("q,qai,qbj->qaibj", lam, h, h) + np.einsum(
                     "q,qaj,qbi->qaibj", b, h, h
                 )
+                if self.law is not None:
+                    # Differentiate P w.r.t. F at fixed committed plastic metric.
+                    tangent = np.empty((len(F), 3, 3, 3, 3))
+                    for i, j in np.ndindex(3, 3):
+                        d = np.zeros((3, 3))
+                        d[i, j] = 1e-7
+                        tangent[:, :, :, i, j] = (
+                            hencky_return(self, F + d, metric)[0]
+                            - hencky_return(self, F - d, metric)[0]
+                        ) / 2e-7
+                    local = np.einsum(
+                        "qak,qikjl,qbl->qaibj", grad, tangent, grad, optimize=True
+                    )
                 k = (
                     local.reshape(self.n * self.q, m.dofs.shape[1], -1)
                     * m.weights[:, None, None]
@@ -413,7 +459,11 @@ class Procedures:
                     (m.ndof, m.ndof),
                 )
                 u.ravel()[free] -= factor(K[free][:, free])(r[free])
+            if self.law is not None:
+                metric = updated
+                plastic += dl
         return {
+            "plastic": plastic,
             "displacement": u,
             "reaction": r.reshape(-1, 3),
             "jacobian": J,

@@ -81,6 +81,7 @@ class Result:
     iterations: int
     history: np.ndarray | None = None
     contact: dict | None = None
+    pile_state: tuple = ()
 
     @property
     def principal(self):
@@ -102,6 +103,7 @@ class Solid(Procedures):
         bars=(),
         contacts=None,
         structure=None,
+        piles=(),
     ):
         self.mesh = m = mesh
         self.n = len(m.cells)
@@ -123,9 +125,16 @@ class Solid(Procedures):
         self.D = (shear * 2 * v / (1 - 2 * v))[:, None, None] * np.outer(I, I) + shear[
             :, None, None
         ] * np.diag([2.0, 2.0, 2.0, 1.0, 1.0, 1.0])
+        self.piles = tuple(piles)
         self.contacts = contacts
         self.advanced = None
-        if strength is not None and strength.get("model") in ("hs", "hss", "ss", "ssc"):
+        if strength is not None and strength.get("model") in (
+            "hs",
+            "hss",
+            "ss",
+            "ssc",
+            "cyclic",
+        ):
             self.advanced = dict(strength)
             strength = None
         self.law = None
@@ -224,7 +233,10 @@ class Solid(Procedures):
         tol=1e-8,
         max_iter=35,
         days=0.0,
+        projection=None,
+        backtrack=False,
         _extra=None,
+        undrained=None,
     ):
         """Solve a phase. Inputs are absolute forces, pressure and prescribed displacement.
         Newly activated elements start stress-free in the last converged configuration.
@@ -256,6 +268,13 @@ class Solid(Procedures):
             raise ValueError("Load or bar on inactive soil.")
         if self.structure is not None and not alive[self.structure.nodes].all():
             raise ValueError("Structure on inactive node.")
+        pile_state = previous.pile_state if previous is not None else ()
+        if not pile_state:
+            pile_state = (None,) * len(self.piles)
+        if len(pile_state) != len(self.piles) or any(
+            p.mesh is not m or not alive[p.nodes].all() for p in self.piles
+        ):
+            raise ValueError("Pile history and active mesh must match.")
         contact = self.contacts
         interface = None
         if contact is not None:
@@ -293,6 +312,29 @@ class Solid(Procedures):
         P = csr_matrix(
             (np.ones(len(free)), (free, indices)), shape=(m.ndof, len(unknown))
         )
+        if projection is not None:
+            P = csr_matrix(projection, dtype=float)
+            P.eliminate_zeros()
+            if (
+                used
+                or P.shape[0] != m.ndof
+                or not P.shape[1]
+                or P[lock.ravel()].nnz
+                or not np.isfinite(P.data).all()
+            ):
+                raise ValueError(
+                    "Check projection against supported degrees of freedom."
+                )
+        if backtrack and (
+            self.law is None
+            or self.piles
+            or contact is not None
+            or _extra is not None
+            or undrained is not None
+        ):
+            raise ValueError(
+                "Residual backtracking requires static MC or HB without contact."
+            )
         u = np.zeros_like(f)
         s = np.zeros((len(m.B), 6))
         plastic = np.zeros(len(s))
@@ -330,6 +372,8 @@ class Solid(Procedures):
         start = u.copy()
         alpha = np.repeat(self.biot, self.q)[:, None] * I
         f0 = self.internal(s - p[:, None] * alpha) + self.barK @ u.ravel()
+        for member, old in zip(self.piles, pile_state):
+            f0 += member.evaluate(u, old)[0]
         if contact is not None:
             f0 += contact.evaluate(u, slip)[0]
         if _extra is not None:
@@ -340,6 +384,14 @@ class Solid(Procedures):
         if self.advanced is not None:
             history = None if previous is None else previous.history
             law = material(self.advanced, s, history, days / steps)
+        if undrained is not None:
+            modulus = np.repeat(self.field(undrained), self.q)
+            if pressure is not None or np.any(modulus <= 0):
+                raise ValueError(
+                    "Use a positive Biot modulus without a simultaneous pressure target."
+                )
+            scale = modulus * alpha[:, 0] * live
+            fluid = scale[:, None, None] * alpha[:, :, None] * I[None, None, :]
         count = 0
         solver = None
         elastic_factor = False
@@ -361,6 +413,9 @@ class Solid(Procedures):
                     stress, tangent, dl = law.update(s, de)
                 stress[~live] = 0
                 dl[~live] = 0
+                if undrained is not None:
+                    pore = p - scale * de[:, :3].sum(1)
+                    tangent = tangent + fluid
                 total = stress - pore[:, None] * alpha
                 r = self.internal(total) + self.barK @ (u + du).ravel() - forces
                 if _extra is not None:
@@ -369,9 +424,17 @@ class Solid(Procedures):
                     fc, Kc, interface = contact.evaluate(u + du, slip)
                     r += fc
 
-                def system(tangent=tangent, Kc=Kc if contact is not None else None):
+                trial_piles = []
+                addK = Kc if contact is not None else None
+                for member, old in zip(self.piles, pile_state):
+                    fp, kp, history = member.evaluate(u + du, old)
+                    r += fp
+                    addK = kp if addK is None else addK + kp
+                    trial_piles.append(history)
+
+                def system(tangent=tangent, Kc=addK):
                     K = self.stiffness(tangent, on)
-                    if contact is not None:
+                    if Kc is not None:
                         K += Kc
                     if _extra is not None:
                         K += _extra
@@ -389,15 +452,41 @@ class Solid(Procedures):
                         f"Equilibrium failed at step {step}, residual {error:.3g}. Check load and strength."
                     )
                 if solver is None or not elastic_factor or tangent is not self.D:
-                    elastic_factor = tangent is self.D and contact is None
+                    elastic_factor = tangent is self.D and addK is None
                     solver = factor(system())
-                du -= np.asarray(P @ solver(P.T @ r)).reshape(f.shape)
+                delta = np.asarray(P @ solver(P.T @ r)).reshape(f.shape)
+                if backtrack:
+                    # Merit function uses free equilibrium equations, leaving prescribed increments intact.
+                    best = np.inf
+                    for j in range(10):
+                        candidate = du - delta * (0.5**j)
+                        trial = s + np.einsum(
+                            "nij,nj->ni", self.D, self.strain(candidate)
+                        )
+                        test = constitutive(trial, self.D, self.law)[0]
+                        test[~live] = 0
+                        res = (
+                            self.internal(test - pore[:, None] * alpha)
+                            + self.barK @ (u + candidate).ravel()
+                            - forces
+                        )
+                        norm = np.linalg.norm(P.T @ res)
+                        if norm < best:
+                            choice, best = candidate, norm
+                        if best < np.linalg.norm(P.T @ r):
+                            break
+                    du = choice
+                else:
+                    du -= delta
                 count += 1
             if law is not None:
                 law.commit(s, de)
                 law.history[~live] = 0
             if contact is not None:
                 slip = interface["slip"]
+            if undrained is not None:
+                p = target = pore
+            pile_state = tuple(trial_piles)
             u += du
             s = stress
             plastic += dl
@@ -413,6 +502,7 @@ class Solid(Procedures):
             count,
             None if law is None else law.history.copy(),
             interface,
+            pile_state,
         )
 
     def reduce_strength(self, previous, load, fixed, factors, **options):
@@ -482,7 +572,9 @@ class Solid(Procedures):
             h[free] = factor(H[free][:, free])((q - H @ h)[free])
         return h, -k * np.einsum("ei,eij->ej", h[m.corners], m.grad), H @ h - q
 
-    def consolidate(self, fixed, drains, k, gamma_w, times, loads, storage=0.0):
+    def consolidate(
+        self, fixed, drains, k, gamma_w, times, loads, storage=0.0, *, ties=()
+    ):
         """Taylor-Hood u-p, backward Euler. Zero initial increments, excess pressure, zero-pressure drains.
         storage in inverse stress. Supply absolute incremental loads at each time, or a constant array.
         """
@@ -497,6 +589,7 @@ class Solid(Procedures):
         if (
             m.order != 2
             or self.advanced is not None
+            or self.piles
             or self.contacts is not None
             or self.law is not None
             or not 0 < gamma_w < np.inf
@@ -534,8 +627,25 @@ class Solid(Procedures):
             (m.ndof, n),
         )
         K = self.stiffness()
-        Ku = K[uids][:, uids]
-        C = Q[uids][:, pids]
+        ids = np.arange(m.ndof)
+        used = set()
+        for group in ties:
+            group = np.asarray(group)
+            if (
+                group.ndim != 1
+                or group.dtype.kind not in "iu"
+                or len(group) < 2
+                or len(set(group)) != len(group)
+                or used.intersection(group)
+                or not np.isin(group, uids).all()
+            ):
+                raise ValueError("Invalid consolidation constraint.")
+            ids[group] = group[0]
+            used.update(group)
+        labels, index = np.unique(ids[uids], return_inverse=True)
+        P = csr_matrix((np.ones(len(uids)), (uids, index)), shape=(m.ndof, len(labels)))
+        Ku = P.T @ K @ P
+        C = (P.T @ Q)[:, pids]
         M = S[pids][:, pids]
         D = H[pids][:, pids]
         u = np.zeros(m.ndof)
@@ -548,12 +658,12 @@ class Solid(Procedures):
             if last is None or not np.isclose(last, dt, rtol=1e-12, atol=0):
                 solve = factor(bmat([[Ku, -C], [C.T, M + dt * D]], format="csc"))
                 last = dt
-            rhs = np.r_[f.ravel()[uids], C.T @ u[uids] + M @ p[pids]]
+            rhs = np.r_[P.T @ f.ravel(), (Q.T @ u)[pids] + M @ p[pids]]
             x = solve(rhs)
             un = u.copy()
             pn = p.copy()
-            un[uids] = x[: len(uids)]
-            pn[pids] = x[len(uids) :]
+            un = P @ x[: len(labels)]
+            pn[pids] = x[len(labels) :]
             balance = Q.T @ (un - u) + S @ (pn - p) + dt * (H @ pn)
             reaction = K @ un - Q @ pn - f.ravel()
             if not np.isfinite(x).all():
@@ -581,10 +691,11 @@ class Solid(Procedures):
         )
         return kron(M, eye(3), format="csr")
 
-    def _dynamic(self, fixed, g):
+    def _dynamic(self, fixed, g, springs=None):
         m = self.mesh
         if (
             self.advanced is not None
+            or self.piles
             or self.contacts is not None
             or self.law is not None
             or np.shape(fixed) != m.xyz.shape
@@ -593,12 +704,22 @@ class Solid(Procedures):
         free = np.flatnonzero(~np.asarray(fixed, bool).ravel())
         if not len(free):
             raise ValueError("No free degrees of freedom.")
-        return free, self.stiffness()[free][:, free], self.mass(g)[free][:, free]
+        K = self.stiffness()[free][:, free]
+        if springs is not None:
+            from scipy.sparse import diags
 
-    def modes(self, fixed, g, count=3):
+            k = np.asarray(springs, float)
+            if k.shape != m.xyz.shape or not np.isfinite(k).all() or (k < 0).any():
+                raise ValueError(
+                    "Specify a nonnegative spring stiffness per nodal DOF."
+                )
+            K = K + diags(k.ravel()[free])
+        return free, K, self.mass(g)[free][:, free]
+
+    def modes(self, fixed, g, count=3, *, springs=None):
         from scipy.sparse.linalg import eigsh
 
-        free, K, M = self._dynamic(fixed, g)
+        free, K, M = self._dynamic(fixed, g, springs)
         if not 0 < count < len(free):
             raise ValueError("Request fewer modes than free DOFs.")
         factor(K)
@@ -609,21 +730,43 @@ class Solid(Procedures):
         shapes[:, free] = v.T
         return np.sqrt(w) / (2 * np.pi), shapes.reshape(count, -1, 3)
 
-    def history(self, fixed, g, dt, loads, rayleigh=(0.0, 0.0)):
+    def history(
+        self,
+        fixed,
+        g,
+        dt,
+        loads,
+        rayleigh=(0.0, 0.0),
+        *,
+        initial=None,
+        absorbing=None,
+        springs=None,
+    ):
         """Newmark average acceleration. Force snapshots include time zero, initially at rest."""
-        free, K, M = self._dynamic(fixed, g)
+        free, K, M = self._dynamic(fixed, g, springs)
         a, b = rayleigh
         if not 0 < dt < np.inf or not (0 <= a < np.inf and 0 <= b < np.inf):
             raise ValueError("Invalid time step or damping.")
         C = a * M + b * K
+        if absorbing is not None:
+            C += self.absorbing(absorbing, g)[free][:, free]
         solve = factor(M + 0.5 * dt * C + 0.25 * dt**2 * K)
         u = v = np.zeros(len(free))
+        if initial is not None:
+            initial = np.asarray(initial, float)
+            if (
+                initial.shape != self.mesh.xyz.shape
+                or not np.isfinite(initial).all()
+                or initial[np.asarray(fixed, bool)].any()
+            ):
+                raise ValueError("Initial displacement must satisfy supports.")
+            u = initial.ravel()[free]
         for i, f in enumerate(loads):
             f = np.asarray(f, float)
             if f.shape != self.mesh.xyz.shape or not np.isfinite(f).all():
                 raise ValueError("Invalid dynamic load.")
             if not i:
-                acc = factor(M)(f.ravel()[free])
+                acc = factor(M)(f.ravel()[free] - K @ u)
             else:
                 up = u + dt * v + 0.25 * dt**2 * acc
                 vp = v + 0.5 * dt * acc

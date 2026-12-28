@@ -282,7 +282,14 @@ class HardeningSoil(CapLaw):
         return 1 + portion * (ratio - 1)
 
     def shear_return(self, x, h, scale, old):
-        active = self.demand(x) > h[:, SHEAR] + 1e-13
+        # In 3D HSsmall, only mobilise the primary plastic shear branch as
+        # the overlay degrades. Otherwise infinitesimal virgin shear is
+        # immediately limited by E50, even at zero deviatoric stress.
+        weight = 1.0
+        if self.small and self.width == 6 and self.g_ratio > 1:
+            weight = np.clip((self.g_ratio - scale) / (self.g_ratio - 1), 0.0, 1.0)
+        start = h[:, SHEAR]
+        active = weight * (self.demand(x) - start) > 1e-13
         if not active.any():
             return x
         q = x[:, 0] - x[:, 2]
@@ -309,7 +316,7 @@ class HardeningSoil(CapLaw):
         for _ in range(38):
             d = (lo + hi) / 2
             y = project_order(x - d[:, None] * direction)
-            more = self.demand(y) > h[:, SHEAR] + d
+            more = weight * (self.demand(y) - start) > d
             lo, hi = np.where(more, d, lo), np.where(more, hi, d)
         h[:, SHEAR] += hi
         return project_order(x - hi[:, None] * direction)
@@ -587,14 +594,14 @@ class CyclicSand(HistoryLaw):
         previous = h[:, BRANCH].copy()
         # Handle a step that crosses zero shear without sampling the minimum.
         crossed = (
-            (stress[:, 3] * trial[:, 3] < 0)
-            & (np.abs(stress[:, 3]) > 1e-7 * self.p0)
-            & (np.abs(trial[:, 3]) > 1e-7 * self.p0)
+            ((stress[:, 3:] * trial[:, 3:]).sum(1) < 0)
+            & (np.linalg.norm(stress[:, 3:], axis=1) > 1e-7 * self.p0)
+            & (np.linalg.norm(trial[:, 3:], axis=1) > 1e-7 * self.p0)
         )
         # Deviatoric loading may reverse shear without reaching hydrostatic
         # stress, e.g. a specimen at K0. Keep the normal stress difference.
         normal = stress.copy()
-        normal[:, 3] = 0.0
+        normal[:, 3:] = 0.0
         base = principal(normal)[0]
         lower = (base[:, 0] - base[:, 2]) / np.maximum(
             1.0, base[:, 0] + base[:, 2] + 2 * self.shift
@@ -658,7 +665,7 @@ class CyclicSand(HistoryLaw):
         h[:, MEMORY.start + 1] += np.where(t < 0, hi, 0.0)
         h[:, SHEAR] += 1.5 * hi
         h[:, BULK] += t
-        return packed(y, V), h, 1.5 * hi
+        return packed(y, V, self.width), h, 1.5 * hi
 
 
 class SekiguchiOhta(HistoryLaw):

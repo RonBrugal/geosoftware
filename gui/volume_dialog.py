@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from fem3d_project import BLOCKS, LOADS, STAGES, example, prepare, run
+from fem3d_project import BLOCKS, LOADS, OPTIONS, STAGES, example, prepare, run
 from gui.plot_canvas import PlotCanvas
 from gui.qt import QtWidgets as W
 
@@ -95,6 +95,26 @@ class VolumeDialog(W.QDialog):
                 "loads",
                 LOADS,
                 "Specify absolute downward pressure on an exposed horizontal surface in each named stage. Repeat sustained loads in later stages.",
+            ),
+            (
+                "bars",
+                OPTIONS["bars"],
+                "Enter bonded axial members for each stage. Endpoints use physical coordinates in feet. Bars reference original lengths. Repeat retained bars.",
+            ),
+            (
+                "restraints",
+                OPTIONS["restraints"],
+                "Add supports on a coordinate plane. For example X, 10, YZ fixes Y and Z movement at X = 10 ft.",
+            ),
+            (
+                "flow",
+                OPTIONS["flow"],
+                "Optional saturated left and right total heads in feet. Zero days gives steady flow. Positive days use stage steps and transfer final pressures to mechanics. Requires all cells active.",
+            ),
+            (
+                "terrain",
+                OPTIONS["terrain"],
+                "Optional ground survey in feet. Include all four corners. Layer boundaries follow the surface proportionally. Pressure patches must stay horizontal.",
             ),
         ]:
             page = W.QWidget()
@@ -199,8 +219,8 @@ class VolumeDialog(W.QDialog):
     def fill(self, data):
         for key, t in self.tables.items():
             t.blockSignals(True)
-            t.setRowCount(len(data[key]))
-            for i, row in enumerate(data[key]):
+            t.setRowCount(len(data.get(key, [])))
+            for i, row in enumerate(data.get(key, [])):
                 for j, x in enumerate(row):
                     item = W.QTableWidgetItem(str(x))
                     item.setToolTip(
@@ -343,6 +363,8 @@ class VolumeDialog(W.QDialog):
                 linewidths=0.3,
             )
         )
+        for a, b, _ea in p["bars"]:
+            ax.plot(*m.xyz[[a, b]].T, color="crimson", lw=3)
         for row in self.data()["loads"]:
             if row[0] == p["name"]:
                 a, b, c, d, z, q = map(float, row[1:])

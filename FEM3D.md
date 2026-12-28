@@ -1,5 +1,7 @@
 # Geo Freeware 3D finite elements
 
+[Updated 3D verification audit](FEM3D_AUDIT.md) · [Coverage](examples/FEM3D_COVERAGE.csv) · [Measurements](examples/FEM3D_COMPARISON.csv)
+
 For a standalone staged 3D model, jump to the [independent editor](#independent-3d-editor).
 
 ## Try a footing
@@ -83,6 +85,8 @@ In **3D FEM**, choose **Open 3D blocks and construction stages…**. This opens 
 3. **Loads** assigns one or more rectangular vertical pressures to a named stage at a specified elevation. The whole footprint must be exposed. Re-enter sustained loads in every applicable stage.
 4. Choose target spacing and element order. **Refine near loads** halves the spacing of grid intervals adjoining a patch boundary across all phases. This preserves connectivity during excavation and construction. **Preview** displays the active volumes. **Run stages** solves in sequence using elasticity or Mohr–Coulomb. Select a stage and field to review the surface contours. Editing inputs clears stale results.
 
+**Terrain** accepts XYZ points spanning the footprint. **Bars** and **Restraints** specify bonded axial members and additional plane restraints by stage. **Flow** assigns saturated boundary heads on a fully active mesh. See [the audit](FEM3D_AUDIT.md) for restrictions.
+
 The bundled example removes a 4 ft cap and applies 500 psf over 80 ft². The final support reaction increases from 1,036.8 to 1,076.8 kip, consistent with a 40 kip patch. Peak downward movement during loading is 0.06771 in on the default linear mesh. This is a regression check, not a mesh-converged design settlement.
 
 ## Advanced Python procedures
@@ -93,18 +97,18 @@ These calculations are accessed through Python. For runnable inputs see `tests/t
 |---|---|---|
 | Hardening Soil and HSsmall | `Solid(..., strength=spec)`, model `hs` or `hss` | Principal-stress shear and cap return, pressure-scaled stiffness and optional strain memory with reversal. Shared with the section solver, extended to six components. One advanced parameter set per solid. |
 | Soft Soil and creep | `ss` or `ssc`, then `solve(..., days=...)` | Logarithmic volumetric response, compressive cap and time hardening. Elapsed days are split equally across load steps. Set positive duration for creep. |
-| Frictional separation | `mesh.split_plane(2, z, kn=..., kt=..., mu=...)` | Returns new mesh and contact object for `Solid(..., contacts=...)`. Rebuild all masks. Matching node pairs with tributary areas, normal and tangential penalty stiffness per unit area, compressive contact and Coulomb slip. Fixed normals and small sliding. No changing contact search. |
+| Frictional separation | `mesh.split_plane(2, z, kn=..., kt=..., mu=...)` | Returns new mesh and contact object for `Solid(..., contacts=...)`. Rebuild all masks. Matching node pairs with tributary areas, normal and tangential penalty stiffness per unit area, compressive contact and Coulomb slip. Fixed normals. Use integrated=True for face quadrature and sliding=True for planar remapping. |
 | Structural elements | `fem3d_structure.Structure` passed via `structure=` | Beam with axial, torsion and equal biaxial bending stiffness, triangular membrane plus Mindlin or discrete Kirchhoff bending. Set `membrane=False` for a plate and `thin=True` for Kirchhoff. Linear massless members, shared translations, condensed rotations. Check thin plate mesh convergence. |
-| Embedded piles | `Structure.pile` | Member follows a soil node chain. Bonded head, independent beam DOFs and distributed elastic shaft, transverse and toe springs. No ultimate shaft or toe cap. `forces(r.displacement)` recovers global member end forces and spring reactions. |
-| Unsaturated flow | `Solid.richards` | Total head at corners, Gardner or van Genuchten–Mualem law, lumped mixed storage, modified Picard iterations. Use `steady=True` for equilibrium. Optional `mechanics=(fixed,load,previous)` iterates Bishop pressure and volumetric strain. `permeability_feedback=True` applies a Kozeny–Carman correction to conductivity using volume change. Same retention curve throughout. |
-| Finite deformation | `Solid.finite(load, fixed, steps=...)` | Total Lagrangian compressible neo-Hookean continuum with consistent tangent, prescribed motions and dead forces. Returns Cauchy stresses and volume ratios. Excludes finite-strain plasticity, contact, structures and follower loads. |
-| Earthquake histories | `Solid.earthquake(fixed,g,dt,acceleration,...)` | Relative displacement under uniform XYZ base acceleration starting at zero. Nonlinear equilibrium per Newmark step. Optional Rayleigh damping and normal/shear impedance dashpots on selected exterior faces. Accelerations in length/time². No free-field columns or cyclic pore-pressure generation. |
+| Embedded piles | `Structure.pile` | Member follows a soil node chain. Bonded head, independent beam DOFs and distributed elastic shaft, transverse and toe springs. For capped axial transfer use the separate AxialPile model. `forces(r.displacement)` recovers global member end forces and spring reactions. |
+| Unsaturated flow | `Solid.richards` | Total head at corners, Gardner or van Genuchten–Mualem law, lumped mixed storage, modified Picard iterations. Use `steady=True` for equilibrium. Optional `mechanics=(fixed,load,previous)` iterates Bishop pressure and volumetric strain. `permeability_feedback=True` applies a Kozeny–Carman correction to conductivity using volume change. RetentionField permits different curves by corner. |
+| Finite deformation | `Solid.finite(load, fixed, steps=...)` | Total Lagrangian compressible neo-Hookean continuum with consistent tangent, prescribed motions and dead forces. Returns Cauchy stresses and volume ratios. MC and HB use a separate logarithmic plasticity formulation. Excludes contact, structures and follower loads. |
+| Earthquake histories | `Solid.earthquake(fixed,g,dt,acceleration,...)` | Relative displacement under uniform XYZ base acceleration starting at zero. Nonlinear equilibrium per Newmark step. Optional Rayleigh damping and normal/shear impedance dashpots on selected exterior faces. Accelerations in length/time². Free-field boundary histories must be supplied externally. |
 
 For advanced models use one consistent stress unit for all moduli and stresses (prefer kPa or psf because shared pressure regularization uses a one-unit floor). Specify `phi`, `c`, `nu` and `pc`. HS also needs `p_ref`, `E_50`, `E_ur` and `E_oed`. HSsmall needs `G_0` and `gamma07`. SS requires `lambda_star` and `kappa_star`. SSC adds `mu_star`. Retain the previous result to carry history. The elastic E and ν passed to Solid supply the reference impedance and damping stiffness.
 
 ## Additional verification and limitations
 
-The expanded file contains 40 comparisons, including the 31 earlier checks. The original results changed by less than 1e−12 in their reported units. The full automated suite passed 473 tests. The separate unit tests exercise rigid rotation, restrained creep, shear memory, friction, pile springs, cantilever bending, hydraulic balance, dynamic equilibrium and the editor.
+The earlier baseline file contains 40 comparisons, including the 31 earlier checks. The original results changed by less than 1e−12 in their reported units. See the latest audit for expanded coverage. The separate unit tests exercise rigid rotation, restrained creep, shear memory, friction, pile springs, cantilever bending, hydraulic balance, dynamic equilibrium and the editor.
 
 | New check | Computed | Reference and interpretation |
 |---|---:|---|
@@ -120,7 +124,7 @@ The expanded file contains 40 comparisons, including the 31 earlier checks. The 
 
 **Plate scale conflict.** RS3 Stress 16 specifies a 10 m square, thickness 0.1 m, E = 200 GPa, ν = 0.3 and 100 MPa pressure. Using those inputs in the printed linear plate equation yields a center displacement near 222 m. Fig. 16.3 shows roughly 0.22 m. A pressure of 100 kPa would produce that scale, but the intended load could not be confirmed. The CSV uses the stated pressure and Eq. 16.1, with an isolated, axis-aligned simply supported plate. The result is a linear stiffness check far outside physical small-deflection validity. It cannot establish agreement with the RS3 graph.
 
-**Remaining scope.** Independent geometry is rectangular and refinement follows loads rather than estimated solution error. The stage editor cannot schedule structural installation, moving contact, coupled time histories or arbitrary supports. Advanced material models are engineering approximations. In particular, activating the shear surface during virgin isotropic-state loading can reduce the measured HSsmall stiffness below G₀. The small-strain test checks a preloaded elastic branch. The additional comparisons do not validate every advanced calculation or establish commercial solver parity. Check mesh, time steps, boundary sensitivity and independent benchmarks for each design use.
+**Remaining scope.** See [the latest audit](FEM3D_AUDIT.md) for current limitations and comparison results.
 
 ## Manual references
 

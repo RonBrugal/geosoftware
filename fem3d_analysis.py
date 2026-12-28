@@ -172,6 +172,7 @@ class Procedures:
         *,
         absorbing=None,
         free_field=None,
+        cyclic_pressure=None,
         rayleigh=(0.0, 0.0),
         previous=None,
         load=None,
@@ -201,6 +202,12 @@ class Procedures:
             else np.asarray(load, float).reshape(m.ndof)
         )
         u = np.zeros(m.ndof) if previous is None else previous.displacement.ravel()
+        history = None
+        initial_pressure = initial_shear = None
+        if cyclic_pressure is not None and any(
+            opts.get(key) is not None for key in ("pressure", "undrained")
+        ):
+            raise ValueError("Cyclic source needs exclusive pressure control")
         for i, ag in enumerate(acceleration):
             ag = np.asarray(ag, float)
             if ag.shape != (3,) or not np.isfinite(ag).all() or (not i and ag.any()):
@@ -216,6 +223,14 @@ class Procedures:
                             "Supply free field nodal velocities and equivalent forces."
                         )
                     rhs += impedance @ np.ravel(velocity) + np.ravel(forces)
+                if cyclic_pressure is not None:
+                    # Explicit source from last accepted strain. Preserve initial hydrostatic field.
+                    excess, history = cyclic_pressure.advance(
+                        self.strain(previous.displacement)[:, cyclic_pressure.component]
+                        - initial_shear,
+                        history,
+                    )
+                    opts["_gauss_pressure"] = initial_pressure + excess
                 previous = self.solve(
                     rhs.reshape(-1, 3), fixed, previous=previous, _extra=eff, **opts
                 )
@@ -225,6 +240,11 @@ class Procedures:
             elif previous is None:
                 previous = self.solve(base.reshape(-1, 3), fixed, **opts)
                 u = previous.displacement.ravel()
+            if i == 0 and cyclic_pressure is not None:
+                initial_pressure = previous.pressure.copy()
+                initial_shear = self.strain(previous.displacement)[
+                    :, cyclic_pressure.component
+                ]
             yield i * dt, previous, v.reshape(-1, 3), acc.reshape(-1, 3)
 
     def richards(

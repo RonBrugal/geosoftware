@@ -1,0 +1,296 @@
+"""Small displacement interface elements for Solid(piles=...). Trial states are disposable."""
+
+import numpy as np
+from scipy import sparse as sp
+
+
+def jump(mesh, pairs):
+    pairs = np.asarray(pairs, int)
+    N = len(pairs)
+    if pairs.shape != (N, 2) or pairs.min() < 0 or pairs.max() >= len(mesh.xyz):
+        raise ValueError("Invalid node pairs")
+    mat = sp.csr_matrix(
+        (np.tile([-1.0, 1.0], N), pairs.ravel(), 2 * np.arange(N + 1)),
+        shape=(N, len(mesh.xyz)),
+    )
+    return sp.kron(mat, sp.eye(3), format="csr")
+
+
+def blocks(data):
+    n = len(data)
+    return sp.bsr_matrix((data, np.arange(n), np.arange(n + 1)), shape=(3 * n, 3 * n))
+
+
+class JointNetwork:
+    """Coincident triangular T4 faces. Vertex quadrature, brittle tensile separation,
+    frictional reclosure and linear slip weakening with no dilation.
+    """
+
+    def __init__(
+        self,
+        mesh,
+        left,
+        right,
+        kn,
+        kt,
+        cohesion,
+        phi,
+        *,
+        tension=0.0,
+        residual=None,
+        distance=1.0,
+    ):
+        left, right = np.asarray(left), np.asarray(right)
+        if (
+            mesh.order != 1
+            or left.ndim != 2
+            or left.shape[1] != 3
+            or left.shape != right.shape
+            or not len(left)
+            or not np.allclose(mesh.xyz[left], mesh.xyz[right])
+        ):
+            raise ValueError("Use matching split triangular faces")
+        self.mesh = mesh
+        self.nodes = np.unique([left, right])
+        self.A = jump(mesh, np.c_[left.ravel(), right.ravel()])
+        # Orient normals outward from left cell even if input vertex order is arbitrary.
+        owners = {tuple(sorted(f)): i for i, f in enumerate(mesh.faces)}
+        owner = [owners[tuple(sorted(f))] for f in left]
+        a, b, c = mesh.xyz[left].transpose(1, 0, 2)
+        n = np.cross(b - a, c - a)
+        size = np.linalg.norm(n, axis=1)
+        n *= np.sign(
+            (n * (a - mesh.xyz[mesh.corners[mesh.owner[owner]]].mean(1))).sum(1)
+        )[:, None]
+        self.n = np.repeat(n / size[:, None], 3, axis=0)
+        self.area = np.repeat(size / 6, 3)
+        self.kn, self.kt, self.c, self.mu, self.ft, self.cr, self.dc = [
+            np.repeat(np.broadcast_to(v, len(left)), 3).astype(float)
+            for v in (
+                kn,
+                kt,
+                cohesion,
+                phi,
+                tension,
+                cohesion if residual is None else residual,
+                distance,
+            )
+        ]
+        if not np.isfinite(
+            [self.kn, self.kt, self.c, self.mu, self.ft, self.cr, self.dc]
+        ).all() or np.any(
+            (self.kn <= 0)
+            | (self.kt <= 0)
+            | (self.c < self.cr)
+            | (self.cr < 0)
+            | (self.ft < 0)
+            | (self.dc <= 0)
+            | (self.mu < 0)
+            | (self.mu >= 90)
+        ):
+            raise ValueError("Invalid interface properties")
+        self.mu = np.tan(np.radians(self.mu))
+        self.soft = (self.c - self.cr) / self.dc
+        if np.any(self.soft >= self.kt):
+            raise ValueError("Softening slope must be less than shear stiffness")
+
+    def evaluate(self, u, old=None):
+        n = self.n
+        d = (self.A @ u.ravel()).reshape(-1, 3)
+        slip = np.zeros_like(n) if old is None else old["slip"]
+        total = np.zeros(len(n)) if old is None else old["total"]
+        gap = (n * d).sum(1)
+        broken = (self.kn * gap > self.ft) | (False if old is None else old["broken"])
+        detached = broken & (gap > 0)
+        normal = np.where(detached, 0, self.kn * gap)
+        shear = d - gap[:, None] * n
+        t = self.kt[:, None] * (shear - slip)
+        q = np.linalg.norm(t, axis=1)
+        e = t / np.maximum(q[:, None], 1e-30)
+        friction = self.mu * np.maximum(-normal, 0)
+        floor = friction + np.where(broken, 0, self.cr)
+        cap = friction + np.where(
+            broken, 0, np.maximum(self.c - self.soft * total, self.cr)
+        )
+        dl = np.maximum(
+            0, np.minimum((q - floor) / self.kt, (q - cap) / (self.kt - self.soft))
+        )
+        mag = np.maximum(0, q - self.kt * dl)
+        traction = n * normal[:, None] + e * mag[:, None]
+        nn = n[:, :, None] * n[:, None, :]
+        et = e[:, :, None] * e[:, None, :]
+        P = np.eye(3) - nn
+        tangent = self.kn[:, None, None] * nn + self.kt[:, None, None] * P
+        h = np.where(broken | (total + dl >= self.dc), 0, self.soft)
+        axial = self.kt / (self.kt - h)
+        slide = (
+            (self.kt * mag / np.maximum(q, 1e-30))[:, None, None] * (P - et)
+            - (h * axial)[:, None, None] * et
+            - (self.mu * self.kn * axial * (normal < 0))[:, None, None]
+            * e[:, :, None]
+            * n[:, None, :]
+        )
+        plastic = dl > 0
+        tangent[plastic] = (self.kn[:, None, None] * nn + slide)[plastic]
+        tangent[detached] = 0
+        force = self.A.T @ (self.area[:, None] * traction).ravel()
+        K = self.A.T @ blocks(self.area[:, None, None] * tangent) @ self.A
+        return (
+            force,
+            K,
+            {
+                "slip": slip + e * dl[:, None],
+                "total": total + np.where(detached, 0, dl),
+                "broken": broken,
+                "normal": normal,
+                "shear": mag,
+                "gap": gap,
+            },
+        )
+
+
+class BondedBeam:
+    """Straight line of independent beam nodes paired with soil stations.
+    Axial segments, displacement-based bending via slope changes and
+    elastoplastic axial bond with degradation. Supply tributary station properties.
+    """
+
+    def __init__(
+        self, mesh, beam, soil, EA, EI, axial, lateral, peak, residual, distance
+    ):
+        self.mesh = mesh
+        self.beam_ids = np.asarray(beam)
+        self.nodes = np.r_[beam, soil]
+        count = len(beam)
+        if (
+            count < 3
+            or len(soil) != count
+            or len(np.unique(self.nodes)) != 2 * count
+            or not np.allclose(mesh.xyz[beam], mesh.xyz[soil])
+        ):
+            raise ValueError("Use separate coincident beam and soil stations")
+        if (
+            not np.isfinite([EA, EI, axial, lateral, peak, residual, distance]).all()
+            or min(EA, EI, axial, lateral, distance) <= 0
+            or not 0 <= residual <= peak
+            or peak - residual >= distance * axial
+        ):
+            raise ValueError("Check beam, spring and softening parameters")
+        self.A = jump(mesh, np.c_[soil, beam])
+        d = np.diff(mesh.xyz[beam], axis=0)
+        L = np.linalg.norm(d, axis=1)
+        if L.min() <= 0 or not np.allclose(d / L[:, None], d[0] / L[0]):
+            raise ValueError("Use a straight beam")
+        self.axis = d[0] / L[0]
+        self.P = np.outer(self.axis, self.axis)
+        self.Q = np.eye(3) - self.P
+        B = sp.csr_matrix(
+            (np.ones(count), (np.arange(count), beam)), shape=(count, len(mesh.xyz))
+        )
+        diff = sp.diags([-1.0, 1.0], [0, 1], shape=(count - 1, count)) @ B
+        slope = sp.diags(1 / L) @ diff
+        curve = slope[1:] - slope[:-1]
+        self.moment = sp.diags(2 * EI / (L[1:] + L[:-1])) @ curve
+        self.K = sp.kron(diff.T @ sp.diags(EA / L) @ diff, self.P) + sp.kron(
+            curve.T @ self.moment, self.Q
+        )
+        self.axial, self.lateral, self.peak, self.residual, self.dc = (
+            axial,
+            lateral,
+            peak,
+            residual,
+            distance,
+        )
+
+    def evaluate(self, u, old=None):
+        d = (self.A @ u.ravel()).reshape(-1, 3)
+        slip = 0 if old is None else old["slip"]
+        total = 0 if old is None else old["total"]
+        k = self.axial
+        h = (self.peak - self.residual) / self.dc
+        trial = k * (d @ self.axis - slip)
+        cap = np.maximum(self.peak - h * total, self.residual)
+        dl = np.maximum(
+            0,
+            np.minimum((abs(trial) - cap) / (k - h), (abs(trial) - self.residual) / k),
+        )
+        f = trial - np.sign(trial) * k * dl
+        tangent = np.where(
+            dl == 0, k, np.where(total + dl < self.dc, -k * h / (k - h), 0)
+        )
+        K = (
+            self.K
+            + self.A.T
+            @ blocks(tangent[:, None, None] * self.P + self.lateral * self.Q)
+            @ self.A
+        )
+        r = (
+            self.K @ u.ravel()
+            + self.A.T @ (f[:, None] * self.axis + self.lateral * d @ self.Q).ravel()
+        )
+        return (
+            r,
+            K,
+            {
+                "slip": slip + np.sign(trial) * dl,
+                "total": total + dl,
+                "shaft": f,
+                "moment": self.moment @ u @ self.Q,
+            },
+        )
+
+
+def beam_nodes(mesh, soil):
+    """Return a mesh copy with new massless translational DOFs for a BondedBeam."""
+    from copy import copy
+
+    m = copy(mesh)
+    ids = np.arange(len(m.xyz), len(m.xyz) + len(soil))
+    m.xyz = np.vstack([m.xyz, m.xyz[soil]])
+    m.ndof = m.xyz.size
+    return m, ids
+
+
+class ByrnePressure:
+    """Byrne (1991) strain-controlled contraction, half-cycle increments.
+    Single engineering shear component. Constant constrained modulus and
+    initial vertical effective compression, no dissipation. Start at zero strain.
+    """
+
+    def __init__(self, n160, modulus, sigma0, component=5, threshold=0.0):
+        if component not in (3, 4, 5) or threshold < 0 or not np.isfinite(threshold):
+            raise ValueError("Invalid shear measure")
+        N, self.M, self.sigma = np.broadcast_arrays(n160, modulus, sigma0)
+        if (
+            min(np.min(v) for v in (N, self.M, self.sigma)) <= 0
+            or not np.isfinite([N, self.M, self.sigma]).all()
+        ):
+            raise ValueError(
+                "Require positive corrected blow count, constrained modulus and initial effective stress"
+            )
+        self.C = 8.7 * N ** (-1.25)
+        self.component = component
+        self.threshold = threshold
+
+    def advance(self, gamma, state=None):
+        g = np.asarray(gamma, float)
+        if not np.isfinite(g).all():
+            raise ValueError("Nonfinite shear strain")
+        if state is None:
+            z = np.zeros_like(g)
+            state = (z, z, z, z)
+        prev, direction, peak, volume = state
+        sign = np.sign(g - prev)
+        turn = direction * sign < 0
+        amplitude = np.maximum(0.0, 0.5 * abs(prev - peak) - self.threshold)
+        active = turn & (amplitude > 0)
+        ratio = np.divide(volume, amplitude, out=np.zeros_like(g), where=active)
+        volume = volume + np.where(
+            active, 0.5 * self.C * amplitude * np.exp(-0.4 * ratio / self.C), 0.0
+        )
+        return np.minimum(self.sigma, self.M * volume), (
+            g.copy(),
+            np.where(sign != 0, sign, direction),
+            np.where(turn, prev, peak),
+            volume,
+        )

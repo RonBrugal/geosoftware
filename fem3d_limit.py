@@ -13,7 +13,18 @@ class UnboundedLoad(ArithmeticError):
 
 
 def solve_cones(
-    B, weight, c, phi, dead, live, pressure=0.0, *, planes=(), reserve=False
+    B,
+    weight,
+    c,
+    phi,
+    dead,
+    live,
+    pressure=0.0,
+    *,
+    planes=(),
+    reserve=False,
+    tension=None,
+    rock=None,
 ):
     """Maximize live load with effective stresses in equilibrium. B maps free motion
     to engineering strains. Components xx,zz,xz[,hoop] or xx,yy,zz,xy,yz,zx.
@@ -23,6 +34,8 @@ def solve_cones(
     d = B.shape[0] // n
     if d not in (3, 4, 6) or B.shape != (d * n, len(live)) or not np.linalg.norm(live):
         raise ValueError("Check strain matrix and load pattern")
+    if rock is not None and (d != 3 or not np.isfinite(rock).all()):
+        raise ValueError("Rock cone requires finite plane strain parameters")
     c, phi, p, _ = np.broadcast_arrays(c, phi, pressure, np.zeros(n))
     if (
         np.any(c < 0)
@@ -55,8 +68,10 @@ def solve_cones(
     matrices = [A]
     rhs = [np.asarray(dead) + E @ np.outer(p, normal).ravel()]
     if reserve:
-        if planes or d != 3:
-            raise ValueError("Reserve method is for plane strain only")
+        if planes or d not in (3, 6):
+            raise ValueError(
+                "Reserve method requires plane strain or 3D without imposed joint sets"
+            )
         matrices[0] = E @ T
         rhs[0] = rhs[0] + live
     cones = [cl.ZeroConeT(len(live))]
@@ -88,15 +103,35 @@ def solve_cones(
             if reserve
             else 0
         )
-        positive(2 * r + sp.diags(2 * s) @ avg + margin, k)
+        if rock is None:
+            positive(2 * r + sp.diags(2 * s) @ avg + margin, k)
+        else:
+            # F*(sigma1-sigma3)/UCS <= (s+mb*sigma3/UCS)^a, compression positive.
+            ucs, mb, hb_s, exponent, F = rock
+            if d != 3 or reserve or min(ucs, mb, hb_s, F) <= 0 or not 0 < exponent < 1:
+                raise ValueError("Invalid plane strain rock parameters")
+            block(
+                [-mb / ucs * (avg + r), 0 * r, 2 * F / ucs * r],
+                lambda _: cl.PowerConeT(exponent),
+            )
+            rhs[-1] = np.tile([hb_s, 1.0, 0.0], n)
         if d == 4:
             positive(plus @ (avg + r) - minus @ X[3], k)
             positive(plus @ X[3] - minus @ (avg - r), k)
     else:
         # r I <= stress <= ((1-s)r+k)/(1+s) I, in packed upper triangular order.
         root = np.sqrt(2.0)
+        slack = (
+            sp.csr_matrix(
+                (np.ones(n), (np.arange(n), np.full(n, nv - 1))), shape=(n, nv)
+            )
+            if reserve
+            else 0
+        )
         for sign in (1, -1):
             a = r if sign == 1 else sp.diags((1 - s) / (1 + s)) @ r
+            if sign < 0 and reserve:
+                a = a - sp.diags(2 / (1 + s)) @ slack
             block(
                 [
                     sign * (X[j] - a) if j < 3 else sign * root * X[j]
@@ -106,6 +141,20 @@ def solve_cones(
             )
             if sign < 0:
                 rhs[-1] = np.outer(k / (1 + s), [1, 0, 1, 0, 0, 1]).ravel()
+    if tension is not None:
+        cap = np.broadcast_to(tension, (n,))
+        if np.any(cap < 0) or not np.isfinite(cap).all():
+            raise ValueError("Invalid tensile strength")
+        if d == 6:
+            block(
+                [-X[j] - slack if j < 3 else -root * X[j] for j in [0, 3, 1, 5, 4, 2]],
+                cl.PSDTriangleConeT,
+            )
+            rhs[-1] = np.outer(cap, [1, 0, 1, 0, 0, 1]).ravel()
+        else:
+            positive(avg + r + margin * 0.5, cap)
+            if d == 4:
+                positive(X[3], cap)
     for normal, cj, pj in planes:
         if (
             d != 6
@@ -168,7 +217,19 @@ def solve_cones(
     }
 
 
-def limit3d(mesh, fixed, c, phi, dead, live, pressure=0.0, planes=(), frames=None):
+def limit3d(
+    mesh,
+    fixed,
+    c,
+    phi,
+    dead,
+    live,
+    pressure=0.0,
+    planes=(),
+    frames=None,
+    tension=None,
+    margin=False,
+):
     """Full tetrahedral limit analysis with joint sets."""
     free = np.flatnonzero(~np.asarray(fixed, bool).ravel())
     nq = len(mesh.L)
@@ -193,16 +254,28 @@ def limit3d(mesh, fixed, c, phi, dead, live, pressure=0.0, planes=(), frames=Non
     def expand(x):
         return np.repeat(np.broadcast_to(x, mesh.volume.shape), nq)
 
-    result = solve_cones(
-        B[:, free],
-        expand(mesh.volume / nq),
-        expand(c),
-        expand(phi),
-        dead.ravel()[free],
-        live.ravel()[free],
-        expand(pressure),
-        planes=planes,
+    L = np.cbrt(mesh.volume.mean()) if margin else 1.0
+    S = (
+        max(float(np.max(c)), float(np.max(np.abs(live))) / L**2, 1.0e-12)
+        if margin
+        else 1.0
     )
+    result = solve_cones(
+        B[:, free] * L,
+        expand(mesh.volume / nq) / L**3,
+        expand(c) / S,
+        expand(phi),
+        dead.ravel()[free] / (S * L**2),
+        live.ravel()[free] / (S * L**2),
+        expand(pressure) / S,
+        planes=planes,
+        tension=expand(tension) / S if tension is not None else None,
+        reserve=margin,
+    )
+    if margin:
+        result["reserve"] = result.pop("multiplier") * S
+        result["stress"] *= S
+        result["velocity"] *= L
     v = np.zeros(mesh.ndof)
     v[free] = result["velocity"]
     if frames is not None:
@@ -306,7 +379,10 @@ def reduction(check, tol=0.006):
 
     def capacity(F):
         try:
-            return check(F)
+            result = check(F)
+            if "reserve" in result:
+                return dict(result, multiplier=1 + result["reserve"])
+            return result
         except UnboundedLoad:
             return {"multiplier": np.inf}
 
@@ -341,16 +417,24 @@ def section_ssr(
     density=12,
     cycles=1,
     axis=False,
+    inclusion=None,
+    plate=None,
+    rock=None,
 ):
     """Associated collapse of a plane or radial section, drainage via a piezometric line.
     Input boundaries run left to right, layers top down. Each material is (c,phi,gamma).
     Water above grade applies external hydrostatic pressure. Vertical step faces supported.
+    inclusion=(polygon, material) overrides the background. plate=(x, length)
+    imposes a bonded rigid vertical member. rock=(UCS, mb, s, a) replaces the
+    Mohr-Coulomb strength for a homogeneous plane-strain section.
     """
     import triangle as tr
 
     surface = np.asarray(surface, float)
     if len(materials) != 1 + len(layers) or np.any(np.diff(surface[:, 0]) < 0):
         raise ValueError("Check section layers")
+    if rock is not None and (axis or len(materials) != 1 or inclusion is not None):
+        raise ValueError("Rock requires a homogeneous plane strain section")
     left, right = surface[[0, -1], 0]
     polygon = np.vstack(([left, base], surface, [right, base]))
     polygon = np.unique(polygon, axis=0, return_index=True)[1]
@@ -360,6 +444,23 @@ def section_ssr(
     def interp(line, x):
         return np.interp(x, *np.array(line).T)
 
+    if inclusion is not None:
+        from matplotlib.path import Path
+
+        boundary, props = inclusion
+        boundary = np.asarray(boundary, float)
+        zone = Path(boundary)
+        lines.append(
+            boundary
+            if np.array_equal(boundary[0], boundary[-1])
+            else np.vstack([boundary, boundary[0]])
+        )
+    if plate is not None:
+        station, length = plate
+        top = interp(surface, station)
+        if axis or not left < station < right or not 0 < length < top - base:
+            raise ValueError("Check embedded rigid plate dimensions")
+        lines.append(np.array([[station, top], [station, top - length]]))
     for layer in layers:
         a = np.asarray(layer, float)
         if np.any(a[:, 1] < base - 1e-8) or np.any(
@@ -389,6 +490,9 @@ def section_ssr(
             else np.zeros(len(x), int)
         )
         c, phi, gamma = np.asarray(materials, float)[tags].T
+        if inclusion is not None:
+            inside = zone.contains_points(pts)
+            c[inside], phi[inside], gamma[inside] = props
         X, Z = nodes.T
         bottom = np.isclose(Z, base)
         free = np.c_[
@@ -426,8 +530,30 @@ def section_ssr(
                     / 6
                     * (2 * np.pi * mid[0] if axis else 1.0)
                 )
-        G = B[:, free]
-        pattern = force.ravel()[free]
+        if plate is None:
+            G = B[:, free]
+            pattern = force.ravel()[free]
+        else:
+            tied = np.isclose(X, station, rtol=0, atol=1e-7) & (
+                Z >= top - length - 1e-7
+            )
+            if tied.sum() < 3:
+                raise ArithmeticError("Missing plate stations")
+            # Bonded rigid translation and rotation. Plate forces have no prescribed cap.
+            free[np.repeat(tied, 2)] = False
+            modes = np.zeros((len(nodes), 2, 3))
+            modes[tied, 0, 0] = 1
+            modes[tied, 1, 1] = 1
+            modes[tied, 0, 2] = Z[tied] - top
+            P = sp.hstack(
+                [
+                    sp.eye(len(free), format="csr")[:, free],
+                    sp.csr_matrix(modes.reshape(-1, 3)),
+                ],
+                format="csr",
+            )
+            G = B @ P
+            pattern = P.T @ force.ravel()
 
         def trial(F, G=G, w=w, c=c, phi=phi, pattern=pattern, gamma=gamma, Z=Z):
             scale = max(gamma) * (max(Z) - base)
@@ -439,9 +565,10 @@ def section_ssr(
                 np.degrees(np.arctan(np.tan(np.radians(phi)) / F)),
                 np.zeros_like(pattern),
                 pattern / (scale * L),
-                reserve=not axis,
+                reserve=not axis and rock is None,
+                rock=None if rock is None else (rock[0] / scale, *rock[1:], F),
             )
-            if not axis:
+            if not axis and rock is None:
                 result["reserve"] = result.pop("multiplier") * scale
                 result["multiplier"] = 1 + result["reserve"] / scale
             result["stress"] *= scale
@@ -459,7 +586,17 @@ def section_ssr(
 
 
 def strength_reduction(
-    mesh, fixed, c, phi, load, pressure=0.0, planes=(), tol=0.006, frames=None
+    mesh,
+    fixed,
+    c,
+    phi,
+    load,
+    pressure=0.0,
+    planes=(),
+    tol=0.006,
+    frames=None,
+    tension=None,
+    margin=False,
 ):
     """Reduce matrix and plane strengths together. Scale pore and applied forces
     proportionally in each capacity solve so that unity tests the specified state.
@@ -493,9 +630,15 @@ def strength_reduction(
             forces,
             planes=joints,
             frames=frames,
+            margin=margin,
+            tension=None if tension is None else np.asarray(tension) / F,
         )
 
-    return reduction(check, tol)
+    bracket = reduction(check, tol)
+    if margin:
+        for key in ("stable", "unstable"):
+            bracket[key].pop("multiplier")
+    return bracket
 
 
 def refine_tetrahedra(mesh, indicator, fraction=0.15):

@@ -233,6 +233,32 @@ class HoekBrown(MohrCoulomb):
         self.limit = ucs * self.s**self.a
         self.cut = np.minimum(cap, ucs * self.s / self.mb * (1 - 1e-8))
 
+    @classmethod
+    def rock_mass(cls, E, nu, ucs, mb, s, a, dilation=0.0, tension=0.0):
+        """Use measured generalized coefficients directly, without inverse GSI fitting."""
+        E, nu, ucs, mb, s, a, psi, cap = [
+            x.ravel()
+            for x in np.broadcast_arrays(E, nu, ucs, mb, s, a, dilation, tension)
+        ]
+        if not np.isfinite([E, nu, ucs, mb, s, a, psi, cap]).all() or np.any(
+            (ucs <= 0)
+            | (mb <= 0)
+            | (s <= 0)
+            | (a <= 0)
+            | (a > 1)
+            | (psi < 0)
+            | (psi >= 90)
+            | (cap < 0)
+        ):
+            raise ValueError("Invalid generalized Hoek-Brown coefficients")
+        law = cls.__new__(cls)
+        MohrCoulomb.__init__(law, E, nu, 0.0, 0.0)
+        law.ucs, law.mb, law.s, law.a = ucs, mb, s, a
+        law.flow = np.sin(np.deg2rad(psi))
+        law.limit = ucs * s**a
+        law.cut = np.minimum(cap, ucs * s / mb * (1 - 1e-8))
+        return law
+
     def reduced(self, F):
         """Divide compressive principal stress difference at fixed σ3 by F."""
         from copy import copy

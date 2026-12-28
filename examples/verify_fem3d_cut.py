@@ -39,7 +39,12 @@ if __name__ == "__main__":
             (x == 0) | (x == 30) | (z == 0), (y == 0) | (y == 20) | (z == 0), z == 0
         ]
         r = strength_reduction(
-            m, fixed, 10, 18, Solid(m, 10000, 0.3, gamma=15).gravity()
+            m,
+            fixed,
+            10,
+            18,
+            Solid(m, 10000, 0.3, gamma=15).gravity(),
+            margin=m.order == 2,
         )
         b = r["unstable"]
         print(

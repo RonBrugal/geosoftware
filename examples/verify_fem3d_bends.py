@@ -4,7 +4,7 @@ import sys
 
 import numpy as np
 
-from fem3d import Solid
+from fem3d import Mesh, Solid
 from fem3d_limit import refine_tetrahedra, strength_reduction
 from fem3d_paths import miter_sweep
 
@@ -17,16 +17,27 @@ def bend(i):
     for j in [0, 1, 2, 3, 7, 8]:
         k = j + (5 if j < 5 else 3)
         tri.extend([[j, j + 1, k], [j + 1, k, k + 1]])
+    # Figure 16(b) shows a full square. The miter sweep degenerates at the inner corner.
+    if i == 16:
+        xyz = [0, 10, 20, 30, 40]
+        m = Mesh.box(xyz, xyz, [0, 10, 15, 20], 1)
+        X, Y, Z = m.xyz[m.corners].mean(1).T
+        ids, idx = np.unique(
+            m.corners[(Z < 10) | ((X > 20) & (Y < 20))], return_inverse=True
+        )
+        return Mesh(m.xyz[ids], idx.reshape(-1, 4), 1), np.array(
+            [[20.0, 0], [20, 20], [40, 20]]
+        )
     if i in (15, 18):
         path = np.c_[np.zeros(5), np.linspace(0, 60 if i == 15 else 20, 5)]
         origin = 0
     else:
-        # Interpret -10 m as the cut lying 10 m left of the reference line.
+        # Figure 17(b) puts the cut directly on the alignment.
         angle = np.radians(90 if i == 16 else 45)
         path = np.array(
             [[0, 0], [0, 20], [20 * np.sin(angle), 20 + 20 * np.cos(angle)]]
         )
-        origin = a + 10
+        origin = a
     return miter_sweep(
         points,
         tri,
@@ -39,8 +50,13 @@ def bend(i):
 if __name__ == "__main__":
     print("case,level,tets,lower,upper,reference,residual")
     for i in [15, 16, 17, 18]:
+        if "quadratic" in sys.argv and i in (15, 18):
+            continue
         m, path = bend(i)
-        for level in range(2):
+        quadratic = "quadratic" in sys.argv
+        if quadratic:
+            m = Mesh(m.vertices, m.corners, 2)
+        for level in range(1 if quadratic else 2):
             z = m.xyz[:, 2]
             ends = np.zeros(len(z), bool)
             frames = np.tile(np.eye(3), (len(z), 1, 1))
@@ -56,7 +72,15 @@ if __name__ == "__main__":
             s = Solid(m, 1, 0.2, gamma=17.64 if i == 18 else 20)
             try:
                 r = strength_reduction(
-                    m, fixed, 24.5 if i == 18 else 40, 20, s.gravity(), frames=frames
+                    m,
+                    fixed,
+                    24.5 if i == 18 else 40,
+                    20,
+                    s.gravity(),
+                    frames=frames,
+                    margin=quadratic,
+                    tol=0.035 if quadratic else 0.006,
+                    tension=0 if "cutoff" in sys.argv else None,
                 )
             except ArithmeticError as e:
                 print(i, e, file=sys.stderr)
@@ -73,4 +97,6 @@ if __name__ == "__main__":
                 sep=",",
                 flush=True,
             )
+            if quadratic:
+                break
             m, _ = refine_tetrahedra(m, np.linalg.norm(sol["strain"], axis=1), 0.2)

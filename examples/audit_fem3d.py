@@ -8,7 +8,7 @@ from examples.compare_fem3d_runs import read, write
 root = Path(__file__).parent / "fem3d_audit"
 
 
-def audit():
+def audit(root=root, *, review=False):
     from tempfile import TemporaryDirectory
 
     from examples.compare_fem3d_runs import combine
@@ -180,6 +180,133 @@ def audit():
             (float(r["lower"]) + float(r["upper"])) / 2,
             r["reference"],
         )
+    if review:
+        from examples.verify_fem3d_inputs import wedge
+
+        previous = {
+            x["case"]: x["status"]
+            for x in read(root.parent / "fem3d_audit" / "coverage.csv")
+        }
+        for x in cases.values():
+            x["previous"] = previous[x["case"]]
+        mark(
+            "RS3 Stress 10",
+            "incomplete",
+            "Backtracking reached 5 psi then equilibrium failed",
+        )
+        mark(
+            "RS3 3D 11",
+            "diagnostic",
+            "T4 and T10 end cut, reserve formulation on both quadratic levels",
+        )
+        for j in (14, 15, 16):
+            mark(
+                f"RS3 Joint {j}",
+                "diagnostic",
+                "Frictional contact under gravity, see nonlinear.csv. No global SRF",
+            )
+        mark(
+            "RS3 Joint 13",
+            "diagnostic",
+            "Elastic gravity only. Nonlinear contact did not converge",
+        )
+        for r in read(root / "inputs.csv"):
+            key = r["case"]
+            case = (
+                "RS3 2D-Extruded " + key[1:] if key[0] == "E" else "RS3 3D " + key[2:]
+            )
+            assert previous[case] == "unrun"
+            mark(
+                case, "unrun", "Constitutive check only. " + cases[case]["scope_or_gap"]
+            )
+        case = "RS3 2D-Extruded 38"
+        mark(case, "diagnostic", "Figure 38 fixed weak plane, Slide3 Bishop only")
+        add(case, "Wedge force balance", "FS", wedge(), 0.288)
+        mark(
+            "RS3 3D 1",
+            "diagnostic",
+            "Reconstructed valley gravity, assumed zoning, no SRF",
+        )
+        mark(
+            "RS3 3D 32",
+            "diagnostic",
+            "Quarter sector gravity without pile group, no pile force comparison",
+        )
+        for file in ("cap", "nocap", "qfull", "terrain", "terrain_q"):
+            for name, r in {r["case"]: r for r in read(root / (file + ".csv"))}.items():
+                if file.startswith("terrain"):
+                    if name == "catchment":
+                        case = "RS3 3D 13"
+                        mark(
+                            case,
+                            "diagnostic",
+                            "Section loft and interpolated water, coarse spatial resolution",
+                        )
+                        label = "T4" if file == "terrain" else "T10"
+                    else:
+                        case = "RS3 2D-Extruded " + name
+                        mark(
+                            case,
+                            "section only",
+                            "Digitized section, assumed layer order. Additional elastic extrusion in volumes.csv",
+                        )
+                        label = "Section"
+                else:
+                    case = "RS3 2D-Swept " + name
+                    mark(
+                        case,
+                        "diagnostic",
+                        "Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv",
+                    )
+                    label = {
+                        "cap": "T4 zero tension",
+                        "nocap": "T10 no cutoff, coarse",
+                        "qfull": "T10 zero tension",
+                    }[file]
+                add(
+                    case,
+                    label + " FS",
+                    "FS",
+                    0.5 * (float(r["lower"]) + float(r["upper"])),
+                    r["reference"],
+                )
+        for row in rows:
+            row["scope"] = cases[row["case"]]["scope_or_gap"]
+        best = {}
+        for r in read(root / "xslope.csv"):
+            key = r["case"]
+            if key not in best or int(r["density"]) > int(best[key]["density"]):
+                best[key] = r
+        write(root / "xslope_finest.csv", list(best.values()))
+        combined = []
+        for series, data, resolution in (
+            ("RS2 archive", best.values(), "density"),
+            ("SSRM", read(root / "ssrm.csv"), "level"),
+        ):
+            finest = {}
+            for r in data:
+                key = r["case"]
+                if key not in finest or int(r[resolution]) > int(
+                    finest[key][resolution]
+                ):
+                    finest[key] = r
+            for key, r in sorted(finest.items()):
+                combined.append(
+                    {
+                        "series": series,
+                        "case": key,
+                        "resolution": resolution + " " + r[resolution],
+                        "geo": r["geo"],
+                        "xslope": r["xslope"],
+                        "difference_pct": r["difference_pct"],
+                        "crosses_unity": (float(r["geo"]) >= 1)
+                        != (float(r["xslope"]) >= 1),
+                        "scope": "plane strain, rigid plate"
+                        if key.endswith("_plate")
+                        else "plane strain",
+                    }
+                )
+        write(root / "xslope_comparison.csv", combined)
     for x in cases.values():
         rr = [r for r in rows if r["case"] == x["case"]]
         x["measurements"] = len(rr)
@@ -203,4 +330,9 @@ def audit():
 
 
 if __name__ == "__main__":
-    audit()
+    import sys
+
+    if "--review" in sys.argv:
+        audit(root.parent / "fem3d_review", review=True)
+    else:
+        audit()

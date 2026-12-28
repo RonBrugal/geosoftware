@@ -126,7 +126,8 @@ def sand(add):
         lambda t: {"load": f + t * unit},
         initial=initial_state,
         steps=10,
-        max_cuts=4,
+        max_cuts=5,
+        backtrack=True,
     ):
         add(
             f"average movement at {q} psi",
@@ -365,6 +366,7 @@ def strip(add, i):
             9.81,
             np.arange(1, 81) * scale / 600,
             lambda t: load * t * 150 / scale,
+            max_cuts=3,
             storage=1e-7,
         ):
             j = round(r["time"] * 150 / scale)

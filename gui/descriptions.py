@@ -340,3 +340,22 @@ STAGE = {
     "tolerance": "Stop refining the strength reduction factor when the bracket is this narrow on either side.",
     "iterations": "Maximum equilibrium iterations allowed for each trial strength reduction factor."
 }
+
+CALCULATOR.update({
+    "SolidPanel.platen":"Flexible applies uniform pressure. Rigid ties the vertical motion of every patch node without allowing rotation or uplift separation.",
+    "SolidPanel.mode3":"Choose an elastic increment, gravity plus loading, staged plasticity or saturated consolidation.",
+    "SolidPanel.extent":"Full transverse span of the swept ground. The section is centered at Y = 0.",
+    "SolidPanel.cx":"Station of the surface pressure center along the drawn profile.",
+    "SolidPanel.cy":"Transverse offset of the pressure patch from the center plane.",
+    "SolidPanel.width3":"Loaded horizontal distance along the profile.",
+    "SolidPanel.length3":"Loaded distance perpendicular to the site drawing.",
+    "SolidPanel.q3":"Uniform downward force per horizontal area. Applied to the ground surface.",
+    "SolidPanel.order3":"Quadratic elements interpolate movement at corners and edge midpoints. Linear elements use corners.",
+    "SolidPanel.density3":"Target divisions across the site. Larger values increase memory use and solution time.",
+    "SolidPanel.rows3":"Number of transverse intervals before inserting load edges and the center plane.",
+    "SolidPanel.increments":"Number of equal time intervals for consolidation or load increments per plastic phase.",
+    "SolidPanel.days":"Elapsed days under a constant load with drainage through the ground surface.",
+    "SolidPanel.component3":"Choose movement, compressive effective stress or pore pressure for coloring the solid.",
+    "SolidPanel.cut3":"Remove the front portion at the load center to expose internal contours.",
+    "SolidPanel.scale3":"Multiply displacements on the plot only. Zero shows undeformed geometry.",
+})

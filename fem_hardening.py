@@ -1,4 +1,4 @@
-"""History-dependent stress returns for plane strain and axial symmetry.
+"""History-dependent stress returns for sections and 3D solids.
 
 Principal values internally use compression-positive, descending order. Public
 vectors use the same tension-positive convention as section_fem. All stresses
@@ -21,12 +21,17 @@ def principal(stress):
     tensor = np.zeros((len(stress), 3, 3))
     tensor[:, range(3), range(3)] = stress[:, :3]
     tensor[:, 0, 1] = tensor[:, 1, 0] = stress[:, 3]
+    if stress.shape[1] == 6:
+        tensor[:, 1, 2] = tensor[:, 2, 1] = stress[:, 4]
+        tensor[:, 2, 0] = tensor[:, 0, 2] = stress[:, 5]
     eig, V = np.linalg.eigh(tensor)
     return -eig, V
 
 
-def packed(x, V):
+def packed(x, V, width=4):
     T = -(V * x[:, None, :]) @ V.transpose(0, 2, 1)
+    if width == 6:
+        return T[:, [0, 1, 2, 0, 1, 2], [0, 1, 2, 1, 2, 0]]
     return T[:, [0, 1, 2, 0], [0, 1, 2, 1]]
 
 
@@ -76,17 +81,22 @@ class HistoryLaw(SoilLaw):
     def __init__(self, stress, nu, params, state, tag):
         self.v = nu
         self.params = params
-        self.history = np.zeros((len(stress), SIZE)) if state is None else state.copy()
+        self.width = stress.shape[1]
+        self.history = (
+            np.zeros((len(stress), SIZE + self.width - 4))
+            if state is None
+            else state.copy()
+        )
         self.new = self.history[:, FAMILY] != tag
         self.history[self.new] = 0.0
         self.history[:, FAMILY] = tag
 
     def update(self, stress, de):
-        sig, h, mult = self.integrate(stress, de)
+        sig, _h, mult = self.integrate(stress, de)
         # Differentiate the complete discrete update, including the rotation
         # of principal directions and all active surfaces. Never commit trials.
         D = np.empty_like(self.D)
-        for j in range(4):
+        for j in range(self.width):
             step = np.zeros_like(de)
             step[:, j] = 1e-8
             D[:, :, j] = (
@@ -103,6 +113,14 @@ class HistoryLaw(SoilLaw):
 
     def elasticity(self, E):
         SoilLaw.__init__(self, E, self.v, 0.0, 0.0, False)
+        if self.width == 6:
+            self.I = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+            dyad = np.outer(self.I, self.I)
+            self.vol = self.K[:, None, None] * dyad
+            self.dev = self.G[:, None, None] * (
+                np.diag([2, 2, 2, 1, 1, 1]) - 2 / 3 * dyad
+            )
+            self.D = self.dev + self.vol
 
 
 class CapLaw(HistoryLaw):
@@ -130,7 +148,11 @@ class CapLaw(HistoryLaw):
         x = principal(stress)[0]
         m = self.params
         if m["ocr"] or m["pop"]:
-            vertical = np.maximum(-stress[:, 1], 0.0) * max(m["ocr"], 1.0) + m["pop"]
+            vertical = (
+                np.maximum(-stress[:, 2 if self.width == 6 else 1], 0.0)
+                * max(m["ocr"], 1.0)
+                + m["pop"]
+            )
             ref = vertical[:, None] * np.array([1.0, self.k, self.k])
             self.history[self.new, PC] = np.maximum(1.0, self.equiv(ref)[self.new])
         self.history[self.new, PC] = np.maximum(
@@ -138,6 +160,19 @@ class CapLaw(HistoryLaw):
         )
 
     def limit(self, sig):
+        if self.width == 6:
+            x, V = principal(sig)
+            vals = -x[:, ::-1]
+            a, b, k = self.failure.envelope(vals[:, 0], slice(None))
+            ids = np.flatnonzero(
+                (a * vals[:, 0] - b * vals[:, 2] > k + 1e-8)
+                | (vals[:, 0] > self.failure.cut + 1e-8)
+            )
+            mult = np.zeros(len(sig))
+            if len(ids):
+                y, _, mult[ids] = self.failure._principal(vals[ids], ids, True)
+                sig[ids] = packed(-y[:, ::-1], V[ids], 6)
+            return sig, mult
         result, _, mult = self.failure.update(sig, np.zeros_like(sig), False)
         return result, mult
 
@@ -218,13 +253,13 @@ class HardeningSoil(CapLaw):
         """Integrated Hardin–Drnevich branch, bounded below by Gur."""
         if not self.small:
             return np.ones(len(de))
-        dev = de - de[:, :3].mean(1)[:, None] * I
+        dev = de - de[:, :3].mean(1)[:, None] * self.I
 
         # Engineering shear component carries half the tensor norm weight.
         def dot(a, b):
-            return (a * b).sum(1) - 0.5 * a[:, 3] * b[:, 3]
+            return (a * b).sum(1) - 0.5 * (a[:, 3:] * b[:, 3:]).sum(1)
 
-        hist = h[:, MEMORY]
+        hist = h[:, MEMORY.start : MEMORY.start + self.width]
         reverse = dot(dev, hist) < -1e-24
         hist[reverse] = 0.0
         h[reverse, BRANCH] = 1.0
@@ -324,7 +359,7 @@ class HardeningSoil(CapLaw):
         x, V = principal(trial)
         x = self.shear_return(x, h, scale, principal(stress)[0])
         x = self.cap(x, h, scale)
-        sig, mult = self.limit(packed(x, V))
+        sig, mult = self.limit(packed(x, V, self.width))
         mult += (
             h[:, SHEAR] - self.history[:, SHEAR] + h[:, BULK] - self.history[:, BULK]
         )
@@ -372,14 +407,14 @@ class SoftSoil(CapLaw):
             return old + scale * np.expm1(np.clip((vol - amount) / self.kappa, -45, 45))
 
         pt = pressure(0.0)
-        dev = stress + old[:, None] * I + np.einsum("eij,ej->ei", self.dev, de)
+        dev = stress + old[:, None] * self.I + np.einsum("eij,ej->ei", self.dev, de)
         x, V = principal(dev)
         trial = x + pt[:, None]
         target = self.equiv(trial)
         creep = self.mu > 0
         active = (target > 0 if creep else target > pc) & (pt + self.shift > 0.0)
         if not active.any() or (creep and self.dt == 0.0):
-            sig, mult = self.limit(packed(trial, V))
+            sig, mult = self.limit(packed(trial, V, self.width))
             return sig, h, mult
 
         def amount(eq):
@@ -410,13 +445,15 @@ class SoftSoil(CapLaw):
         # the separate frictional surface must take over before the cap.
         dry = active & (z <= 1e-8)
         if dry.any():
-            bounded, _ = self.limit(packed(trial, V))
+            bounded, _ = self.limit(packed(trial, V, self.width))
             if np.any(dry & (self.equiv(principal(bounded)[0]) > pc * (1 + 1e-6))):
                 raise ArithmeticError(
                     "Soft clay trial crossed the compression cap on its dry side. Reduce the step or check the initial confinement."
                 )
             t[dry] = 0.0
-        sig, mult = self.limit(packed(np.where((active & ~dry)[:, None], y, trial), V))
+        sig, mult = self.limit(
+            packed(np.where((active & ~dry)[:, None], y, trial), V, self.width)
+        )
         h[:, PC] = pc * np.exp(t / self.delta)
         h[:, BULK] += t
         return sig, h, mult + t

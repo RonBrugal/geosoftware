@@ -139,7 +139,9 @@ def transfer(panel, s):
     key = type(panel).__name__
     fields, extra, note = analysis_inputs(s, key)
     panel.form.apply_values(fields)
-    if key == "SlopePanel":
+    if key == "SolidPanel":
+        panel.site = extra
+    elif key == "SlopePanel":
         panel.advanced = extra
         panel.region_colors = [
             cad.palette(s)[r["material"]]["color"] for r in s["regions"]

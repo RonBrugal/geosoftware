@@ -33,6 +33,12 @@ def slope_overlay(s, critical):
 
 
 def overlay(s, key, ctx):
+    if key == "SolidPanel":
+        x,y,z = ctx["mesh"].xyz[ctx["peak"]]
+        return {
+            "label": f"3D surface movement {ctx['settlement']:.4f} in down at Y {y:g} ft",
+            "at": (float(x),float(z)),
+        }
     if key == "SlopePanel":
         return slope_overlay(s, ctx[1]["critical"])
     obj = ANALYSIS_OBJECT.get(key)

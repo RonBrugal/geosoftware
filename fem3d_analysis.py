@@ -1,0 +1,421 @@
+"""Additional 3D procedures. Fields use the mesh's original node numbers."""
+
+import numpy as np
+from scipy.sparse import diags
+
+from fem3d_mesh import assemble
+
+
+def material(spec, stress, history, days):
+    from fem_hardening import HardeningSoil, SoftSoil
+
+    p = {
+        "ocr": 0,
+        "pop": 0,
+        "k_nc": 0,
+        "dilation": 0,
+        "tension": 0,
+        "rf": 0.9,
+        "m_power": 0.5,
+        "G_0": 0,
+        "gamma07": 0.0001,
+    }
+    p.update(spec)
+    if p["pc"] <= 0 or not 0 < p["phi"] < 90 or not 0 <= p["nu"] < 0.5:
+        raise ValueError("Check preconsolidation, friction and Poisson ratio.")
+    if p["model"] in ("hs", "hss"):
+        # The shared section law stores reference stiffness in thousands.
+        for k in ["E_50", "E_ur", "E_oed", "G_0"]:
+            p[k] /= 1000
+        if (
+            min(p["E_50"], p["E_oed"], p["gamma07"], p["p_ref"]) <= 0
+            or not 0 < p["rf"] < 1
+        ):
+            raise ValueError("Invalid hardening parameters.")
+        return HardeningSoil(stress, p, history, small=p["model"] == "hss")
+    if p["kappa_star"] <= 0 or (p["model"] == "ssc" and p["mu_star"] <= 0):
+        raise ValueError("Check swelling and creep indices.")
+    return SoftSoil(stress, p, history, creep=p["model"] == "ssc", dt=days)
+
+
+class Contacts:
+    """Paired surface nodes. Normal points from first to second. Stiffness per area."""
+
+    def __init__(self, pairs, normal, area, kn, kt, mu, gap=0):
+        self.pairs = np.asarray(pairs)
+        n = len(self.pairs)
+        self.N = np.broadcast_to(np.asarray(normal, float), (n, 3)).copy()
+        length = np.linalg.norm(self.N, axis=1)
+        self.area, self.kn, self.kt, self.mu, self.gap = [
+            np.broadcast_to(np.asarray(v, float), (n,)) for v in (area, kn, kt, mu, gap)
+        ]
+        if (
+            not n
+            or self.pairs.shape != (n, 2)
+            or self.pairs.dtype.kind not in "iu"
+            or np.any(self.pairs < 0)
+            or np.any(self.pairs[:, 0] == self.pairs[:, 1])
+            or not np.isfinite(
+                [length, self.area, self.kn, self.kt, self.mu, self.gap]
+            ).all()
+            or np.any(np.minimum.reduce([length, self.area, self.kn, self.kt]) <= 0)
+            or np.any(self.mu < 0)
+        ):
+            raise ValueError("Invalid contact pairs or parameters.")
+        self.N /= length[:, None]
+
+    def evaluate(self, u, slip):
+        a, b = self.pairs.T
+        N = self.N
+        P = np.eye(3) - N[:, :, None] * N[:, None, :]
+        d = u[b] - u[a]
+        gap = (d * N).sum(1) + self.gap
+        pressure = self.kn * np.maximum(-gap, 0)
+        t = np.einsum("nij,nj->ni", P, d)
+        trial = self.kt[:, None] * (t - slip)
+        mag = np.linalg.norm(trial, axis=1)
+        direction = trial / np.maximum(mag, 1e-30)[:, None]
+        limit = self.mu * pressure
+        shear = direction * np.minimum(limit, mag)[:, None]
+        sliding = mag > limit
+        D = self.kn[:, None, None] * (np.eye(3) - P) + self.kt[:, None, None] * P
+        ix = sliding
+        D[ix] = (-self.kn * self.mu)[ix, None, None] * direction[ix, :, None] * N[
+            ix, None, :
+        ] + (self.kt[ix] * limit[ix] / mag[ix])[:, None, None] * (
+            P[ix] - direction[ix, :, None] * direction[ix, None, :]
+        )
+        D[gap > 0] = 0
+        force = (shear - pressure[:, None] * N) * self.area[:, None]
+        r = np.zeros_like(u)
+        np.add.at(r, b, force)
+        np.add.at(r, a, -force)
+        H = D * self.area[:, None, None]
+        ids = (3 * self.pairs[:, :, None] + np.arange(3)).reshape(-1, 6)
+        K = assemble(np.block([[H, -H], [-H, H]]), ids, ids, (u.size, u.size))
+        return (
+            r.ravel(),
+            K,
+            {
+                "slip": t - shear / self.kt[:, None],
+                "gap": gap,
+                "pressure": pressure,
+                "shear": shear,
+            },
+        )
+
+
+class Procedures:
+    def absorbing(self, faces, g):
+        """Lysmer-Kuhlemeyer dashpots with positive tributary weights on exterior faces."""
+        m = self.mesh
+        mask = np.asarray(faces, bool)
+        if (
+            mask.shape != (len(m.faces),)
+            or not mask.any()
+            or g <= 0
+            or np.any(self.gamma <= 0)
+        ):
+            raise ValueError("Specify exterior faces and positive mass density.")
+        ix = m.owner[mask]
+        a, b, c = m.vertices[m.faces[mask]].transpose(1, 0, 2)
+        n = np.cross(b - a, c - a)
+        area = np.linalg.norm(n, axis=1) / 2
+        n /= 2 * area[:, None]
+        rho = self.gamma[ix] / g
+        G = self.E[ix] / (2 * (1 + self.nu[ix]))
+        zs = np.sqrt(rho * G)
+        zp = np.sqrt(rho * 2 * G * (1 - self.nu[ix]) / (1 - 2 * self.nu[ix]))
+        Z = (
+            zs[:, None, None] * np.eye(3)
+            + (zp - zs)[:, None, None] * n[:, :, None] * n[:, None, :]
+        )
+        nodes = m.face_nodes(m.faces[mask])
+        ids = 3 * nodes.ravel()[:, None] + np.arange(3)
+        return assemble(
+            np.repeat(
+                Z * (area / nodes.shape[1])[:, None, None], nodes.shape[1], axis=0
+            ),
+            ids,
+            ids,
+            (m.ndof, m.ndof),
+        )
+
+    def earthquake(
+        self,
+        fixed,
+        g,
+        dt,
+        acceleration,
+        *,
+        absorbing=None,
+        rayleigh=(0.0, 0.0),
+        previous=None,
+        load=None,
+        **opts,
+    ):
+        """Relative motion under spatially uniform base acceleration. Start from equilibrium at zero input."""
+        m = self.mesh
+        a, b = rayleigh
+        if (
+            not 0 < dt < np.inf
+            or min(a, b) < 0
+            or (previous is not None and not previous.active.all())
+        ):
+            raise ValueError("Check time step, damping and active volume.")
+        M = self.mass(g)
+        C = a * M + b * self.stiffness()
+        if absorbing is not None:
+            C += self.absorbing(absorbing, g)
+        eff = 4 / dt**2 * M + 2 / dt * C
+        v = acc = np.zeros(m.ndof)
+        base = (
+            np.zeros(m.ndof)
+            if load is None
+            else np.asarray(load, float).reshape(m.ndof)
+        )
+        u = np.zeros(m.ndof) if previous is None else previous.displacement.ravel()
+        for i, ag in enumerate(acceleration):
+            ag = np.asarray(ag, float)
+            if ag.shape != (3,) or not np.isfinite(ag).all() or (not i and ag.any()):
+                raise ValueError("Supply xyz accelerations starting at zero.")
+            if i:
+                pred = u + dt * v + dt**2 / 4 * acc
+                vp = v + dt / 2 * acc
+                rhs = base - M @ np.tile(ag, len(m.xyz)) + eff @ pred - C @ vp
+                previous = self.solve(
+                    rhs.reshape(-1, 3), fixed, previous=previous, _extra=eff, **opts
+                )
+                u = previous.displacement.ravel()
+                acc = 4 / dt**2 * (u - pred)
+                v = vp + dt / 2 * acc
+            elif previous is None:
+                previous = self.solve(base.reshape(-1, 3), fixed, **opts)
+                u = previous.displacement.ravel()
+            yield i * dt, previous, v.reshape(-1, 3), acc.reshape(-1, 3)
+
+    def richards(
+        self,
+        k,
+        law,
+        head,
+        heads,
+        times,
+        *,
+        source=None,
+        steady=False,
+        permeability_feedback=False,
+        storage=0.0,
+        gamma_w=9.81,
+        mechanics=None,
+        tol=1e-9,
+        max_iter=100,
+    ):
+        """Mixed Richards balance and optional iterated Bishop-effective stress coupling.
+        mechanics=(fixed, absolute load or callable, previous equilibrated result).
+        """
+        from fem3d import factor
+
+        m = self.mesh
+        z = m.vertices[:, 2]
+        h = np.broadcast_to(np.asarray(head, float), z.shape).copy()
+        _, ks = self.hydraulic(k)
+        lump = np.repeat(m.volume / 4, 4)
+        ids = m.corners.ravel()
+
+        def collect(x):
+            return np.bincount(ids, weights=lump * np.repeat(x, 4))
+
+        volume = collect(np.ones(self.n))
+        state = None if mechanics is None else mechanics[2]
+        if state is not None and not state.active.all():
+            raise ValueError("Richards coupling requires the full active mesh.")
+        if permeability_feedback and (mechanics is None or not 0 < law.theta_s < 1):
+            raise ValueError(
+                "Permeability feedback needs mechanics and porosity between zero and one."
+            )
+
+        def dilation(r):
+            if r is None:
+                return np.zeros_like(z)
+            dv = (
+                self.strain(r.displacement)[:, :3]
+                .sum(1)
+                .reshape(self.n, self.q)
+                .mean(1)
+            )
+            return collect(self.biot * dv)
+
+        oldvol = dilation(state)
+        last = 0.0
+        for t in times:
+            dt = t - last
+            bc = heads(t) if callable(heads) else heads
+            q = source(t) if callable(source) else source
+            q = np.zeros_like(z) if q is None else np.asarray(q, float)
+            if (
+                not 0 < dt < np.inf
+                or storage < 0
+                or gamma_w <= 0
+                or q.shape != z.shape
+                or any(
+                    not isinstance(j, (int, np.integer)) or not 0 <= j < len(h)
+                    for j in bc
+                )
+            ):
+                raise ValueError("Invalid Richards boundary data or time step.")
+            if steady:
+                dt = np.inf
+            free = np.setdiff1d(np.arange(len(h)), list(bc))
+            old = h.copy()
+            theta0 = law(old - z)[1]
+            if bc:
+                h[list(bc)] = list(bc.values())
+            for it in range(max_iter):
+                kr, theta, cap = law(h - z)
+                se = (theta - law.theta_r) / (law.theta_s - law.theta_r)
+                conductivity = ks * kr[m.corners].mean(1)[:, None]
+                pressure = gamma_w * (h - z) * se
+                trial = None
+                if mechanics is not None:
+                    fixed, f, _ = mechanics
+                    trial = self.solve(
+                        f(t) if callable(f) else f,
+                        fixed,
+                        pressure=pressure,
+                        previous=state,
+                        days=0 if steady else dt,
+                    )
+                if permeability_feedback:
+                    # Conserved grain volume, first-order volume ratio and
+                    # Kozeny-Carman permeability relative to the initial state.
+                    vol = (
+                        self.strain(trial.displacement)[:, :3]
+                        .sum(1)
+                        .reshape(self.n, self.q)
+                        .mean(1)
+                    )
+                    n0 = law.theta_s
+                    if np.any(vol <= -n0):
+                        raise ArithmeticError(
+                            "Nonpositive porosity in seepage coupling."
+                        )
+                    conductivity *= (((n0 + vol) / n0) ** 3 / (1 + vol))[:, None]
+                H, conduct = self.hydraulic(conductivity)
+                dv = dilation(trial)
+                content = volume * (theta - theta0 + storage * (h - old)) + se * (
+                    dv - oldvol
+                )
+                r = content / dt + H @ h - q
+                if (
+                    np.isfinite(r).all()
+                    and np.linalg.norm(r[free], np.inf if len(free) else 2) <= tol
+                ):
+                    break
+                diag = volume * (cap + storage)
+                if mechanics is not None:
+                    diag += se**2 * gamma_w * collect(self.biot**2 / self.E)
+                J = H + diags(diag / dt)
+                h[free] -= factor(J[free][:, free])(r[free])
+            else:
+                raise ArithmeticError(
+                    "Richards balance failed. Reduce the time increment."
+                )
+            state = trial
+            oldvol = dv
+            last = t
+            yield {
+                "time": t,
+                "head": h.copy(),
+                "water": theta,
+                "pressure": pressure,
+                "mechanics": state,
+                "reaction": r,
+                "content": content,
+                "iterations": it,
+                "conductivity": conduct,
+                "flux": -conduct * np.einsum("eij,ei->ej", m.grad, h[m.corners]),
+            }
+
+    def finite(self, load, fixed, *, prescribed=None, steps=10, tol=1e-8, max_iter=35):
+        """Total Lagrangian compressible neo-Hookean material, dead reference forces."""
+        from fem3d import factor
+
+        m = self.mesh
+        f = np.asarray(load, float)
+        bc = (
+            np.zeros_like(m.xyz)
+            if prescribed is None
+            else np.asarray(prescribed, float)
+        )
+        if (
+            self.law
+            or self.advanced
+            or self.contacts
+            or self.structure
+            or self.bars
+            or steps < 1
+            or any(np.shape(t) != m.xyz.shape for t in (fixed, bc, f))
+            or not np.isfinite([bc, f]).all()
+        ):
+            raise ValueError(
+                "Finite strain requires a standalone elastic continuum and nodal inputs."
+            )
+        free = np.flatnonzero(~np.asarray(fixed, bool).ravel())
+        lock = np.asarray(fixed, bool)
+        mu = np.repeat(self.E / (2 * (1 + self.nu)), self.q)
+        lam = np.repeat(self.E * self.nu / ((1 + self.nu) * (1 - 2 * self.nu)), self.q)
+        grad = np.stack([m.B[:, i, i::3] for i in range(3)], axis=-1)
+        u = np.zeros_like(f)
+        for step in range(1, steps + 1):
+            u[lock] = bc[lock] * step / steps
+            for it in range(max_iter + 1):
+                F = (
+                    np.eye(3)
+                    + np.repeat(u[m.cells], self.q, axis=0).transpose(0, 2, 1) @ grad
+                )
+                J = np.linalg.det(F)
+                if np.any(J <= 0):
+                    raise ArithmeticError("Inverted element. Reduce load step.")
+                inv = np.linalg.inv(F)
+                b = mu - lam * np.log(J)
+                P = mu[:, None, None] * F - b[:, None, None] * inv.transpose(0, 2, 1)
+                fint = (grad @ P.transpose(0, 2, 1)) * m.weights[:, None, None]
+                r = (
+                    np.bincount(
+                        m.dofs.ravel(),
+                        fint.reshape(self.n, self.q, -1).sum(1).ravel(),
+                        minlength=m.ndof,
+                    )
+                    - f.ravel() * step / steps
+                )
+                if np.linalg.norm(r[free]) <= tol * max(
+                    1, np.linalg.norm(f), np.linalg.norm(r)
+                ):
+                    break
+                if it == max_iter:
+                    raise ArithmeticError("Finite strain equilibrium failed.")
+                h = grad @ inv
+                local = np.einsum(
+                    "q,qab,ij->qaibj", mu, grad @ grad.transpose(0, 2, 1), np.eye(3)
+                )
+                local += np.einsum("q,qai,qbj->qaibj", lam, h, h) + np.einsum(
+                    "q,qaj,qbi->qaibj", b, h, h
+                )
+                k = (
+                    local.reshape(self.n * self.q, m.dofs.shape[1], -1)
+                    * m.weights[:, None, None]
+                )
+                K = assemble(
+                    k.reshape(self.n, self.q, *k.shape[1:]).sum(1),
+                    m.dofs,
+                    m.dofs,
+                    (m.ndof, m.ndof),
+                )
+                u.ravel()[free] -= factor(K[free][:, free])(r[free])
+        return {
+            "displacement": u,
+            "reaction": r.reshape(-1, 3),
+            "jacobian": J,
+            "cauchy": P @ F.transpose(0, 2, 1) / J[:, None, None],
+        }

@@ -338,7 +338,7 @@ def test_all_calculators_run_from_same_saved_site(sampled_window, tmp_path, app)
         assert p.canvas.figure.axes
         assert type(p).__name__ in w.editor.overlays, text
         assert w.view_button.isVisible()
-    assert len(set(names)) == 12
+    assert len(set(names)) == 13 and "SolidPanel" in names
     assert w.editor.site == before
 
 
@@ -401,3 +401,19 @@ def test_hover_help_tracks_units_and_new_rows(window):
     for col in range(spt.table.columnCount()):
         tip = spt.table.horizontalHeaderItem(col).toolTip()
         assert tip and spt.table.item(0, col).toolTip() == tip
+
+
+def test_volume_stage_editor(window, app):
+    from gui.volume_dialog import VolumeDialog
+    dialog = VolumeDialog(window.stack.widget(window.stack.count()-1))
+    dialog.solve()
+    assert len(dialog.states) == 3
+    assert dialog.stage.currentText() == 'Footing'
+    for i in range(dialog.component.count()):
+        dialog.component.setCurrentIndex(i)
+        app.processEvents()
+    dialog.tables['loads'].item(0, 6).setText('600')
+    assert not dialog.states
+    dialog.preview()
+    assert dialog.prepared[-1][-1]['load'][:, 2].sum() == pytest.approx(-1084800)
+    dialog.close()

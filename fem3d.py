@@ -1,0 +1,635 @@
+"""Small-strain 3D solid FEM. Consistent units. Tension positive, pore pressure positive in compression."""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.sparse import csr_matrix, eye, kron
+from scipy.sparse.linalg import splu
+
+from fem3d_analysis import Procedures, material
+from fem3d_mesh import Mesh, assemble, mass_shape
+from mohr_coulomb import HoekBrown, MohrCoulomb
+
+I = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+A = [0, 1, 2, 0, 1, 2]
+B = [0, 1, 2, 1, 2, 0]
+
+
+def tensor(stress):
+    t = np.zeros((*stress.shape[:-1], 3, 3))
+    t[..., A, B] = t[..., B, A] = stress
+    return t
+
+
+def constitutive(trial, D, law):
+    """Spectral return using the existing three-principal-stress failure surfaces."""
+    values, axes = np.linalg.eigh(tensor(trial))
+    x, V = values[:, ::-1], axes[:, :, ::-1]
+    a, b, k = law.envelope(x[:, 0], slice(None))
+    ids = np.flatnonzero(
+        (a * x[:, 0] - b * x[:, 2] > k + 1e-8) | (x[:, 0] > law.cut + 1e-8)
+    )
+    dl = np.zeros(len(x))
+    if not len(ids):
+        return trial, D, dl
+    x, V = x[ids], V[ids]
+    y, J, dl[ids] = law._principal(x, ids, True)
+    VT = V.transpose(0, 2, 1)
+    trial[ids] = ((V * y[:, None, :]) @ VT)[:, A, B]
+    dx = x[:, :, None] - x[:, None, :]
+    dy = y[:, :, None] - y[:, None, :]
+    same = abs(dx) < 1e-10 * (1 + abs(x).max(1)[:, None, None])
+    ratio = np.divide(
+        dy, dx, out=J.diagonal(axis1=1, axis2=2)[:, :, None] - J, where=~same
+    )
+    tangent = D.copy()
+    for col in range(6):
+        t = VT @ tensor(D[ids, :, col]) @ V
+        u = ratio * t
+        u[:, range(3), range(3)] = np.einsum(
+            "nij,nj->ni", J, t.diagonal(axis1=1, axis2=2)
+        )
+        tangent[ids, :, col] = (V @ u @ VT)[:, A, B]
+    return trial, tangent, dl
+
+
+def factor(K):
+    try:
+        lu = splu(K.tocsc())
+    except RuntimeError as exc:
+        raise ArithmeticError(
+            "Singular system. Check connectivity and restraints."
+        ) from exc
+    piv = abs(lu.U.diagonal())
+    if len(piv) and piv.min() < 1.0e-14 * piv.max():
+        raise ArithmeticError(
+            "Ill-conditioned system. Check units, restraints and material stiffness."
+        )
+    return lu.solve
+
+
+@dataclass
+class Result:
+    mesh: Mesh
+    displacement: np.ndarray
+    effective: np.ndarray
+    pressure: np.ndarray
+    reaction: np.ndarray
+    plastic: np.ndarray
+    active: np.ndarray
+    residual: float
+    iterations: int
+    history: np.ndarray | None = None
+    contact: dict | None = None
+
+    @property
+    def principal(self):
+        return np.linalg.eigvalsh(tensor(self.effective))
+
+
+class Solid(Procedures):
+    """One material value per tetrahedron or broadcast scalars. Engineering shear order xy,yz,zx."""
+
+    def __init__(
+        self,
+        mesh,
+        E,
+        nu,
+        *,
+        gamma=0.0,
+        biot=1.0,
+        strength=None,
+        bars=(),
+        contacts=None,
+        structure=None,
+    ):
+        self.mesh = m = mesh
+        self.n = len(m.cells)
+        self.q = len(m.L)
+        self.E, self.nu, self.gamma, self.biot = map(self.field, (E, nu, gamma, biot))
+        if np.any(
+            (self.E <= 0)
+            | (self.nu <= -1)
+            | (self.nu >= 0.5)
+            | (self.gamma < 0)
+            | (self.biot < 0)
+            | (self.biot > 1)
+        ):
+            raise ValueError(
+                "Require E > 0, -1 < nu < 0.5, nonnegative weight and 0 ≤ Biot ≤ 1."
+            )
+        e, v = [np.repeat(x, self.q) for x in (self.E, self.nu)]
+        shear = e / (2 * (1 + v))
+        self.D = (shear * 2 * v / (1 - 2 * v))[:, None, None] * np.outer(I, I) + shear[
+            :, None, None
+        ] * np.diag([2.0, 2.0, 2.0, 1.0, 1.0, 1.0])
+        self.contacts = contacts
+        self.advanced = None
+        if strength is not None and strength.get("model") in ("hs", "hss", "ss", "ssc"):
+            self.advanced = dict(strength)
+            strength = None
+        self.law = None
+        if strength is not None:
+            props = strength.copy()
+            kind = props.pop("model", "mc")
+            if kind not in ("mc", "hb"):
+                raise ValueError("Choose mc or hb.")
+            self.law = (MohrCoulomb if kind == "mc" else HoekBrown)(
+                e, v, **{k: np.repeat(self.field(t), self.q) for k, t in props.items()}
+            )
+        self.bars = list(bars)
+        self.barK = csr_matrix((m.ndof, m.ndof))
+        self.structure = structure
+        if structure is not None:
+            self.barK += structure.condense(m)
+        for a, b, ea in self.bars:
+            if (
+                not 0 <= a < len(m.xyz)
+                or not 0 <= b < len(m.xyz)
+                or a == b
+                or not 0 < ea < np.inf
+            ):
+                raise ValueError("Invalid bonded axial bar.")
+            d = m.xyz[b] - m.xyz[a]
+            if not np.linalg.norm(d):
+                raise ValueError("Coincident bar endpoints.")
+            ix = (np.array([a, b])[:, None] * 3 + np.arange(3)).reshape(1, 6)
+            v = np.r_[-d, d]
+            self.barK += assemble(
+                (ea * np.outer(v, v) / np.linalg.norm(d) ** 3)[None],
+                ix,
+                ix,
+                self.barK.shape,
+            )
+
+    def field(self, x):
+        v = np.broadcast_to(np.asarray(x, float), (self.n,)).copy()
+        if not np.isfinite(v).all():
+            raise ValueError("Nonfinite material property.")
+        return v
+
+    def stiffness(self, D=None, active=None):
+        m = self.mesh
+        D = self.D if D is None else D
+        dim = m.dofs.shape[1]
+        K = self.barK.copy()
+        for lo in range(0, self.n, 512):
+            stop = min(lo + 512, self.n)
+            i = slice(lo * self.q, stop * self.q)
+            b = m.B[i]
+            local = ((b.transpose(0, 2, 1) @ D[i]) @ b) * m.weights[i, None, None]
+            k = local.reshape(-1, self.q, dim, dim).sum(1)
+            if active is not None:
+                k *= active[lo:stop, None, None]
+            dofs = m.dofs[lo:stop]
+            K += assemble(k, dofs, dofs, K.shape)
+        return K
+
+    def gravity(self, active=None):
+        m = self.mesh
+        w = mass_shape(m.order).sum(1)
+        load = np.zeros_like(m.xyz)
+        body = self.gamma * m.volume
+        if active is not None:
+            body = body * active
+        np.add.at(load[:, 2], m.cells, -body[:, None] * w)
+        return load
+
+    def strain(self, u):
+        m = self.mesh
+        ue = np.repeat(np.asarray(u).ravel()[m.dofs], self.q, axis=0)
+        return np.einsum("qij,qj->qi", m.B, ue)
+
+    def internal(self, stress):
+        m = self.mesh
+        t = np.einsum("qij,qi->qj", m.B, stress * m.weights[:, None])
+        return np.bincount(
+            m.dofs.ravel(),
+            weights=t.reshape(self.n, self.q, -1).sum(1).ravel(),
+            minlength=m.ndof,
+        )
+
+    def solve(
+        self,
+        load,
+        fixed,
+        *,
+        prescribed=None,
+        pressure=None,
+        previous=None,
+        active=None,
+        initial=None,
+        ties=(),
+        steps=1,
+        tol=1e-8,
+        max_iter=35,
+        days=0.0,
+        _extra=None,
+    ):
+        """Solve a phase. Inputs are absolute forces, pressure and prescribed displacement.
+        Newly activated elements start stress-free in the last converged configuration.
+        """
+        m = self.mesh
+        f, lock = np.asarray(load, float), np.asarray(fixed, bool).copy()
+        if (
+            f.shape != m.xyz.shape
+            or lock.shape != f.shape
+            or not np.isfinite(f).all()
+            or not isinstance(steps, int)
+            or steps < 1
+            or not 0 < tol < 1
+            or max_iter < 1
+        ):
+            raise ValueError("Check load, restraint arrays and solver controls.")
+        if previous is not None and active is None:
+            active = previous.active
+        on = (
+            np.ones(self.n, bool) if active is None else np.asarray(active, bool).copy()
+        )
+        if on.shape != (self.n,) or not on.any():
+            raise ValueError("Empty or invalid phase.")
+        alive = np.zeros(len(f), bool)
+        alive[m.cells[on]] = True
+        if f[~alive].any() or any(
+            not alive[a] or not alive[b] for a, b, _ in self.bars
+        ):
+            raise ValueError("Load or bar on inactive soil.")
+        if self.structure is not None and not alive[self.structure.nodes].all():
+            raise ValueError("Structure on inactive node.")
+        contact = self.contacts
+        interface = None
+        if contact is not None:
+            if contact.pairs.max() >= len(f) or not alive[contact.pairs].all():
+                raise ValueError("Contact requires active nodes.")
+            slip = (
+                np.zeros_like(contact.N)
+                if previous is None or previous.contact is None
+                else previous.contact["slip"]
+            )
+        lock[~alive] = True
+        free = np.flatnonzero(~lock.ravel())
+        # Equal increments on groups of free DOFs (e.g. installation of a
+        # nonrotating rigid platen on an already deformed soil surface).
+        mapping = np.arange(m.ndof)
+        used = set()
+        for group in ties:
+            ids = np.asarray(group)
+            if (
+                ids.ndim != 1
+                or ids.dtype.kind not in "iu"
+                or len(ids) < 2
+                or ids.min() < 0
+                or ids.max() >= m.ndof
+                or lock.ravel()[ids].any()
+                or len(set(ids)) != len(ids)
+                or used.intersection(ids)
+            ):
+                raise ValueError(
+                    "Ties need distinct, disjoint free degrees of freedom."
+                )
+            used.update(ids)
+            mapping[ids] = ids[0]
+        unknown, indices = np.unique(mapping[free], return_inverse=True)
+        P = csr_matrix(
+            (np.ones(len(free)), (free, indices)), shape=(m.ndof, len(unknown))
+        )
+        u = np.zeros_like(f)
+        s = np.zeros((len(m.B), 6))
+        plastic = np.zeros(len(s))
+        p = np.zeros(len(s))
+        if previous is not None:
+            if previous.mesh is not m or initial is not None:
+                raise ValueError("Phase must continue the same mesh.")
+            u = previous.displacement.copy()
+            s = previous.effective.copy()
+            plastic = previous.plastic.copy()
+            p = previous.pressure.copy()
+        elif initial is not None:
+            s[:] = initial
+        live = np.repeat(on, self.q)
+        s[~live] = 0
+        p[~live] = 0
+        plastic[~live] = 0
+        target = p.copy()
+        if pressure is not None:
+            h = np.asarray(pressure, float)
+            if h.shape != (len(m.vertices),):
+                raise ValueError("Use one pore pressure per corner node.")
+            target = (h[m.corners] @ m.L.T).ravel()
+            target[~live] = 0
+        bc = (
+            np.zeros_like(f)
+            if prescribed is None
+            else np.asarray(prescribed, float).copy()
+        )
+        if bc.shape != f.shape or not all(
+            np.isfinite(t).all() for t in (target, s, bc)
+        ):
+            raise ValueError("Invalid initial or prescribed data.")
+        bc[~alive] = u[~alive]
+        start = u.copy()
+        alpha = np.repeat(self.biot, self.q)[:, None] * I
+        f0 = self.internal(s - p[:, None] * alpha) + self.barK @ u.ravel()
+        if contact is not None:
+            f0 += contact.evaluate(u, slip)[0]
+        if _extra is not None:
+            if steps != 1:
+                raise ValueError("Use one equilibrium step per dynamic increment.")
+            f0 += _extra @ u.ravel()
+        law = None
+        if self.advanced is not None:
+            history = None if previous is None else previous.history
+            law = material(self.advanced, s, history, days / steps)
+        count = 0
+        solver = None
+        elastic_factor = False
+        for step in range(1, steps + 1):
+            fraction = step / steps
+            forces = f0 + fraction * (f.ravel() - f0)
+            pore = p + fraction * (target - p)
+            du = np.zeros_like(f)
+            du[lock] = (start + fraction * (bc - start) - u)[lock]
+            for it in range(max_iter + 1):
+                de = self.strain(du)
+                stress = s + np.einsum("nij,nj->ni", self.D, de)
+                stress[~live] = 0
+                tangent = self.D
+                dl = np.zeros(len(s))
+                if self.law is not None:
+                    stress, tangent, dl = constitutive(stress, self.D, self.law)
+                if law is not None:
+                    stress, tangent, dl = law.update(s, de)
+                stress[~live] = 0
+                dl[~live] = 0
+                total = stress - pore[:, None] * alpha
+                r = self.internal(total) + self.barK @ (u + du).ravel() - forces
+                if _extra is not None:
+                    r += _extra @ (u + du).ravel()
+                if contact is not None:
+                    fc, Kc, interface = contact.evaluate(u + du, slip)
+                    r += fc
+
+                def system(tangent=tangent, Kc=Kc if contact is not None else None):
+                    K = self.stiffness(tangent, on)
+                    if contact is not None:
+                        K += Kc
+                    if _extra is not None:
+                        K += _extra
+                    return P.T @ K @ P
+
+                error = np.linalg.norm(P.T @ r) / max(
+                    1.0, np.linalg.norm(forces), np.linalg.norm(r[lock.ravel()])
+                )
+                if np.isfinite(error) and error < tol:
+                    if solver is None and len(free):
+                        factor(system())
+                    break
+                if it == max_iter or not np.isfinite(error):
+                    raise ArithmeticError(
+                        f"Equilibrium failed at step {step}, residual {error:.3g}. Check load and strength."
+                    )
+                if solver is None or not elastic_factor or tangent is not self.D:
+                    elastic_factor = tangent is self.D and contact is None
+                    solver = factor(system())
+                du -= np.asarray(P @ solver(P.T @ r)).reshape(f.shape)
+                count += 1
+            if law is not None:
+                law.commit(s, de)
+                law.history[~live] = 0
+            if contact is not None:
+                slip = interface["slip"]
+            u += du
+            s = stress
+            plastic += dl
+        return Result(
+            m,
+            u,
+            s,
+            target,
+            r.reshape(f.shape),
+            plastic,
+            on,
+            error,
+            count,
+            None if law is None else law.history.copy(),
+            interface,
+        )
+
+    def reduce_strength(self, previous, load, fixed, factors, **options):
+        """Independent strength-reduction trials from a converged phase.
+        A failed equilibrium iteration alone does not prove physical collapse.
+        """
+        from copy import copy
+
+        if self.law is None:
+            raise ValueError("Strength reduction needs a plastic constitutive law.")
+        for value in factors:
+            if not 1 <= value < np.inf:
+                raise ValueError("Specify a finite factor ≥ 1.")
+            trial = copy(self)
+            trial.law = self.law.reduced(value)
+            try:
+                result = trial.solve(
+                    load, fixed, previous=previous, active=previous.active, **options
+                )
+            except ArithmeticError as error:
+                yield {"factor": value, "converged": False, "reason": str(error)}
+                continue
+            movement = np.linalg.norm(
+                result.displacement - previous.displacement, axis=1
+            )
+            yield {
+                "factor": value,
+                "converged": True,
+                "increment": movement.max(),
+                "result": result,
+            }
+
+    def hydraulic(self, k):
+        """Saturated head stiffness. k is scalar, per cell, or (n,3) principal xyz conductivity."""
+        m = self.mesh
+        k = np.asarray(k, float)
+        if k.ndim < 2:
+            k = np.repeat(self.field(k)[:, None], 3, axis=1)
+        if k.shape != (self.n, 3) or not np.isfinite(k).all() or np.any(k <= 0):
+            raise ValueError("Specify positive conductivities.")
+        h = ((m.grad * k[:, None, :]) @ m.grad.transpose(0, 2, 1)) * m.volume[
+            :, None, None
+        ]
+        n = len(m.vertices)
+        return assemble(h, m.corners, m.corners, (n, n)), k
+
+    def flow(self, k, heads, source=None):
+        """Prescribed total heads by corner index. Unspecified faces have zero flux."""
+        m = self.mesh
+        H, k = self.hydraulic(k)
+        n = H.shape[0]
+        q = np.zeros(n) if source is None else np.asarray(source, float)
+        if (
+            not heads
+            or any(
+                not isinstance(i, (int, np.integer)) or not 0 <= i < n for i in heads
+            )
+            or q.shape != (n,)
+            or not np.isfinite(q).all()
+            or not np.isfinite(list(heads.values())).all()
+        ):
+            raise ValueError("Check specified heads and corner sources.")
+        h = np.zeros(n)
+        h[list(heads)] = list(heads.values())
+        free = np.setdiff1d(np.arange(n), list(heads))
+        if len(free):
+            h[free] = factor(H[free][:, free])((q - H @ h)[free])
+        return h, -k * np.einsum("ei,eij->ej", h[m.corners], m.grad), H @ h - q
+
+    def consolidate(self, fixed, drains, k, gamma_w, times, loads, storage=0.0):
+        """Taylor-Hood u-p, backward Euler. Zero initial increments, excess pressure, zero-pressure drains.
+        storage in inverse stress. Supply absolute incremental loads at each time, or a constant array.
+        """
+        from scipy.sparse import bmat
+
+        m = self.mesh
+        t = np.asarray(times, float)
+        n = len(m.vertices)
+        store = self.field(storage)
+        fixed = np.asarray(fixed, bool)
+        drained = np.asarray(drains, bool)
+        if (
+            m.order != 2
+            or self.advanced is not None
+            or self.contacts is not None
+            or self.law is not None
+            or not 0 < gamma_w < np.inf
+            or np.any(store < 0)
+        ):
+            raise ValueError(
+                "Use quadratic elastic solids, nonnegative storage and positive fluid weight."
+            )
+        if (
+            fixed.shape != m.xyz.shape
+            or drained.shape != (n,)
+            or t.ndim != 1
+            or not len(t)
+            or not np.all(np.isfinite(t))
+            or np.any(np.diff(np.r_[0.0, t]) <= 0)
+        ):
+            raise ValueError(
+                "Check restraints, corner drains and increasing times after zero."
+            )
+        uids = np.flatnonzero(~fixed.ravel())
+        pids = np.flatnonzero(~drained)
+        H = self.hydraulic(k)[0] / gamma_w
+        S = assemble(
+            mass_shape(1)[None] * (store * m.volume)[:, None, None],
+            m.corners,
+            m.corners,
+            (n, n),
+        )
+        div = m.B[:, :3, :].sum(1).reshape(self.n, self.q, -1)
+        Q = assemble(
+            (div.transpose(0, 2, 1) @ m.L)
+            * (m.volume * self.biot / self.q)[:, None, None],
+            m.dofs,
+            m.corners,
+            (m.ndof, n),
+        )
+        K = self.stiffness()
+        Ku = K[uids][:, uids]
+        C = Q[uids][:, pids]
+        M = S[pids][:, pids]
+        D = H[pids][:, pids]
+        u = np.zeros(m.ndof)
+        p = np.zeros(n)
+        last = None
+        for time, dt in zip(t, np.diff(np.r_[0.0, t])):
+            f = np.asarray(loads(time) if callable(loads) else loads, float)
+            if f.shape != m.xyz.shape or not np.isfinite(f).all():
+                raise ValueError("Invalid load history.")
+            if last is None or not np.isclose(last, dt, rtol=1e-12, atol=0):
+                solve = factor(bmat([[Ku, -C], [C.T, M + dt * D]], format="csc"))
+                last = dt
+            rhs = np.r_[f.ravel()[uids], C.T @ u[uids] + M @ p[pids]]
+            x = solve(rhs)
+            un = u.copy()
+            pn = p.copy()
+            un[uids] = x[: len(uids)]
+            pn[pids] = x[len(uids) :]
+            balance = Q.T @ (un - u) + S @ (pn - p) + dt * (H @ pn)
+            reaction = K @ un - Q @ pn - f.ravel()
+            if not np.isfinite(x).all():
+                raise ArithmeticError("Nonfinite consolidation result")
+            u, p = un, pn
+            yield {
+                "time": time,
+                "displacement": u.reshape(-1, 3).copy(),
+                "pressure": p.copy(),
+                "reaction": reaction.reshape(-1, 3),
+                "balance": balance,
+                "drained_volume": -balance[drained].sum(),
+            }
+
+    def mass(self, g):
+        m = self.mesh
+        if not 0 < g < np.inf or np.any(self.gamma <= 0):
+            raise ValueError("Require positive mass density.")
+        n = len(m.xyz)
+        M = assemble(
+            (m.volume * self.gamma / g)[:, None, None] * mass_shape(m.order),
+            m.cells,
+            m.cells,
+            (n, n),
+        )
+        return kron(M, eye(3), format="csr")
+
+    def _dynamic(self, fixed, g):
+        m = self.mesh
+        if (
+            self.advanced is not None
+            or self.contacts is not None
+            or self.law is not None
+            or np.shape(fixed) != m.xyz.shape
+        ):
+            raise ValueError("Use elastic dynamics with one restraint per DOF.")
+        free = np.flatnonzero(~np.asarray(fixed, bool).ravel())
+        if not len(free):
+            raise ValueError("No free degrees of freedom.")
+        return free, self.stiffness()[free][:, free], self.mass(g)[free][:, free]
+
+    def modes(self, fixed, g, count=3):
+        from scipy.sparse.linalg import eigsh
+
+        free, K, M = self._dynamic(fixed, g)
+        if not 0 < count < len(free):
+            raise ValueError("Request fewer modes than free DOFs.")
+        factor(K)
+        w, v = eigsh(K, k=count, M=M, sigma=0, which="LM")
+        if np.any(w <= 0):
+            raise ArithmeticError("Rigid motion or unstable vibration mode.")
+        shapes = np.zeros((count, self.mesh.ndof))
+        shapes[:, free] = v.T
+        return np.sqrt(w) / (2 * np.pi), shapes.reshape(count, -1, 3)
+
+    def history(self, fixed, g, dt, loads, rayleigh=(0.0, 0.0)):
+        """Newmark average acceleration. Force snapshots include time zero, initially at rest."""
+        free, K, M = self._dynamic(fixed, g)
+        a, b = rayleigh
+        if not 0 < dt < np.inf or not (0 <= a < np.inf and 0 <= b < np.inf):
+            raise ValueError("Invalid time step or damping.")
+        C = a * M + b * K
+        solve = factor(M + 0.5 * dt * C + 0.25 * dt**2 * K)
+        u = v = np.zeros(len(free))
+        for i, f in enumerate(loads):
+            f = np.asarray(f, float)
+            if f.shape != self.mesh.xyz.shape or not np.isfinite(f).all():
+                raise ValueError("Invalid dynamic load.")
+            if not i:
+                acc = factor(M)(f.ravel()[free])
+            else:
+                up = u + dt * v + 0.25 * dt**2 * acc
+                vp = v + 0.5 * dt * acc
+                acc = solve(f.ravel()[free] - K @ up - C @ vp)
+                u = up + 0.25 * dt**2 * acc
+                v = vp + 0.5 * dt * acc
+            out = np.zeros((3, self.mesh.ndof))
+            out[:, free] = [u, v, acc]
+            yield i * dt, out.reshape(3, -1, 3)

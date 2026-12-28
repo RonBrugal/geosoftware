@@ -1,5 +1,7 @@
 # geo freeware site model
 
+For a finite-width analysis of the selected section, see [3D FEM and its verification cases](FEM3D.md).
+
 Run the following commands in the repository root with your Python environment active.
 
 ```sh

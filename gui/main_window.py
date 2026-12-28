@@ -14,6 +14,7 @@ from gui.panels.logspiral_panel import LogSpiralPanel
 from gui.panels.pile_capacity_panel import PileCapacityPanel
 from gui.panels.settlement_panel import SettlementPanel
 from gui.panels.slope_panel import SlopePanel
+from gui.panels.solid_panel import SolidPanel
 from gui.panels.spt_panel import SPTPanel
 from gui.panels.tieback_panel import TiebackPanel
 from gui.panels.wall_panel import WallPanel
@@ -54,6 +55,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ("Tieback Anchor", TiebackPanel),
             ("Pile Capacity", PileCapacityPanel),
             ("Lateral Pile (p-y)", LateralPilePanel),
+            ("3D FEM", SolidPanel),
         ]
 
         self.setStyleSheet(STYLE)

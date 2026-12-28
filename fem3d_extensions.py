@@ -80,7 +80,10 @@ class AxialPile:
     resistance per unit length. Toe stiffness and capacity are resultants.
     """
 
-    def __init__(self, mesh, nodes, EA, shaft, limit, tip=0, capacity=0):
+    def __init__(
+        self, mesh, nodes, EA, shaft, limit, tip=0, capacity=0, *, fixed_ground=False
+    ):
+        self.fixed_ground = fixed_ground
         self.nodes = np.asarray(nodes)
         if (
             len(nodes) < 2
@@ -118,6 +121,8 @@ class AxialPile:
         # Mid-segment transfer and a shared head DOF. Trial slips are committed only at global equilibrium.
         U = self.map @ u.ravel()[self.ids]
         v = np.full_like(U, U[0])
+        ground = np.zeros_like(self.K) if self.fixed_ground else np.eye(len(U))
+        U = ground @ U
         slip = 0 if old is None else old["slip"]
         toe = 0 if old is None else old["toe_set"]
         S = self.shape
@@ -156,9 +161,11 @@ class AxialPile:
             raise ArithmeticError("Pile transfer failed to converge.")
         A = np.zeros_like(D)
         A[0, 0] = 1
-        A[1:] = np.linalg.solve((self.K + D)[1:, 1:], (D - (self.K + D) @ A)[1:])
-        H = A.T @ self.K @ A + (A - np.eye(len(v))).T @ D @ (A - np.eye(len(v)))
-        R = -g
+        A[1:] = np.linalg.solve(
+            (self.K + D)[1:, 1:], (D @ ground - (self.K + D) @ A)[1:]
+        )
+        H = A.T @ self.K @ A + (A - ground).T @ D @ (A - ground)
+        R = -ground.T @ g
         R[0] += r[0]
         out = np.zeros(u.size)
         out[self.ids] = self.map.T @ R

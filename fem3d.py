@@ -134,6 +134,8 @@ class Solid(Procedures):
             "ss",
             "ssc",
             "cyclic",
+            "duncan",
+            "mcc",
         ):
             self.advanced = dict(strength)
             strength = None
@@ -573,9 +575,22 @@ class Solid(Procedures):
         return h, -k * np.einsum("ei,eij->ej", h[m.corners], m.grad), H @ h - q
 
     def consolidate(
-        self, fixed, drains, k, gamma_w, times, loads, storage=0.0, *, ties=()
+        self,
+        fixed,
+        drains,
+        k,
+        gamma_w,
+        times,
+        loads,
+        storage=0.0,
+        *,
+        ties=(),
+        sources=None,
+        boundary_pressure=None,
+        max_iter=35,
+        tol=1e-8,
     ):
-        """Taylor-Hood u-p, backward Euler. Zero initial increments, excess pressure, zero-pressure drains.
+        """Taylor-Hood u-p, backward Euler. Zero initial increments, excess pressure, prescribed drains.
         storage in inverse stress. Supply absolute incremental loads at each time, or a constant array.
         """
         from scipy.sparse import bmat
@@ -591,12 +606,11 @@ class Solid(Procedures):
             or self.advanced is not None
             or self.piles
             or self.contacts is not None
-            or self.law is not None
             or not 0 < gamma_w < np.inf
             or np.any(store < 0)
         ):
             raise ValueError(
-                "Use quadratic elastic solids, nonnegative storage and positive fluid weight."
+                "Use quadratic elastic, MC or HB solids, nonnegative storage and positive fluid weight."
             )
         if (
             fixed.shape != m.xyz.shape
@@ -651,21 +665,65 @@ class Solid(Procedures):
         u = np.zeros(m.ndof)
         p = np.zeros(n)
         last = None
+        sigma = np.zeros((self.n * self.q, 6))
+        plastic = np.zeros(len(sigma))
+        if max_iter < 1 or tol <= 0:
+            raise ValueError("Check nonlinear iteration controls")
+
+        def snapshot(data, t):
+            value = data(t) if callable(data) else data
+            x = (
+                np.zeros(n)
+                if value is None
+                else np.broadcast_to(value, (n,)).astype(float)
+            )
+            if not np.isfinite(x).all():
+                raise ValueError("Nonfinite hydraulic input")
+            return x
+
         for time, dt in zip(t, np.diff(np.r_[0.0, t])):
             f = np.asarray(loads(time) if callable(loads) else loads, float)
             if f.shape != m.xyz.shape or not np.isfinite(f).all():
                 raise ValueError("Invalid load history.")
-            if last is None or not np.isclose(last, dt, rtol=1e-12, atol=0):
-                solve = factor(bmat([[Ku, -C], [C.T, M + dt * D]], format="csc"))
-                last = dt
-            rhs = np.r_[P.T @ f.ravel(), (Q.T @ u)[pids] + M @ p[pids]]
-            x = solve(rhs)
-            un = u.copy()
+            rate = snapshot(sources, time)
             pn = p.copy()
-            un = P @ x[: len(labels)]
-            pn[pids] = x[len(labels) :]
-            balance = Q.T @ (un - u) + S @ (pn - p) + dt * (H @ pn)
-            reaction = K @ un - Q @ pn - f.ravel()
+            pn[drained] = snapshot(boundary_pressure, time)[drained]
+            un = u.copy()
+            for it in range(max_iter + 1):
+                de = self.strain((un - u).reshape(-1, 3))
+                trial = sigma + np.einsum("nij,nj->ni", self.D, de)
+                tangent = self.D
+                mult = np.zeros(len(trial))
+                if self.law is not None:
+                    trial, tangent, mult = constitutive(trial, self.D, self.law)
+                reaction = self.internal(trial) + self.barK @ un - Q @ pn - f.ravel()
+                balance = Q.T @ (un - u) + S @ (pn - p) + dt * (H @ pn - rate)
+                mech = P.T @ reaction
+                if (
+                    it
+                    and np.linalg.norm(mech) <= tol * max(1, np.linalg.norm(f))
+                    and np.linalg.norm(balance[pids])
+                    <= tol * max(1, np.linalg.norm(dt * rate))
+                ):
+                    break
+                if it == max_iter:
+                    raise ArithmeticError(
+                        "Coupled equilibrium failed. Refine time increments."
+                    )
+                if (
+                    self.law is not None
+                    or last is None
+                    or not np.isclose(last, dt, rtol=1e-12, atol=0)
+                ):
+                    if self.law is not None:
+                        Ku = P.T @ self.stiffness(tangent) @ P
+                    solve = factor(bmat([[Ku, -C], [C.T, M + dt * D]], format="csc"))
+                    last = dt
+                x = solve(-np.r_[mech, balance[pids]])
+                un += P @ x[: len(labels)]
+                pn[pids] += x[len(labels) :]
+            sigma = trial
+            plastic += mult
             if not np.isfinite(x).all():
                 raise ArithmeticError("Nonfinite consolidation result")
             u, p = un, pn
@@ -673,6 +731,9 @@ class Solid(Procedures):
                 "time": time,
                 "displacement": u.reshape(-1, 3).copy(),
                 "pressure": p.copy(),
+                "effective": sigma.copy(),
+                "plastic": plastic.copy(),
+                "iterations": it,
                 "reaction": reaction.reshape(-1, 3),
                 "balance": balance,
                 "drained_volume": -balance[drained].sum(),

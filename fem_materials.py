@@ -42,12 +42,21 @@ class CamClay(SoilLaw):
         K = (1 + self.void) * np.maximum(p, 1.0) / self.kappa
         E = 3 * K * (1 - 2 * self.nu)
         super().__init__(E, self.nu, 0.0, 0.0, False)
+        if stress.shape[1] == 6:
+            self.I = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+            self.vol = self.K[:, None, None] * np.outer(self.I, self.I)
+            self.dev = self.G[:, None, None] * (
+                np.diag([2.0, 2.0, 2.0, 1.0, 1.0, 1.0])
+                - 2 / 3 * np.outer(self.I, self.I)
+            )
+            self.D = self.vol + self.dev
+        self.history = np.column_stack((self.pc, self.void))
 
     def integrate(self, stress, de, tangent):
         trial = stress + np.einsum("eij,ej->ei", self.D, de)
         p = -trial[:, :3].mean(1)
         s = trial + p[:, None] * self.I
-        q2 = 1.5 * ((s * s).sum(1) + s[:, 3] ** 2)
+        q2 = 1.5 * ((s * s).sum(1) + (s[:, 3:] ** 2).sum(1))
         active = q2 / self.M**2 + p * (p - self.pc) > 1e-11 * self.pc**2
         D = self.D.copy()
         mult = np.zeros(len(p))
@@ -98,7 +107,7 @@ class CamClay(SoilLaw):
         if tangent:
             dpt = -(K / pc)[:, None] * self.I
             db = (6 * G / (M * pc) ** 2)[:, None] * s[active]
-            rhs = np.stack((dpt, H[:, None] * dpt, -r[:, None] ** 2 * db), axis=1)
+            rhs = np.stack((dpt, H[:, None] * dpt, -(r[:, None] ** 2) * db), axis=1)
             dx, dt, _ = np.linalg.solve(J, rhs).transpose(1, 0, 2)
             D[active] = (
                 r[:, None, None] * self.dev[active]

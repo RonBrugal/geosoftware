@@ -1,0 +1,3 @@
+RS3 Stress 10 ArithmeticError Ill-conditioned system. Check units, restraints and material stiffness.
+RS3 Consolidation 5 ArithmeticError Ill-conditioned system. Check units, restraints and material stiffness.
+RS3 3D 6 section refinement and RS3 3D 11 quadratic refinement stopped with NumericalError. Only completed levels recorded.

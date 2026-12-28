@@ -1,0 +1,552 @@
+"""Associated Mohr-Coulomb finite element limit analysis. Tension positive.
+The dual equilibrium multipliers give a collapse velocity, not a displacement.
+Quadrature and spatial approximation preclude claiming rigorous bounds.
+"""
+
+import clarabel as cl
+import numpy as np
+from scipy import sparse as sp
+
+
+class UnboundedLoad(ArithmeticError):
+    pass
+
+
+def solve_cones(
+    B, weight, c, phi, dead, live, pressure=0.0, *, planes=(), reserve=False
+):
+    """Maximize live load with effective stresses in equilibrium. B maps free motion
+    to engineering strains. Components xx,zz,xz[,hoop] or xx,yy,zz,xy,yz,zx.
+    Optional ubiquitous planes are (unit normal, cohesion, friction angle).
+    """
+    n = len(weight)
+    d = B.shape[0] // n
+    if d not in (3, 4, 6) or B.shape != (d * n, len(live)) or not np.linalg.norm(live):
+        raise ValueError("Check strain matrix and load pattern")
+    c, phi, p, _ = np.broadcast_arrays(c, phi, pressure, np.zeros(n))
+    if (
+        np.any(c < 0)
+        or np.any((phi < 0) | (phi >= 90))
+        or np.any(weight <= 0)
+        or not np.isfinite([c, phi, p, weight]).all()
+    ):
+        raise ValueError("Invalid strength, pressure or quadrature")
+    s = np.sin(np.radians(phi))
+    k = 2 * c * np.cos(np.radians(phi))
+    # Last variable in each block is the spectral radius (section) or minimum principal stress (3D).
+    h = d + 1
+    nv = n * h + 1
+    idx = np.arange(n) * h
+
+    def field(j):
+        return sp.csr_matrix((np.ones(n), (np.arange(n), idx + j)), shape=(n, nv))
+
+    X = [field(j) for j in range(h)]
+    T = sp.vstack(X[:d], format="csr")[np.arange(n * d).reshape(d, n).T.ravel()]
+    E = B.T @ sp.diags(np.repeat(weight, d))
+    A = E @ T - sp.csr_matrix(
+        (live, (np.arange(len(live)), np.full(len(live), nv - 1))),
+        shape=(len(live), nv),
+    )
+    normal = np.ones(d)
+    normal[3 if d == 6 else 2 :] = 0
+    if d == 4:
+        normal[-1] = 1
+    matrices = [A]
+    rhs = [np.asarray(dead) + E @ np.outer(p, normal).ravel()]
+    if reserve:
+        if planes or d != 3:
+            raise ValueError("Reserve method is for plane strain only")
+        matrices[0] = E @ T
+        rhs[0] = rhs[0] + live
+    cones = [cl.ZeroConeT(len(live))]
+
+    def positive(M, b):
+        matrices.append(M)
+        rhs.append(np.broadcast_to(b, (n,)))
+        cones.append(cl.NonnegativeConeT(n))
+
+    def block(mats, kind):
+        size = len(mats)
+        matrices.append(
+            -sp.vstack(mats, format="csr")[
+                np.arange(n * size).reshape(size, n).T.ravel()
+            ]
+        )
+        rhs.append(np.zeros(n * size))
+        cones.extend(kind(3) for _ in range(n))
+
+    plus, minus = sp.diags(1 + s), sp.diags(1 - s)
+    r = X[-1]
+    if d <= 4:
+        avg = (X[0] + X[1]) * 0.5
+        block([r, (X[0] - X[1]) * 0.5, X[2]], cl.SecondOrderConeT)
+        margin = (
+            sp.csr_matrix(
+                (np.ones(n) * 2, (np.arange(n), np.full(n, nv - 1))), shape=(n, nv)
+            )
+            if reserve
+            else 0
+        )
+        positive(2 * r + sp.diags(2 * s) @ avg + margin, k)
+        if d == 4:
+            positive(plus @ (avg + r) - minus @ X[3], k)
+            positive(plus @ X[3] - minus @ (avg - r), k)
+    else:
+        # r I <= stress <= ((1-s)r+k)/(1+s) I, in packed upper triangular order.
+        root = np.sqrt(2.0)
+        for sign in (1, -1):
+            a = r if sign == 1 else sp.diags((1 - s) / (1 + s)) @ r
+            block(
+                [
+                    sign * (X[j] - a) if j < 3 else sign * root * X[j]
+                    for j in [0, 3, 1, 5, 4, 2]
+                ],
+                cl.PSDTriangleConeT,
+            )
+            if sign < 0:
+                rhs[-1] = np.outer(k / (1 + s), [1, 0, 1, 0, 0, 1]).ravel()
+    for normal, cj, pj in planes:
+        if (
+            d != 6
+            or not np.isclose(np.linalg.norm(normal), 1)
+            or cj < 0
+            or not 0 <= pj < 90
+        ):
+            raise ValueError("Specify a unit 3D weak plane normal and valid strength")
+        a, b, g = normal
+        traction = [
+            a * X[0] + b * X[3] + g * X[5],
+            a * X[3] + b * X[1] + g * X[4],
+            a * X[5] + b * X[4] + g * X[2],
+        ]
+        unit = np.eye(3)[np.argmin(abs(np.asarray(normal)))]
+        e = np.cross(unit, normal)
+        e /= np.linalg.norm(e)
+
+        def project(vec, traction=traction):
+            return sum(v * t for v, t in zip(vec, traction))
+
+        block(
+            [
+                -np.tan(np.radians(pj)) * project(normal),
+                project(e),
+                project(np.cross(normal, e)),
+            ],
+            cl.SecondOrderConeT,
+        )
+        rhs[-1][::3] = cj
+    options = cl.DefaultSettings()
+    options.verbose = False
+    options.max_threads = 1
+    q = np.zeros(nv)
+    q[-1] = -1
+    result = cl.DefaultSolver(
+        sp.csc_matrix((nv, nv)),
+        q,
+        sp.vstack(matrices, format="csc"),
+        np.concatenate(rhs),
+        cones,
+        options,
+    ).solve()
+    if str(result.status) == "DualInfeasible":
+        raise UnboundedLoad("Unbounded static load multiplier")
+    if (
+        str(result.status) not in ("Solved", "AlmostSolved")
+        or max(result.r_prim, result.r_dual) > 1e-5
+    ):
+        raise ArithmeticError(f"Limit equilibrium: {result.status}")
+    v = np.array(result.z[: len(live)])
+    if not reserve:
+        v /= live @ v
+    return {
+        "multiplier": result.x[-1],
+        "velocity": v,
+        "stress": (T @ result.x).reshape(n, d),
+        "strain": (B @ v).reshape(n, d),
+        "residual": max(result.r_prim, result.r_dual),
+    }
+
+
+def limit3d(mesh, fixed, c, phi, dead, live, pressure=0.0, planes=(), frames=None):
+    """Full tetrahedral limit analysis with joint sets."""
+    free = np.flatnonzero(~np.asarray(fixed, bool).ravel())
+    nq = len(mesh.L)
+    ids = np.repeat(mesh.dofs, 6 * nq, axis=0)
+    B = sp.csr_matrix(
+        (mesh.B.ravel(), ids.ravel(), np.arange(len(ids) + 1) * ids.shape[1]),
+        shape=(len(ids), mesh.ndof),
+    )
+
+    if frames is not None:
+        # The columns are local support axes in global coordinates.
+        frames = np.asarray(frames, float)
+        if frames.shape != (len(mesh.xyz), 3, 3) or not np.allclose(
+            frames.transpose(0, 2, 1) @ frames, np.eye(3)
+        ):
+            raise ValueError("Supply an orthonormal frame at each node")
+        T = sp.block_diag(list(frames), format="csr")
+        B = B @ T
+        dead = T.T @ dead.ravel()
+        live = T.T @ live.ravel()
+
+    def expand(x):
+        return np.repeat(np.broadcast_to(x, mesh.volume.shape), nq)
+
+    result = solve_cones(
+        B[:, free],
+        expand(mesh.volume / nq),
+        expand(c),
+        expand(phi),
+        dead.ravel()[free],
+        live.ravel()[free],
+        expand(pressure),
+        planes=planes,
+    )
+    v = np.zeros(mesh.ndof)
+    v[free] = result["velocity"]
+    if frames is not None:
+        v = T @ v
+    result["velocity"] = v.reshape(-1, 3)
+    return result
+
+
+def section(vertices, triangles, axis=False):
+    """Quadratic section with planar or axisymmetric kinematics and three stress points."""
+    p = np.asarray(vertices, float)
+    t = np.asarray(triangles, int)
+    edges, idx = np.unique(
+        np.sort(t[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)),
+        axis=0,
+        return_inverse=True,
+    )
+    nodes = np.vstack((p, p[edges].mean(1)))
+    cells = np.column_stack((t, len(p) + idx.reshape(-1, 3)))
+    J = p[t[:, 1:]] - p[t[:, :1]]
+    g = np.linalg.inv(J).transpose(0, 2, 1)
+    g = np.concatenate([-g.sum(1, keepdims=True), g], 1)
+    L = np.eye(3) / 2 + 1 / 6
+    a, b = np.array([0, 1, 2]), np.array([1, 2, 0])
+    N = np.column_stack((L * (2 * L - 1), 4 * L[:, a] * L[:, b]))
+    G = np.concatenate(
+        (
+            (4 * L - 1)[None, :, :, None] * g[:, None],
+            4 * (L[:, a, None] * g[:, None, b] + L[:, b, None] * g[:, None, a]),
+        ),
+        2,
+    )
+    pts = L @ p[t]
+    d = 4 if axis else 3
+    B = np.zeros((len(t), 3, d, 12))
+    B[:, :, 0, ::2] = B[:, :, 2, 1::2] = G[:, :, :, 0]
+    B[:, :, 1, 1::2] = B[:, :, 2, ::2] = G[:, :, :, 1]
+    w = np.repeat(abs(np.linalg.det(J)) / 6, 3)
+    if axis:
+        if np.min(p[:, 0]) < 0:
+            raise ValueError("Negative radius")
+        B[:, :, 3, ::2] = N / pts[:, :, 0, None]
+        w *= 2 * np.pi * pts[:, :, 0].ravel()
+    ids = np.repeat(
+        (2 * cells[:, :, None] + np.arange(2)).reshape(-1, 12), 3 * d, axis=0
+    )
+    M = sp.csr_matrix(
+        (B.ravel(), ids.ravel(), np.arange(len(ids) + 1) * 12),
+        shape=(len(ids), nodes.size),
+    )
+    H = sp.csr_matrix(
+        (
+            np.tile(N.ravel(), len(t)),
+            np.repeat(cells, 3, axis=0).ravel(),
+            np.arange(3 * len(t) + 1) * 6,
+        ),
+        shape=(3 * len(t), len(nodes)),
+    )
+    return nodes, pts.reshape(-1, 2), M, H, w
+
+
+def footing(a, R, D, c, phi, gamma=0.0, axis=True, divisions=8, rough=False):
+    """Smooth or rough rigid footing, half strip or disk, unit pressure multiplier."""
+
+    def grade(end):
+        return np.geomspace(0.1, end + 0.1, divisions + 1) - 0.1
+
+    x = np.r_[a - grade(1)[::-1] * a, a + a * grade(R / a - 1)[1:]]
+    z = -a * grade(D / a)
+    p = np.array([(i, j) for i in x for j in z])
+    i = np.arange(len(p)).reshape(len(x), len(z))[:-1, :-1].ravel()
+    j = i + len(z)
+    t = np.vstack([np.c_[i, i + 1, j], np.c_[j, i + 1, j + 1]])
+    nodes, _, B, H, w = section(p, t, axis)
+    x, z = nodes.T
+    foot = np.isclose(z, 0) & (x <= a + 1e-8)
+    fixed = np.isclose(z, -D) | np.isclose(x, R)
+    free = np.column_stack(
+        (~(fixed | np.isclose(x, 0) | (rough & foot)), ~(fixed | foot))
+    ).ravel()
+    P = sp.hstack(
+        [
+            sp.eye(nodes.size, format="csr")[:, free],
+            sp.csr_matrix(np.c_[np.zeros(len(x)), -foot.astype(float)].reshape(-1, 1)),
+        ],
+        format="csr",
+    )
+    live = np.zeros(P.shape[1])
+    live[-1] = np.pi * a * a if axis else a
+    dead = P.T @ np.c_[np.zeros(len(x)), -gamma * (H.T @ w)].ravel()
+    sol = solve_cones(B @ P, w, c, phi, dead, live)
+    sol["velocity"] = (P @ sol["velocity"]).reshape(-1, 2)
+    return sol
+
+
+def reduction(check, tol=0.006):
+    """Bracket unity collapse load. Never classify numerical failure as collapse."""
+    lo, hi = 0.4, 5.0
+    if not 0 < tol < 0.1:
+        raise ValueError("Invalid tolerance")
+
+    def capacity(F):
+        try:
+            return check(F)
+        except UnboundedLoad:
+            return {"multiplier": np.inf}
+
+    a, b = capacity(lo), capacity(hi)
+    if a["multiplier"] < 1:
+        lo = 0.1
+        a = capacity(lo)
+    if not a["multiplier"] >= 1 > b["multiplier"]:
+        raise ArithmeticError(
+            f"Load multipliers {a['multiplier']} {b['multiplier']} do not bracket unity"
+        )
+    while hi - lo > tol:
+        mid = (lo + hi) / 2
+        sol = capacity(mid)
+        if sol["multiplier"] >= 1:
+            lo, a = mid, sol
+        else:
+            hi, b = mid, sol
+    return {"lower": lo, "upper": hi, "stable": a, "unstable": b}
+
+
+def section_ssr(
+    surface,
+    materials,
+    base=0.0,
+    layers=(),
+    water=None,
+    gw=9.81,
+    kh=0,
+    kv=0,
+    load=None,
+    density=12,
+    cycles=1,
+    axis=False,
+):
+    """Associated collapse of a plane or radial section, drainage via a piezometric line.
+    Input boundaries run left to right, layers top down. Each material is (c,phi,gamma).
+    Water above grade applies external hydrostatic pressure. Vertical step faces supported.
+    """
+    import triangle as tr
+
+    surface = np.asarray(surface, float)
+    if len(materials) != 1 + len(layers) or np.any(np.diff(surface[:, 0]) < 0):
+        raise ValueError("Check section layers")
+    left, right = surface[[0, -1], 0]
+    polygon = np.vstack(([left, base], surface, [right, base]))
+    polygon = np.unique(polygon, axis=0, return_index=True)[1]
+    polygon = np.vstack(([left, base], surface, [right, base]))[sorted(polygon)]
+    lines = [np.vstack([polygon, polygon[0]])]
+
+    def interp(line, x):
+        return np.interp(x, *np.array(line).T)
+
+    for layer in layers:
+        a = np.asarray(layer, float)
+        if np.any(a[:, 1] < base - 1e-8) or np.any(
+            a[:, 1] > interp(surface, a[:, 0]) + 1e-6
+        ):
+            raise ValueError("Layer outside section")
+        lines.append(a)
+    verts = np.vstack(lines)
+    seg = []
+    off = 0
+    for line in lines:
+        seg.extend((off + i, off + i + 1) for i in range(len(line) - 1))
+        off += len(line)
+    verts, ix = np.unique(verts, axis=0, return_inverse=True)
+    seg = ix.ravel()[seg]
+    area = ((right - left) / density) ** 2 / 2
+    for level in range(cycles + 1):
+        geom = tr.triangulate(
+            {"vertices": verts, "segments": seg}, f"pq24a{area:.10f}Q"
+        )
+        v, t = geom["vertices"], geom["triangles"]
+        nodes, pts, B, H, w = section(v, t, axis)
+        x, z = pts.T
+        tags = (
+            sum((z < interp(line, x)).astype(int) for line in layers)
+            if layers
+            else np.zeros(len(x), int)
+        )
+        c, phi, gamma = np.asarray(materials, float)[tags].T
+        X, Z = nodes.T
+        bottom = np.isclose(Z, base)
+        free = np.c_[
+            ~(bottom | np.isclose(X, left) | np.isclose(X, right)), ~bottom
+        ].ravel()
+        wt = gamma * w
+        force = np.c_[kh * (H.T @ wt), -(1 + kv) * (H.T @ wt)]
+        if water is not None:
+            pore = gw * np.maximum(interp(water, x) - z, 0)
+            force += (
+                B.T
+                @ ((pore * w)[:, None] * np.array([1, 1, 0] + [1] * int(axis))).ravel()
+            ).reshape(-1, 2)
+        if water is not None or load is not None:
+            edges, cnt = np.unique(
+                np.sort(t[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)),
+                axis=0,
+                return_counts=True,
+            )
+            for j, (a, b) in enumerate(edges):
+                if cnt[j] != 1:
+                    continue
+                dx, dz = v[b] - v[a]
+                mid = (v[a] + v[b]) / 2
+                if mid[1] == base or mid[0] in (left, right):
+                    continue
+                if dx < 0:
+                    dx, dz = -dx, -dz
+                if dx == 0 and surface[0, 1] > surface[-1, 1]:
+                    dz = -dz
+                q = 0 if load is None or not load[0] <= mid[0] <= load[1] else load[2]
+                u = 0 if water is None else gw * max(0, interp(water, mid[0]) - mid[1])
+                force[[a, b, len(v) + j]] += (
+                    np.outer([1, 1, 4], [u * dz, -dx * (u + q)])
+                    / 6
+                    * (2 * np.pi * mid[0] if axis else 1.0)
+                )
+        G = B[:, free]
+        pattern = force.ravel()[free]
+
+        def trial(F, G=G, w=w, c=c, phi=phi, pattern=pattern, gamma=gamma, Z=Z):
+            scale = max(gamma) * (max(Z) - base)
+            L = right - left
+            result = solve_cones(
+                G,
+                w / L,
+                c / (F * scale),
+                np.degrees(np.arctan(np.tan(np.radians(phi)) / F)),
+                np.zeros_like(pattern),
+                pattern / (scale * L),
+                reserve=not axis,
+            )
+            if not axis:
+                result["reserve"] = result.pop("multiplier") * scale
+                result["multiplier"] = 1 + result["reserve"] / scale
+            result["stress"] *= scale
+            return result
+
+        res = reduction(trial)
+        norm = np.linalg.norm(res["unstable"]["strain"], axis=1).reshape(-1, 3).mean(1)
+        yield res, nodes, t, norm
+        if level < cycles:
+            ids = np.argsort(norm * np.sqrt(w.reshape(-1, 3).sum(1)))[
+                -max(1, len(t) // 5) :
+            ]
+            verts = np.vstack([v, v[t[ids]].mean(1)])
+            seg = geom["segments"]
+
+
+def strength_reduction(
+    mesh, fixed, c, phi, load, pressure=0.0, planes=(), tol=0.006, frames=None
+):
+    """Reduce matrix and plane strengths together. Scale pore and applied forces
+    proportionally in each capacity solve so that unity tests the specified state.
+    """
+    if (
+        np.any(np.asarray(phi) < 0)
+        or np.any(np.asarray(phi) >= 90)
+        or any(not 0 <= p < 90 for _, _, p in planes)
+    ):
+        raise ValueError("Invalid friction")
+    p = np.broadcast_to(pressure, mesh.volume.shape)
+    forces = np.array(load, dtype=float, order="C")
+    local = np.einsum(
+        "eqij,e->ej",
+        mesh.B.reshape(len(p), len(mesh.L), 6, -1)[:, :, :3, :],
+        p * mesh.volume / len(mesh.L),
+    )
+    np.add.at(forces.reshape(-1), mesh.dofs, local)
+
+    def check(F):
+        def angle(a):
+            return np.degrees(np.arctan(np.tan(np.radians(a)) / F))
+
+        joints = [(n, s / F, angle(a)) for n, s, a in planes]
+        return limit3d(
+            mesh,
+            fixed,
+            np.asarray(c) / F,
+            angle(phi),
+            np.zeros_like(forces),
+            forces,
+            planes=joints,
+            frames=frames,
+        )
+
+    return reduction(check, tol)
+
+
+def refine_tetrahedra(mesh, indicator, fraction=0.15):
+    """Bisect marked longest edges across their entire incident star.
+    Returns a conforming mesh and parent cell IDs. Rebuild BCs on the new mesh.
+    """
+    from fem3d_mesh import Mesh
+
+    score = np.asarray(indicator)
+    if (
+        score.shape != mesh.volume.shape
+        or not np.isfinite(score).all()
+        or not 0 < fraction <= 1
+    ):
+        raise ValueError(
+            "Supply one finite indicator per element and fraction in (0,1]"
+        )
+    marked = np.argsort(-score)[: int(np.ceil(len(score) * fraction))]
+    i, j = np.triu_indices(4, 1)
+    cells = mesh.corners[marked]
+    length = np.linalg.norm(
+        mesh.vertices[cells[:, i]] - mesh.vertices[cells[:, j]], axis=-1
+    )
+    h = length.argmax(1)
+    edges = np.unique(
+        np.sort(
+            np.c_[cells[np.arange(len(h)), i[h]], cells[np.arange(len(h)), j[h]]],
+            axis=1,
+        ),
+        axis=0,
+    )
+    xyz = list(mesh.vertices)
+    children = mesh.corners.tolist()
+    parent = list(range(len(children)))
+    stars = [set() for _ in xyz]
+    for k, row in enumerate(children):
+        for node in row:
+            stars[node].add(k)
+    for a, b in edges:
+        mid = len(xyz)
+        xyz.append((xyz[a] + xyz[b]) / 2)
+        stars.append(set())
+        for k in sorted(stars[a] & stars[b]):
+            row = children[k]
+            other = row.copy()
+            row[row.index(a)] = mid
+            other[other.index(b)] = mid
+            stars[a].remove(k)
+            stars[mid].add(k)
+            for node in other:
+                stars[node].add(len(children))
+            children.append(other)
+            parent.append(parent[k])
+    return Mesh(xyz, children, mesh.order), np.asarray(parent)

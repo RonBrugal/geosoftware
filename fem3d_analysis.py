@@ -21,6 +21,17 @@ def material(spec, stress, history, days):
         "gamma07": 0.0001,
     }
     p.update(spec)
+    if p["model"] == "mcc":
+        from fem_materials import CamClay
+
+        pc, void = (p["pc"], p["void"]) if history is None else history.T
+        return CamClay(
+            stress, p["nu"], p["compression"], p["swelling"], p["critical"], void, pc
+        )
+    if p["model"] == "duncan":
+        from fem3d_paths import DuncanChang
+
+        return DuncanChang(stress, p, history)
     if p["model"] == "cyclic":
         return CyclicSand(stress, p, history)
     if p["pc"] <= 0 or not 0 < p["phi"] < 90 or not 0 <= p["nu"] < 0.5:
@@ -228,6 +239,7 @@ class Procedures:
         steady=False,
         relaxation=1.0,
         permeability_feedback=False,
+        conductivity_tangent=False,
         storage=0.0,
         gamma_w=9.81,
         mechanics=None,
@@ -343,7 +355,46 @@ class Procedures:
                 if mechanics is not None:
                     diag += se**2 * gamma_w * collect(self.biot**2 / self.E)
                 J = H + diags(diag / dt)
-                h[free] -= relaxation * factor(J[free][:, free])(r[free])
+                if conductivity_tangent:
+                    if mechanics is not None:
+                        raise ValueError(
+                            "Conductivity tangent requires uncoupled hydraulics"
+                        )
+                    # Differentiate the arithmetic nodal mean for pointwise retention laws.
+                    eps = 1e-6
+                    dk = (law(h - z + eps)[0] - law(h - z - eps)[0]) / (8 * eps)
+                    grad = np.einsum("eij,ei->ej", m.grad, h[m.corners])
+                    flux = (
+                        np.einsum("eij,ej->ei", m.grad, ks * grad) * m.volume[:, None]
+                    )
+                    J = J + assemble(
+                        flux[:, :, None] * dk[m.corners][:, None, :],
+                        m.corners,
+                        m.corners,
+                        H.shape,
+                    )
+                    step = factor(J[free][:, free])(r[free])
+                    alpha = relaxation
+                    while alpha > 1e-5:
+                        test = h.copy()
+                        test[free] -= alpha * step
+                        kr1, w1, _ = law(test - z)
+                        H1, _ = self.hydraulic(ks * kr1[m.corners].mean(1)[:, None])
+                        residual = (
+                            volume * (w1 - theta0 + storage * (test - old)) / dt
+                            + H1 @ test
+                            - q
+                        )
+                        if np.linalg.norm(residual[free]) < np.linalg.norm(r[free]):
+                            h = test
+                            break
+                        alpha *= 0.5
+                    else:
+                        h[free] -= 0.15 * factor(
+                            H[free][:, free] + diags(diag[free] / dt)
+                        )(r[free])
+                else:
+                    h[free] -= relaxation * factor(J[free][:, free])(r[free])
             else:
                 raise ArithmeticError(
                     "Richards balance failed. Reduce the time increment."

@@ -1,5 +1,7 @@
 # Geo Freeware 3D finite elements
 
+[Latest 3D FEM comparison and limitations](FEM3D_UPDATE.md)
+
 [Updated 3D verification audit](FEM3D_AUDIT.md) · [Coverage](examples/FEM3D_COVERAGE.csv) · [Measurements](examples/FEM3D_COMPARISON.csv)
 
 For a standalone staged 3D model, jump to the [independent editor](#independent-3d-editor).

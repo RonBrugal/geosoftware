@@ -25,6 +25,8 @@ def solve_cones(
     reserve=False,
     tension=None,
     rock=None,
+    elastic=None,
+    tangents=(),
 ):
     """Maximize live load with effective stresses in equilibrium. B maps free motion
     to engineering strains. Components xx,zz,xz[,hoop] or xx,yy,zz,xy,yz,zx.
@@ -34,6 +36,12 @@ def solve_cones(
     d = B.shape[0] // n
     if d not in (3, 4, 6) or B.shape != (d * n, len(live)) or not np.linalg.norm(live):
         raise ValueError("Check strain matrix and load pattern")
+    if (elastic is not None or tangents) and (d != 3 or rock is not None):
+        raise ValueError("Elastic zones and tangent cuts require plane strain MC")
+    if elastic is not None:
+        elastic = np.broadcast_to(np.asarray(elastic, bool), (n,))
+        if elastic.all():
+            raise ValueError("At least one yielding point is required")
     if rock is not None and (d != 3 or not np.isfinite(rock).all()):
         raise ValueError("Rock cone requires finite plane strain parameters")
     c, phi, p, _ = np.broadcast_arrays(c, phi, pressure, np.zeros(n))
@@ -77,9 +85,10 @@ def solve_cones(
     cones = [cl.ZeroConeT(len(live))]
 
     def positive(M, b):
-        matrices.append(M)
-        rhs.append(np.broadcast_to(b, (n,)))
-        cones.append(cl.NonnegativeConeT(n))
+        use = slice(None) if elastic is None else ~elastic
+        matrices.append(M[use])
+        rhs.append(np.broadcast_to(b, (n,))[use])
+        cones.append(cl.NonnegativeConeT(len(rhs[-1])))
 
     def block(mats, kind):
         size = len(mats)
@@ -105,6 +114,14 @@ def solve_cones(
         )
         if rock is None:
             positive(2 * r + sp.diags(2 * s) @ avg + margin, k)
+            for intercept, slope in tangents:
+                if (
+                    min(intercept, slope) < 0
+                    or not np.isfinite([intercept, slope]).all()
+                ):
+                    raise ValueError("Check tangent intercept and slope")
+                cos = 1 / np.hypot(1, slope)
+                positive(2 * r + 2 * slope * cos * avg + margin, 2 * intercept * cos)
         else:
             # F*(sigma1-sigma3)/UCS <= (s+mb*sigma3/UCS)^a, compression positive.
             ucs, mb, hb_s, exponent, F = rock
@@ -420,6 +437,8 @@ def section_ssr(
     inclusion=None,
     plate=None,
     rock=None,
+    ru=0.0,
+    seam_divisions=1,
 ):
     """Associated collapse of a plane or radial section, drainage via a piezometric line.
     Input boundaries run left to right, layers top down. Each material is (c,phi,gamma).
@@ -431,6 +450,8 @@ def section_ssr(
     import triangle as tr
 
     surface = np.asarray(surface, float)
+    if not 0 <= ru <= 1 or (ru and water is not None):
+        raise ValueError("Specify either a piezometric line or ru in [0,1]")
     if len(materials) != 1 + len(layers) or np.any(np.diff(surface[:, 0]) < 0):
         raise ValueError("Check section layers")
     if rock is not None and (axis or len(materials) != 1 or inclusion is not None):
@@ -444,12 +465,36 @@ def section_ssr(
     def interp(line, x):
         return np.interp(x, *np.array(line).T)
 
+    if (
+        not isinstance(seam_divisions, int)
+        or seam_divisions < 1
+        or (seam_divisions > 1 and inclusion is None)
+    ):
+        raise ValueError("Subdivide a paired inclusion using a positive integer")
     if inclusion is not None:
         from matplotlib.path import Path
 
         boundary, props = inclusion
         boundary = np.asarray(boundary, float)
         zone = Path(boundary)
+        if seam_divisions > 1:
+            # Matched banks run out on one side and back on the other.
+            bank = (
+                boundary[:-1] if np.array_equal(boundary[0], boundary[-1]) else boundary
+            )
+            if len(bank) < 4 or len(bank) % 2:
+                raise ValueError(
+                    "Supply equal station counts along opposing seam banks"
+                )
+            upper, lower = np.split(bank, 2)
+            lower = lower[::-1]
+            if np.any(np.linalg.norm(upper - lower, axis=1) == 0):
+                raise ValueError("Zero seam thickness")
+            for k in range(1, seam_divisions):
+                guide = upper + (lower - upper) * (k / seam_divisions)
+                if not zone.contains_points((guide[1:] + guide[:-1]) / 2).all():
+                    raise ValueError("Crossing seam guide")
+                lines.append(guide)
         lines.append(
             boundary
             if np.array_equal(boundary[0], boundary[-1])
@@ -502,6 +547,14 @@ def section_ssr(
         force = np.c_[kh * (H.T @ wt), -(1 + kv) * (H.T @ wt)]
         if water is not None:
             pore = gw * np.maximum(interp(water, x) - z, 0)
+            force += (
+                B.T
+                @ ((pore * w)[:, None] * np.array([1, 1, 0] + [1] * int(axis))).ravel()
+            ).reshape(-1, 2)
+        if ru:
+            if len(materials) != 1 or inclusion is not None:
+                raise ValueError("ru requires a homogeneous section")
+            pore = ru * gamma * np.maximum(interp(surface, x) - z, 0)
             force += (
                 B.T
                 @ ((pore * w)[:, None] * np.array([1, 1, 0] + [1] * int(axis))).ravel()
@@ -647,7 +700,7 @@ def refine_tetrahedra(mesh, indicator, fraction=0.15):
     """
     from fem3d_mesh import Mesh
 
-    score = np.asarray(indicator)
+    score = np.asarray(indicator, float)
     if (
         score.shape != mesh.volume.shape
         or not np.isfinite(score).all()

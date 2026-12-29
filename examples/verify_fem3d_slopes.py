@@ -5,7 +5,7 @@ import numpy as np
 from fem3d import Mesh, Solid
 
 
-def trials(kind, spacing=2.5):
+def model(kind, spacing=2.5):
     x = np.linspace(20, 70, int(50 / spacing) + 1)
     z = np.linspace(0, 1, 9)
     m = Mesh.box(x, [0, 50], z, 1)
@@ -37,6 +37,11 @@ def trials(kind, spacing=2.5):
     f = s.gravity()
     if kind == 5:
         f[:, 0] = 0.15 * f[:, 2]
+    return s, f, fixed, ties
+
+
+def trials(kind, spacing=2.5):
+    s, f, fixed, ties = model(kind, spacing)
     law = s.law
 
     def test(F):

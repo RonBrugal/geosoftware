@@ -1,0 +1,45 @@
+series,case,resolution,geo,xslope,difference_pct,crosses_unity,scope
+RS2 archive,RS2-1,density 54,1.0162719726562504,0.9859374999999999,3.0767135499208065,True,plane strain
+RS2 archive,RS2-10,density 28,1.4376953124999998,1.4109375,1.8964562569213639,False,plane strain
+RS2 archive,RS2-11,density 28,0.43144531249999996,0.40625,6.201923076923066,False,plane strain
+RS2 archive,RS2-13,density 28,1.3478515625000003,1.33203125,1.187683284457508,False,plane strain
+RS2 archive,RS2-15,density 28,1.4287109375,1.3718749999999997,4.1429384965831595,False,plane strain
+RS2 archive,RS2-17,density 28,2.0216796875,1.9867187499999999,1.759732599292163,False,plane strain
+RS2 archive,RS2-18,density 28,1.3478515625000003,1.33359375,1.069127123608693,False,plane strain
+RS2 archive,RS2-19,density 28,1.5275390625000003,1.43359375,6.553133514986387,False,plane strain
+RS2 archive,RS2-2,density 42,1.39754638671875,1.3472656250000001,3.7320600173963436,False,plane strain
+RS2 archive,RS2-3,density 42,0.9988647460937501,0.9578125,4.286042006525292,False,plane strain
+RS2 archive,RS2-4,density 42,1.94952392578125,1.6718749999999998,16.607038551401885,False,plane strain
+RS2 archive,RS2-56a,density 28,0.6919921875,0.6637500000000002,4.254943502824826,False,plane strain
+RS2 archive,RS2-56b,density 28,2.1744140625,2.09625,3.7287567084078654,False,plane strain
+RS2 archive,RS2-57a,density 28,0.4673828125,0.439453125,6.355555555555559,False,plane strain
+RS2 archive,RS2-57b,density 28,1.4646484374999997,1.40125,4.524420160570886,False,plane strain
+RS2 archive,RS2-58a,density 28,0.35361328125,0.3390625,4.291474654377891,False,plane strain
+RS2 archive,RS2-58b,density 28,1.1142578125,1.0662499999999997,4.502491207502968,False,plane strain
+RS2 archive,RS2-58c5,density 28,0.7638671875,0.71375,7.021672504378285,False,plane strain
+RS2 archive,RS2-59,density 28,1.6892578125000002,1.571875,7.46769383697814,False,plane strain
+RS2 archive,RS2-61-case2,density 28,1.3748046875000002,1.3828125,-0.5790960451977245,False,plane strain
+RS2 archive,RS2-63,density 28,1.4466796875,1.390625,4.0308988764045095,False,plane strain
+SSRM,griffiths1,level 3,1.39951171875,1.372,2.0052273141399235,False,plane strain
+SSRM,griffiths2,level 3,1.38603515625,1.347,2.897932906458789,False,plane strain
+SSRM,griffiths3_r0p2,"seam guide, 1456 triangles",0.51005859375,0.5,2.011718749999991,False,plane strain
+SSRM,griffiths3_r0p2_thin,"seam guide, 2939 triangles",0.56396484375,0.56,0.7080078125,False,plane strain
+SSRM,griffiths3_r0p4,level 3,0.9952148437500001,0.96,3.668212890625022,False,plane strain
+SSRM,griffiths3_r0p5,level 3,1.2198242187500001,1.19,2.506236869747913,False,plane strain
+SSRM,griffiths3_r0p6,level 3,1.3770507812500001,1.38,-0.2137115036231707,False,plane strain
+SSRM,griffiths3_r0p8,level 3,1.42646484375,1.44,-0.9399414062499889,False,plane strain
+SSRM,griffiths3_r1,level 3,1.4579101562499999,1.4531,0.3310272004679593,False,plane strain
+SSRM,griffiths4_r1,level 3,1.4624023437499998,1.453,0.6470986751548224,False,plane strain
+SSRM,griffiths4_r2,level 3,2.12275390625,2.058,3.1464483114674424,False,plane strain
+SSRM,griffiths5_0,level 3,1.8666992187499998,1.853,0.7392994468429448,False,plane strain
+SSRM,griffiths5_0p4,level 3,1.41748046875,1.41,0.5305296985815611,False,plane strain
+SSRM,griffiths5_0p7,level 3,1.31865234375,1.291,2.1419321262587276,False,plane strain
+SSRM,griffiths5_1,level 3,1.39951171875,1.368,2.3034882127192846,False,plane strain
+SSRM,griffiths5_m0p2,level 3,1.8666992187499998,1.89,-1.2328455687830808,False,plane strain
+SSRM,griffiths6_dry,level 3,2.52705078125,2.422,4.337356781585444,False,plane strain
+SSRM,griffiths6_full,level 3,1.93857421875,1.867,3.833648567220127,False,plane strain
+SSRM,hammah_hb1,level 3,1.2737304687500002,1.166,9.239319789879952,False,plane strain
+SSRM,torggler_3a_nopile,level 3,1.14794921875,1.129,1.6784073294951352,False,plane strain
+SSRM,torggler_3a_plate,level 3,1.2018554687500003,1.195,0.5736793933054596,False,"plane strain, rigid plate"
+SSRM,torggler_3b_nopile,level 3,1.1299804687500001,1.064,6.201171875,False,plane strain
+SSRM,torggler_3b_plate,level 3,1.80380859375,1.743,3.488731712564541,False,"plane strain, rigid plate"

@@ -93,7 +93,7 @@ def duncan(add):
             )
 
 
-def sand(add):
+def sand(add, *, rigid=False):
     m = Mesh.box(
         [0, 0.0508333, 0.1016667, 0.16, 0.25, 0.45, 0.8, 1.2, 1.77],
         [0, 0.1],
@@ -118,13 +118,19 @@ def sand(add):
     mask = ((z[m.faces] == 3.33) & (x[m.faces] < 0.102)).all(1)
     unit = m.traction(mask, [0, 0, -144])
     initial = 91 * (m.points[:, 2, None] - 3.33) * np.array([0.54, 0.54, 1, 0, 0, 0])
-    initial_state = s.solve(f, fixed, initial=initial, steps=12)
+    ties = []
+    if rigid:
+        footprint = (z == 3.33) & (x < 0.102)
+        fixed[footprint, 0] = True
+        ties.append(3 * np.flatnonzero(footprint) + 2)
+    initial_state = s.solve(f, fixed, initial=initial, steps=12, ties=ties)
     for q, r in continue_path(
         s,
         fixed,
-        [0.1, 0.5, 1, 2.5, 5, 10, 15, 20, 25],
+        [0.1, 0.5, 1, 2.5, 5, 10, 15, 20, 25] + ([30] if rigid else []),
         lambda t: {"load": f + t * unit},
         initial=initial_state,
+        ties=ties,
         steps=10,
         max_cuts=5,
         backtrack=True,

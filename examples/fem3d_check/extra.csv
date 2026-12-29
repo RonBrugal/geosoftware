@@ -1,0 +1,112 @@
+archive,scope,case,density,tets,residual,geo,saved,difference_pct,reason
+rs2_28a.xslz,section diagnostic,RS2-28a,12,15285,1.1314961754351995e-11,2.2462890625,1.6687500000000002,34.60908239700371,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_28b.xslz,section diagnostic,RS2-28b,12,15285,1.1314961754351995e-11,2.2103515625,1.5437500000000002,43.18066801619431,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_28c.xslz,section diagnostic,RS2-28c,12,15285,1.1314961754351995e-11,1.9947265625,1.4187499999999997,40.59746696035245,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_29clay.xslz,section diagnostic,RS2-29-clay,12,228,2.067020269603318e-15,1.5904296875,0.9968750000000001,59.54153605015673,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_30.xslz,section diagnostic,RS2-30,12,429,4.461869109919294e-15,0.9255859375000001,0.8984375,3.0217391304347974,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_30_split.xslz,section diagnostic,RS2-30-split,12,474,4.272270165156506e-15,1.0873046875,0.9765625,11.340000000000018,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_51.xslz,unrun,,,,,,,,ValueError No saved XSLOPE FEM reference
+rs2_62a.xslz,section diagnostic,RS2-62a,12,858,1.484123668149768e-14,1.0693359375,0.78125,36.87499999999999,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_62b.xslz,section diagnostic,RS2-62b,12,795,1.798128157915685e-14,1.0693359375,0.76875,39.10060975609755,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_62c.xslz,section diagnostic,RS2-62c,12,891,2.5003563653869355e-14,1.0603515625000002,0.76875,37.931910569105696,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_64a.xslz,unrun,,,,,,,,ArithmeticError Load multipliers 1.2063536473952472 1.0048531288010139 do not bracket unity
+rs2_64b.xslz,unrun,,,,,,,,ArithmeticError Load multipliers -1.7411793522292047 -6.929840955100532 do not bracket unity
+rs2_64c.xslz,section diagnostic,RS2-64c,12,420,8.688626935140172e-15,4.941601562499999,4.748046875,4.076511723570531,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_64d.xslz,section diagnostic,RS2-64d,12,414,6.126415475908518e-15,4.564257812499999,4.9140625,-7.11844197138316,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_64e.xslz,unrun,,,,,,,,ArithmeticError Load multipliers 1.2211207797573818 1.0096860629366857 do not bracket unity
+rs2_64g.xslz,section diagnostic,RS2-64g,12,354,4.864751880428053e-15,1.5724609374999998,1.580078125,-0.48207663782449117,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_64g_noseis.xslz,section diagnostic,RS2-64g-noseis,12,354,4.300618162067959e-15,1.7072265625000003,1.708984375,-0.10285714285712677,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_64k.xslz,section diagnostic,RS2-64k,12,459,9.993377883456815e-15,1.4826171874999998,1.3519531250000003,9.664836752383676,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_64k_noseis.xslz,section diagnostic,RS2-64k-noseis,12,459,9.088645836313959e-15,1.5904296875,1.463671875,8.660261542567383,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_64l_split.xslz,section diagnostic,RS2-64l-split,12,11418,6.624894841786255e-13,0.5841796874999999,1.109375,-47.341549295774655,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_64l_split_noseis.xslz,section diagnostic,RS2-64l-split-noseis,12,11418,7.16208009084304e-13,0.6201171875,1.2218749999999998,-49.24872122762147,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_65.xslz,unrun,,,,,,,,ValueError Require a monotone piezometric surface
+rs2_66a.xslz,section diagnostic,RS2-66a-deep,12,501,5.227780240574253e-15,1.2849609375000002,1.1687500000000002,9.943181818181813,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_66b.xslz,section diagnostic,RS2-66b-deep,12,240,4.483553798934301e-15,1.2490234375,1.1687500000000002,6.868315508021383,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_66c.xslz,section diagnostic,RS2-66c-deep,12,219,4.783651344763367e-15,1.2041015625000004,1.09375,10.089285714285756,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_66d.xslz,section diagnostic,RS2-66d-deep,12,207,4.976941232964995e-15,1.1771484375,1.06875,10.142543859649123,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_66e.xslz,section diagnostic,RS2-66e-deep,12,216,6.316184224619421e-15,1.1322265625,1.0437500000000002,8.476796407185617,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_67a.xslz,section diagnostic,RS2-67a,12,111,5.901895624226829e-15,2.7224609375,2.501953125,8.813427010148335,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_67b.xslz,unrun,,,,,,,,ArithmeticError Load multipliers 0.8750111245792787 0.7097532848657648 do not bracket unity
+rs2_67c.xslz,section diagnostic,RS2-67c,12,105,5.576635916511938e-15,1.2759765625000004,1.8203125,-29.903433476394824,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_67d.xslz,section diagnostic,RS2-67d,12,105,5.576635916511938e-15,1.2759765625000004,2.0234375,-36.94015444015443,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_67e.xslz,section diagnostic,RS2-67e,12,111,5.901895624226829e-15,3.1896484375000003,2.3203125,37.46632996632997,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_67f.xslz,section diagnostic,RS2-67f,12,111,5.901895624226829e-15,3.1896484375000003,2.7578125,15.658640226628906,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+rs2_68a.xslz,unrun,,,,,,,,ValueError No saved XSLOPE FEM reference
+rs2_68b.xslz,unrun,,,,,,,,ValueError No saved XSLOPE FEM reference
+rs2_68c.xslz,unrun,,,,,,,,ValueError No saved XSLOPE FEM reference
+rs2_9.xslz,section diagnostic,RS2-9,12,339,3.2075010644170282e-15,1.0513671875,1.3195312499999998,-20.322676139727648,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp002.xslz,section diagnostic,RS2-P4-VP2,12,285,1.5729537435018166e-15,1.7341796875000002,1.65625,4.705188679245298,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp005_zone.xslz,section diagnostic,RS2-4-zone,12,1032,1.1831942439349097e-14,1.9947265625,1.8937499999999998,5.332095709570961,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp006.xslz,section diagnostic,RS2-P4-VP6,12,1032,1.1831942439349097e-14,1.9947265625,2.21015625,-9.747260516083422,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp009.xslz,section diagnostic,RS2-6,12,1170,6.0143506863967306e-15,0.8087890625,0.7921875,2.0956607495069113,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp010.xslz,section diagnostic,RS2-7,12,261,2.7292143418059665e-15,1.5455078125,1.4828125000000003,4.228134878819789,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp016.xslz,section diagnostic,RS2-12,12,516,4.1068026560724035e-15,1.1412109375,1.1148437500000001,2.365101611772924,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp018.xslz,section diagnostic,RS2-14,12,429,4.9637070752278594e-15,1.0783203125000003,0.9343750000000001,15.405518394648855,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp020.xslz,unrun,,,,,,,,ArithmeticError Load multipliers 0.7197566907051733 -132.95508896536143 do not bracket unity
+vp021b.xslz,section diagnostic,RS2-17b,12,312,4.907134476399937e-15,1.7611328125,1.6921875000000002,4.074330563250217,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp022b.xslz,section diagnostic,RS2-18b,12,1344,6.0871282667437e-15,1.0783203125000003,1.0421875,3.467016491754138,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp025.xslz,section diagnostic,RS2-20,12,534,7.483605424935922e-19,1.0064453125,1.0027343750000002,0.370081807557443,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp026.xslz,section diagnostic,RS2-21,12,327,4.35979358844368e-19,1.0244140625,1.011328125,1.293935882580155,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp027_fem.xslz,unrun,,,,,,,,ArithmeticError Load multipliers 0.8481265157274634 -5.332801164248865 do not bracket unity
+vp029_split.xslz,ponding sensitivity,RS2-23,12,552,1.4122815885983319e-14,0.22919921875,1.11171875,-79.38334504567814,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp032a_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp032c_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp033.xslz,unrun,,,,,,,,ArithmeticError Load multipliers -0.5728841581644397 -18.21117909725057 do not bracket unity
+vp034.xslz,section diagnostic,RS2-26,12,969,1.5894535731939413e-14,2.5697265625000005,2.294140625,12.012600034054177,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp036.xslz,section diagnostic,RS2-27,12,657,1.284112229838724e-14,1.4017578125,1.3421875,4.438300349243307,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp039c.xslz,section diagnostic,RS2-29,12,270,3.569856703655016e-15,1.2759765625000004,1.21875,4.695512820512859,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp041.xslz,section diagnostic,RS2-P4-VP41,12,297,1.7543251356490514e-15,1.7072265625000003,1.65625,3.0778301886792647,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp044a.xslz,section diagnostic,RS2-31c,12,417,5.312320140315157e-15,1.0513671875,0.97265625,8.092369477911632,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp044b.xslz,section diagnostic,RS2-31a,12,417,5.312320140315157e-15,1.6533203125,1.5289062500000001,8.137455288707196,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp044c.xslz,section diagnostic,RS2-31b,12,417,5.312320140315157e-15,1.1322265625,0.96875,16.875000000000018,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp044d.xslz,section diagnostic,RS2-31d,12,417,5.312320140315157e-15,1.3208984375,1.11484375,18.48283111422564,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp045a.xslz,section diagnostic,RS2-32,12,135,9.588231789296196e-16,3.0548828125000003,2.7898437499999993,9.50014001680206,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp045b.xslz,section diagnostic,RS2-32b,12,135,9.588231789296196e-16,2.7763671875,2.63671875,5.296296296296288,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp056.xslz,section diagnostic,RS2-33,12,270,6.476318041879781e-15,1.3658203125,1.2687499999999998,7.650862068965525,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp057.xslz,section diagnostic,RS2-P4-VP57,12,582,5.769598932834443e-15,1.4376953124999998,1.32265625,8.697578263437666,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp060.xslz,section diagnostic,RS2-P4-VP60,12,612,5.897592445705502e-15,1.0693359375,1.009375,5.940402476780204,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp061a.xslz,section diagnostic,RS2-34b,12,417,5.312320140315157e-15,1.5814453125,1.4968750000000002,5.64979123173277,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp061b.xslz,section diagnostic,RS2-34,12,417,5.312320140315157e-15,1.5365234375,1.37265625,11.937962435970428,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp064.xslz,section diagnostic,RS2-P4-VP64,12,1185,1.1751444022678152e-14,2.7404296875000003,2.40625,13.887987012987013,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp065.xslz,ponding sensitivity,RS2-P4-VP65,12,1185,1.2781994336693645e-14,2.0486328125,1.9523437499999998,4.931972789115657,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp066.xslz,ponding sensitivity,RS2-P4-VP66,12,1200,1.4952087415769328e-14,2.2642578125,2.1722656249999996,4.234849847149813,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp067.xslz,section diagnostic,RS2-P4-VP67,12,408,1.620413427102054e-14,1.1052734375000002,1.0757812500000001,2.741466957153227,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp067c.xslz,section diagnostic,RS2-P4-VP67c,12,408,1.620413427102054e-14,1.1052734375000002,1.303125,-15.182853717026369,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp068.xslz,section diagnostic,RS2-P4-VP68,12,279,3.7014230223480646e-15,0.9705078125000001,1.015625,-4.44230769230769,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp068_zone.xslz,section diagnostic,RS2-P4-VP68-zone,12,279,3.7014230223480646e-15,0.9705078125000001,1.240625,-21.772670025188912,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp069.xslz,section diagnostic,RS2-P4-VP69,12,399,1.3534661388610685e-14,0.10478515625000001,1.9812500000000002,-94.71115930599369,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp069_fine.xslz,section diagnostic,RS2-P4-VP69-fine,12,399,1.3534661388610685e-14,0.10478515625000001,1.8937499999999998,-94.4667904290429,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp070a.xslz,ponding sensitivity,RS2-P4-VP70,12,300,3.987304447866323e-15,1.6712890625,1.59375,4.865196078431389,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp071a.xslz,section diagnostic,RS2-36a,12,174,6.334668751455392e-15,1.3568359375,1.111328125,22.091388400702993,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp071b.xslz,section diagnostic,RS2-36b,12,174,6.334668751455392e-15,1.2759765625000004,1.111328125,14.815465729349775,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp072a.xslz,unrun,,,,,,,,ArithmeticError Load multipliers 0.7834111264061911 0.7631720154761652 do not bracket unity
+vp072a_zone.xslz,unrun,,,,,,,,ValueError Missing seepage field
+vp074.xslz,section diagnostic,RS2-38,12,165,1.3671296263154357e-14,1.3658203125,1.20078125,13.744307091737152,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp075.xslz,section diagnostic,RS2-42,12,414,2.6153429866701048e-15,1.2939453125,1.2140625,6.579794079794077,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp077a.xslz,unrun,,,,,,,,ArithmeticError Load multipliers 0.8512308023827436 0.6994737537808755 do not bracket unity
+vp077b.xslz,ponding sensitivity,RS2-40-deep,12,225,1.4130014176601711e-14,1.7341796875000002,1.5210937500000001,14.008731381612737,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp078.xslz,section diagnostic,RS2-47,12,318,7.862422203596715e-15,1.0783203125000003,1.0609375,1.6384388807069383,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp078b.xslz,section diagnostic,RS2-47b,12,399,8.276376521631183e-15,1.0693359375,1.0609375,0.7916053019145775,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp078c.xslz,section diagnostic,RS2-47c,12,414,9.696291651531978e-15,1.0603515625000002,1.0453125,1.4387144992526135,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp079.xslz,section diagnostic,RS2-41,12,312,2.9085537869475544e-15,1.4736328125,1.43125,2.96124454148472,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp081.xslz,section diagnostic,RS2-43,12,288,3.099009818892847e-15,1.2669921875,1.2468749999999997,1.6134085213032945,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp082.xslz,section diagnostic,RS2-44,12,282,4.799781337440995e-15,1.5904296875,1.4898437500000001,6.751442055584667,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp083a.xslz,section diagnostic,RS2-45a,12,342,3.355230986237629e-15,1.4107421875,1.3140625,7.357312722948861,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp083b.xslz,section diagnostic,RS2-45b,12,342,3.355230986237629e-15,1.3388671875,1.3296875,0.6903642773208096,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp084a.xslz,section diagnostic,RS2-46a,12,291,3.818198742884785e-15,0.8357421875000001,0.7867187500000001,6.231380337636527,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp087_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp088_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp089_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp090_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp091_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp092_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp093_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp094_fem.xslz,unrun,,,,,,,,ValueError Split joint model requires explicit interface conditions
+vp102a.xslz,section diagnostic,RS2-P4-VP102,12,111,2.400973424164686e-15,2.7314453125000004,2.4554687499999996,11.23926185173405,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp102t_100.xslz,unrun,,,,,,,,ValueError No saved XSLOPE FEM reference
+vp102t_1500.xslz,section diagnostic,RS2-P4-VP102-t-1500-c3,12,111,2.400973424164686e-15,2.8123046874999997,2.5117187499999996,11.967340590979791,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp102t_300.xslz,section diagnostic,RS2-P4-VP102-t-300-c2,12,111,2.400973424164686e-15,2.3990234375,2.0414062500000005,17.51817833907383,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp102t_60.xslz,section diagnostic,RS2-P4-VP102-t-60-c3,12,111,2.400973424164686e-15,2.0126953125,1.80078125,11.767895878524936,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."
+vp102t_600.xslz,unrun,,,,,,,,ValueError No saved XSLOPE FEM reference
+xslope_acads_weak_layer.xslz,section diagnostic,RS2-5,12,1428,5.909526654711158e-15,1.2939453125,1.2855468749999999,0.6532968702522179,"Gravity residual only. FS may omit supports, surcharges, stages and ponding. Seepage uses archived pressures."

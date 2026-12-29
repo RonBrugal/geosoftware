@@ -21,6 +21,17 @@ def blocks(data):
     return sp.bsr_matrix((data, np.arange(n), np.arange(n + 1)), shape=(3 * n, 3 * n))
 
 
+def interface_limit(normal, cohesion, mu, reduction=1.0):
+    """Coulomb shear limit at effective normal traction (tension positive)."""
+    if (
+        not 0 < reduction < np.inf
+        or np.any(np.asarray(mu) < 0)
+        or np.any(np.asarray(cohesion) < 0)
+    ):
+        raise ValueError("Check interface reduction and strength")
+    return (cohesion + mu * np.maximum(-np.asarray(normal), 0)) / reduction
+
+
 class JointNetwork:
     """Coincident triangular T4 faces. Vertex quadrature, brittle tensile separation,
     frictional reclosure and linear slip weakening with no dilation.
@@ -107,7 +118,7 @@ class JointNetwork:
         t = self.kt[:, None] * (shear - slip)
         q = np.linalg.norm(t, axis=1)
         e = t / np.maximum(q[:, None], 1e-30)
-        friction = self.mu * np.maximum(-normal, 0)
+        friction = interface_limit(normal, 0, self.mu)
         floor = friction + np.where(broken, 0, self.cr)
         cap = friction + np.where(
             broken, 0, np.maximum(self.c - self.soft * total, self.cr)
@@ -156,7 +167,19 @@ class BondedBeam:
     """
 
     def __init__(
-        self, mesh, beam, soil, EA, EI, axial, lateral, peak, residual, distance
+        self,
+        mesh,
+        beam,
+        soil,
+        EA,
+        EI,
+        axial,
+        lateral,
+        peak,
+        residual,
+        distance,
+        *,
+        lateral_capacity=None,
     ):
         self.mesh = mesh
         self.beam_ids = np.asarray(beam)
@@ -176,6 +199,12 @@ class BondedBeam:
             or peak - residual >= distance * axial
         ):
             raise ValueError("Check beam, spring and softening parameters")
+        self.lateral_capacity = None
+        if lateral_capacity is not None:
+            cap = np.broadcast_to(lateral_capacity, (count,)).astype(float)
+            if not np.isfinite(cap).all() or np.any(cap <= 0):
+                raise ValueError("Positive lateral yield force required per station")
+            self.lateral_capacity = cap
         self.A = jump(mesh, np.c_[soil, beam])
         d = np.diff(mesh.xyz[beam], axis=0)
         L = np.linalg.norm(d, axis=1)
@@ -218,16 +247,31 @@ class BondedBeam:
         tangent = np.where(
             dl == 0, k, np.where(total + dl < self.dc, -k * h / (k - h), 0)
         )
+        # Radial return in the transverse plane. The input capacity is a station force.
+        transverse = np.zeros_like(d) if old is None else old["transverse_slip"]
+        shear = self.lateral * (d @ self.Q - transverse)
+        lateral_K = self.lateral * self.Q
+        if self.lateral_capacity is not None:
+            norm = np.linalg.norm(shear, axis=1)
+            normal = shear / np.maximum(norm[:, None], 1.0e-30)
+            scale = np.minimum(1.0, self.lateral_capacity / np.maximum(norm, 1.0e-30))
+            shear = shear * scale[:, None]
+            transverse = d @ self.Q - shear / self.lateral
+            lateral_K = (
+                self.lateral
+                * scale[:, None, None]
+                * (
+                    self.Q
+                    - (scale < 1)[:, None, None]
+                    * normal[:, :, None]
+                    * normal[:, None, :]
+                )
+            )
         K = (
             self.K
-            + self.A.T
-            @ blocks(tangent[:, None, None] * self.P + self.lateral * self.Q)
-            @ self.A
+            + self.A.T @ blocks(tangent[:, None, None] * self.P + lateral_K) @ self.A
         )
-        r = (
-            self.K @ u.ravel()
-            + self.A.T @ (f[:, None] * self.axis + self.lateral * d @ self.Q).ravel()
-        )
+        r = self.K @ u.ravel() + self.A.T @ (f[:, None] * self.axis + shear).ravel()
         return (
             r,
             K,
@@ -235,6 +279,8 @@ class BondedBeam:
                 "slip": slip + np.sign(trial) * dl,
                 "total": total + dl,
                 "shaft": f,
+                "transverse_slip": transverse,
+                "lateral_force": shear,
                 "moment": self.moment @ u @ self.Q,
             },
         )

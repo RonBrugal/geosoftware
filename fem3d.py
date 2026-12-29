@@ -610,12 +610,25 @@ class Solid(Procedures):
         ties=(),
         sources=None,
         boundary_pressure=None,
+        acceleration=None,
+        gravity=9.81,
+        cyclic=None,
+        viscosity=0.0,
+        control=None,
+        initial=None,
         max_cuts=0,
         max_iter=35,
         tol=1e-8,
     ):
         """Taylor-Hood u-p, backward Euler. Zero initial increments, excess pressure, prescribed drains.
-        storage in inverse stress. Supply absolute incremental loads at each time, or a constant array.
+        storage in inverse stress. Supply absolute loads including the initial load.
+        Optional xyz ground acceleration(t) uses average-acceleration Newmark.
+        cyclic is a ByrnePressure contraction law at Gauss points. Its volumetric
+        contraction enters fluid continuity as a source. Pressure is solved, not
+        clipped to the material law's scalar estimate. Initial pressure must be zero.
+        viscosity is an optional stiffness-proportional retardation time.
+        control=(weights, target(t)) adjusts the multiplier of a constant load
+        pattern so weights.ravel() @ displacement.ravel() equals target(t).
         """
         from scipy.sparse import bmat
 
@@ -691,6 +704,60 @@ class Solid(Procedures):
         last = None
         sigma = np.zeros((self.n * self.q, 6))
         plastic = np.zeros(len(sigma))
+        if not 0 <= viscosity < np.inf or (cyclic is not None and acceleration is None):
+            raise ValueError("Check retardation time and dynamic excitation")
+        if initial is not None:
+            if (
+                not initial.active.all()
+                or np.any(initial.pressure)
+                or initial.displacement.shape != m.xyz.shape
+                or np.any(initial.displacement[fixed])
+            ):
+                raise ValueError(
+                    "Use an equilibrated full mesh with zero initial pressure and compatible supports"
+                )
+            u = initial.displacement.ravel().copy()
+            sigma = initial.effective.copy()
+            plastic = initial.plastic.copy()
+        multiplier = 1.0
+        if control is not None:
+            weights, target = control
+            weights = np.asarray(weights, float).ravel()
+            if (
+                callable(loads)
+                or not callable(target)
+                or weights.shape != (m.ndof,)
+                or not np.isfinite(weights).all()
+                or not np.linalg.norm(P.T @ weights)
+            ):
+                raise ValueError(
+                    "Use a constant pattern, free control weights and callable target"
+                )
+            multiplier = 0.0
+        dynamic = acceleration is not None
+        mass = self.mass(gravity) if dynamic else None
+        velocity = np.zeros_like(u)
+        accel = np.zeros_like(u)
+        origin = u.copy()
+        history = None
+        if cyclic is not None:
+            # Integrate contraction against linear pressure test functions.
+            row = np.broadcast_to(m.corners[:, None, :], (self.n, self.q, 4))
+            cols = np.broadcast_to(
+                np.arange(len(sigma)).reshape(self.n, self.q, 1), row.shape
+            )
+            weights = m.volume[:, None, None] * m.L[None, :, :] / self.q
+            W = csr_matrix(
+                (weights.ravel(), (row.ravel(), cols.ravel())), shape=(n, len(sigma))
+            )
+
+            def generated(candidate):
+                shear = self.strain((candidate - origin).reshape(-1, 3))[
+                    :, cyclic.component
+                ]
+                _, state = cyclic.advance(shear, history)
+                return W @ (state[-1] - (0 if history is None else history[-1])), state
+
         if max_iter < 1 or tol <= 0:
             raise ValueError("Check nonlinear iteration controls")
 
@@ -715,6 +782,25 @@ class Solid(Procedures):
             f = np.asarray(loads(time) if callable(loads) else loads, float)
             if f.shape != m.xyz.shape or not np.isfinite(f).all():
                 raise ValueError("Invalid load history.")
+            trial_factor = multiplier
+            if control is not None:
+                goal = float(target(time))
+                if not np.isfinite(goal):
+                    raise ValueError("Invalid control target")
+                pattern = f
+                f = trial_factor * pattern
+            extra = csr_matrix(K.shape)
+            offset = np.zeros_like(u)
+            if viscosity:
+                extra = K * (viscosity / dt)
+                offset = extra @ u
+            if dynamic:
+                ag = np.asarray(acceleration(time), float)
+                if ag.shape != (3,) or not np.isfinite(ag).all():
+                    raise ValueError("Supply a finite xyz ground acceleration")
+                pred = u + dt * velocity + dt**2 * accel / 4
+                extra = extra + mass * (4 / dt**2)
+                offset += mass @ (4 * pred / dt**2 - np.tile(ag, len(m.xyz)))
             rate = snapshot(sources, time)
             pn = p.copy()
             pn[drained] = snapshot(boundary_pressure, time)[drained]
@@ -728,12 +814,29 @@ class Solid(Procedures):
                     if self.law is not None:
                         trial, tangent, mult = constitutive(trial, self.D, self.law)
                     reaction = (
-                        self.internal(trial) + self.barK @ un - Q @ pn - f.ravel()
+                        self.internal(trial)
+                        + self.barK @ un
+                        - Q @ pn
+                        - f.ravel()
+                        + extra @ un
+                        - offset
                     )
                     balance = Q.T @ (un - u) + S @ (pn - p) + dt * (H @ pn - rate)
+                    if cyclic is not None:
+                        # Freeze discontinuous reversal events at the first coupled predictor.
+                        # Re-evaluating the sign during Newton iteration can switch the event on/off.
+                        if it == 0:
+                            injection = np.zeros(n)
+                        elif it == 1:
+                            injection, candidate_history = generated(un)
+                        balance -= injection
                     mech = P.T @ reaction
                     if (
                         it
+                        and (
+                            control is None
+                            or abs(weights @ un - goal) <= tol * max(1, abs(goal))
+                        )
                         and np.linalg.norm(mech) <= tol * max(1, np.linalg.norm(f))
                         and np.linalg.norm(balance[pids])
                         <= tol * max(1, np.linalg.norm(dt * rate))
@@ -750,6 +853,15 @@ class Solid(Procedures):
                     ):
                         if self.law is not None:
                             Ku = P.T @ self.stiffness(tangent) @ P
+                        if dynamic or viscosity:
+                            Ku = (
+                                P.T
+                                @ (
+                                    (K if self.law is None else self.stiffness(tangent))
+                                    + extra
+                                )
+                                @ P
+                            )
                         try:
                             solve = factor(
                                 bmat([[Ku, -C], [C.T, M + dt * D]], format="csc")
@@ -768,11 +880,29 @@ class Solid(Procedures):
                             )
                         last = dt
                     x = solve(-np.r_[mech, balance[pids]])
+                    if control is not None:
+                        direction = solve(
+                            np.r_[P.T @ pattern.ravel(), np.zeros(len(pids))]
+                        )
+                        projected = P.T @ weights
+                        sensitivity = projected @ direction[: len(labels)]
+                        if abs(sensitivity) < 1e-15:
+                            raise ArithmeticError("Control orthogonal to load response")
+                        change = (
+                            goal - weights @ un - projected @ x[: len(labels)]
+                        ) / sensitivity
+                        x += change * direction
                     du = P @ x[: len(labels)]
                     dp = x[len(labels) :]
                     alpha = 1.0
                     if max_cuts and self.law is not None and it:
-                        for _ in range(9):
+                        scale = max(1, np.linalg.norm(f))
+                        fluid = max(1, np.linalg.norm(dt * rate))
+                        norm = np.hypot(
+                            np.linalg.norm(mech) / scale,
+                            np.linalg.norm(balance[pids]) / fluid,
+                        )
+                        for _ in range(12):
                             de = self.strain((un + alpha * du - u).reshape(-1, 3))
                             sig = constitutive(
                                 sigma + np.einsum("nij,nj->ni", self.D, de),
@@ -785,11 +915,24 @@ class Solid(Procedures):
                                 - Q @ pn
                                 - f.ravel()
                             ) - alpha * (C @ dp)
-                            if np.linalg.norm(test) < np.linalg.norm(mech):
+                            test += P.T @ (extra @ (un + alpha * du) - offset)
+                            if control is not None:
+                                test -= alpha * change * (P.T @ pattern.ravel())
+                            flow = (1 - alpha) * balance[pids]
+                            if (
+                                np.hypot(
+                                    np.linalg.norm(test) / scale,
+                                    np.linalg.norm(flow) / fluid,
+                                )
+                                < norm
+                            ):
                                 break
                             alpha *= 0.5
                     un += alpha * du
                     pn[pids] += alpha * dp
+                    if control is not None:
+                        trial_factor += alpha * change
+                        f = trial_factor * pattern
             except ArithmeticError:
                 mid = (time + accepted) * 0.5
                 if depth >= max_cuts or not accepted < mid < time:
@@ -797,11 +940,21 @@ class Solid(Procedures):
                 pending.extend([(time, depth + 1), (mid, depth + 1)])
                 last = None
                 continue
+            multiplier = trial_factor
             accepted = time
             sigma = trial
             plastic += mult
             if not np.isfinite(x).all():
                 raise ArithmeticError("Nonfinite consolidation result")
+            if dynamic:
+                next_accel = 4 * (un - pred) / dt**2
+                velocity = velocity + dt * (accel + next_accel) / 2
+                accel = next_accel
+            if cyclic is not None:
+                accepted_shear = self.strain((un - origin).reshape(-1, 3))[
+                    :, cyclic.component
+                ]
+                history = (accepted_shear, *candidate_history[1:])
             u, p = un, pn
             yield {
                 "time": time,
@@ -813,6 +966,11 @@ class Solid(Procedures):
                 "reaction": reaction.reshape(-1, 3),
                 "balance": balance,
                 "drained_volume": -balance[drained].sum(),
+                "load_factor": multiplier,
+                "cut_depth": depth,
+                "velocity": velocity.reshape(-1, 3).copy(),
+                "acceleration": accel.reshape(-1, 3).copy(),
+                "generated_volume": injection.sum() if cyclic is not None else 0.0,
             }
 
     def mass(self, g):

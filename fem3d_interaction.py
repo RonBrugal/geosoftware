@@ -589,3 +589,185 @@ class BondEnvelope:
             slip + np.sign(relative) * dl,
             total + dl,
         )
+
+
+class GroutRock:
+    """Cylindrical bond with decaying cohesion and restrained radial dilation.
+
+    Contact pressure = initial effective confinement + radial stiffness times
+    bounded dilation. Cohesion decays exponentially toward its residual value.
+    Use stress units, lengths and stiffness per unit area per unit slip.
+    Axial motion drives the interface. Initial confinement is prescribed per
+    station and does not follow the surrounding solid's evolving stresses.
+    """
+
+    def __init__(
+        self,
+        lengths,
+        diameter,
+        stiffness,
+        cohesion,
+        residual,
+        decay,
+        phi,
+        confinement,
+        radial,
+        dilation,
+        saturation,
+    ):
+        self.lengths = np.asarray(lengths, float)
+        self.initial = np.broadcast_to(confinement, self.lengths.shape).astype(float)
+        if (
+            self.lengths.ndim != 1
+            or not len(self.lengths)
+            or not np.isfinite([self.lengths, self.initial]).all()
+            or np.any(self.lengths <= 0)
+            or np.any(self.initial < 0)
+            or not np.isfinite(
+                [
+                    diameter,
+                    stiffness,
+                    cohesion,
+                    residual,
+                    decay,
+                    phi,
+                    radial,
+                    dilation,
+                    saturation,
+                ]
+            ).all()
+            or min(diameter, stiffness, decay, saturation) <= 0
+            or not 0 <= residual <= cohesion
+            or not 0 <= dilation <= phi < 90
+            or radial < 0
+            or stiffness <= (cohesion - residual) / decay
+        ):
+            raise ValueError("Invalid bond properties or nonunique softening return")
+        self.area = np.pi * diameter * self.lengths
+        self.k = stiffness
+        self.c = cohesion
+        self.residual = residual
+        self.dc = decay
+        self.mu = np.tan(np.radians(phi))
+        self.growth = radial * np.tan(np.radians(dilation))
+        self.scale = saturation
+
+    def confinement(self, total):
+        return self.initial - self.growth * self.scale * np.expm1(
+            -np.asarray(total) / self.scale
+        )
+
+    def strength(self, total):
+        return (
+            self.residual
+            + (self.c - self.residual) * np.exp(-total / self.dc)
+            + self.mu * self.confinement(total)
+        )
+
+    def evaluate(self, displacement, slip, total):
+        if np.shape(displacement) != self.area.shape:
+            raise ValueError("One slip per station required")
+        d = displacement - slip
+        amplitude = abs(d)
+        active = self.k * amplitude > self.strength(total)
+        lo = np.zeros_like(d)
+        hi = np.where(active, amplitude, 0.0)
+        for _ in range(48):
+            mid = (lo + hi) / 2
+            below = self.k * (amplitude - mid) > self.strength(total + mid)
+            lo = np.where(below, mid, lo)
+            hi = np.where(below, hi, mid)
+        plastic = total + hi
+        slope = (
+            self.mu * self.growth * np.exp(-plastic / self.scale)
+            - (self.c - self.residual) * np.exp(-plastic / self.dc) / self.dc
+        )
+        tangent = np.where(active, self.k * slope / (self.k + slope), self.k)
+        return (
+            self.area * self.k * np.sign(d) * (amplitude - hi),
+            self.area * tangent,
+            slip + np.sign(d) * hi,
+            plastic,
+        )
+
+
+class BiaxialMobility(CyclicMobility):
+    """Two horizontal shear components with shared circular slider surfaces.
+
+    Order is xz, yz. Path length in radially transformed strain space
+    generalizes the uniaxial contraction curve without counting orthogonal
+    components as independent specimens. Confinement is lagged one step.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.component = np.array([5, 4])
+
+    def response(self, gamma, pressure, G, history=None):
+        g = np.asarray(gamma, float)
+        if g.ndim != 2 or g.shape[1] != 2 or not np.isfinite(g).all():
+            raise ValueError("Use two horizontal shear strains per point")
+        p, mod = [np.broadcast_to(a, (len(g),)) for a in (pressure, G)]
+        if not np.isfinite([p, mod]).all() or np.any(mod <= 0):
+            raise ValueError("Invalid pressure or modulus")
+        old, damage, prev, swell, before = (
+            (np.zeros_like(g), 0, 0, 0, 0) if history is None else history
+        )
+        eff = np.maximum(self.sigma * self.floor, self.sigma - p)
+        k = mod * np.sqrt(eff / self.sigma) / len(self.weights)
+        trial = prev + k[:, None, None] * (g - old)[:, None, :]
+        length = np.linalg.norm(trial, axis=-1)
+        limits = (self.friction * eff)[:, None] * self.weights
+        scale = np.minimum(1.0, limits / np.maximum(length, 1.0e-30))
+        active = length > limits
+        unit = trial / np.maximum(length, 1.0e-30)[:, :, None]
+        branches = trial * scale[:, :, None]
+        tau = branches.sum(1)
+        J = np.eye(2) * scale.sum(1)[:, None, None] - np.einsum(
+            "ij,ijk,ijl->ikl", active * scale, unit, unit
+        )
+        J *= k[:, None, None]
+        slip = np.maximum(length - limits, 0).mean(1) / k
+        dslip = (unit * active[:, :, None]).mean(1)
+        shear = np.linalg.norm(tau, axis=1)
+        mob = np.clip(
+            (shear / eff - self.phase) / (self.friction - self.phase), 0.0, 1.0
+        )
+        dmob = (
+            np.einsum("ni,nij->nj", tau, J)
+            * (
+                ((mob > 0) & (mob < 1))
+                / (np.maximum(shear, 1.0e-30) * eff * (self.friction - self.phase))
+            )[:, None]
+        )
+        dil = mob * (swell + self.dilation * slip)
+        ddil = (
+            dmob * (swell + self.dilation * slip)[:, None]
+            + (mob * self.dilation)[:, None] * dslip
+        )
+
+        a, b, m = self.curve.A, self.curve.b, self.curve.m
+        exponent = b / m - 1.0
+
+        def radial(x):
+            return 1000 * (np.linalg.norm(x, axis=1) * 1000) ** exponent
+
+        factor = radial(g)
+        delta = factor[:, None] * g - radial(old)[:, None] * old
+        arc = np.linalg.norm(delta, axis=1)
+        d = damage + arc * 0.25
+        direction = delta / np.maximum(arc, 1.0e-30)[:, None]
+        axis = g / np.maximum(np.linalg.norm(g, axis=1), 1.0e-30)[:, None]
+        grad = (factor * 0.25)[:, None] * (
+            direction + exponent * axis * np.sum(direction * axis, axis=1)[:, None]
+        )
+        value = self.sigma * self.storage
+        total = value * (1 - 1 / (1 + a * d**m)) - dil
+        derivative = (
+            grad
+            * (value * a * m * np.maximum(d, 1.0e-30) ** (m - 1) / (1 + a * d**m) ** 2)[
+                :, None
+            ]
+            - ddil
+        )
+        return tau, J, total - before, derivative, (g.copy(), d, branches, dil, total)

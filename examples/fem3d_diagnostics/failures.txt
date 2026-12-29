@@ -1,0 +1,12 @@
+core.csv
+RS3 Stress 10 ArithmeticError Equilibrium failed at step 1, residual 3.02e-05. Check load and strength.
+RS3 Consolidation 5 ArithmeticError Coupled equilibrium failed. Refine time increments.
+
+nonlinear.csv
+13 Equilibrium failed at step 1, residual 0.0643. Check load and strength.
+
+slopes.csv
+3D [6] Limit equilibrium: NumericalError
+
+strip.csv
+Equilibrium failed at step 1, residual 7.13e-06. Check load and strength.

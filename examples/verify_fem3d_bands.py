@@ -1,0 +1,29 @@
+"""Consolidation 5. Edge settlement controls scoring, centre for sensitivity only."""
+
+import csv
+import sys
+
+from examples.verify_fem3d_native import ramp
+
+if __name__ == "__main__":
+    w = None
+    for direct in [True, False]:
+        try:
+            for r in ramp(
+                sys.argv[1], False, direct=direct, diagnostics=True, graded=True
+            ):
+                r.update(
+                    direct=direct,
+                    difference_pct=100 * (r["settlement"] / r["graph"] - 1)
+                    if r["graph"]
+                    else "",
+                )
+                if w is None:
+                    w = csv.DictWriter(
+                        sys.stdout, fieldnames=list(r), lineterminator="\n"
+                    )
+                    w.writeheader()
+                w.writerow(r)
+                sys.stdout.flush()
+        except ArithmeticError as e:
+            print(direct, e, file=sys.stderr)

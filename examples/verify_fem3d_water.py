@@ -83,7 +83,11 @@ def curve(f):
     return law
 
 
-def solve(i, folder):
+def solve(i, folder, *, fields=False):
+    """fields=True enables the diagnostic reconstructions and returns full head fields.
+
+    Default mode deliberately preserves earlier runs for paired regression.
+    """
     p, t, materials = deck(folder, i)
     if i == 13:
         # Uniform transverse geometry. Remesh the half section instead of factoring 80k heads.
@@ -122,8 +126,12 @@ def solve(i, folder):
 
     def props(x, z):
         if i == 5:
+            if fields:
+                return ((z >= 4) & (z <= 6)).astype(int)
             return (x > 30).astype(int)
         if i in [7, 22]:
+            if fields:
+                return ((z >= 0.6) & (z <= 0.7)).astype(int)
             return (z > 0.5).astype(int)
         if i == 8:
             return (z > 0.1).astype(int)
@@ -133,6 +141,19 @@ def solve(i, folder):
 
     tags = props(x, z)
     curves = [curve(f) for f in materials[: 1 + max(tags)]]
+    if fields and i == 6:
+        # Fig 6-2, isotropic dam, Function A (kPa converted to m).
+        curves = [
+            Tabulated(
+                [
+                    (0, 1e-7),
+                    (10 / 9.81, 1e-7),
+                    (100 / 9.81, 1e-10),
+                    (150 / 9.81, 1e-11),
+                ],
+                [(0, 0.4), (100, 0.1)],
+            )
+        ]
     law = RetentionField(tags, curves)
     ks = np.array(
         [
@@ -208,6 +229,50 @@ def solve(i, folder):
         bc = heads(close(z, 10) & (x <= 2), 11) | heads(close(x, 19) & (z <= 5), 5)
     if i in (12, 13):
         start = z.copy()
+    if fields:
+        if i == 4:
+            face = close(x, 21.9 + 1.05592543 * z)
+        if i == 5:
+            bc = heads(close(x, 0), 10) | heads(
+                (close(x, 30) & (z <= 4.0001))
+                | ((x >= 30) & close(z, 2))
+                | close(x, 40),
+                4,
+            )
+            # Only the external part of the vertical step is submerged.
+            bc = {
+                j: v for j, v in bc.items() if not (close(x[j], 30) and z[j] < 1.9999)
+            }
+        if i in (9, 11, 20):
+            down = {9: 2.0, 11: 76.9 / 45, 20: 2.0}[i]
+            face = close(x, x.max() - down * z)
+            bc = heads(up, h) | heads(close(x, x.max()) & close(z, 0), 0)
+        if i in (7, 22):
+            bc = heads((close(x, 0) | face) & (z <= h + 1.0e-5), h)
+        if i in (19, 20):
+            # Start at steady reservoir level before the sudden rise.
+            dry = heads(close(x, 2 * z) & (z <= 4.0001), 4) | heads(
+                (x >= (40 if i == 19 else 51.9999)) & close(z, 0), 0
+            )
+            start = next(
+                seepage(
+                    s,
+                    k,
+                    law,
+                    start,
+                    dry,
+                    [1.0],
+                    face,
+                    steady=True,
+                    max_iter=700,
+                    relaxation=0.55,
+                    tol=min(ks) * 1.0e-6,
+                )
+            )["head"]
+    if fields and i == 21:
+        times = sorted(set(times) | {73 * 60, 416 * 60, 792 * 60})
+    if fields and i == 22:
+        times = sorted(times + [31])
     if start is None:
         start = np.interp(x, [x.min(), x.max()], [h, min(bc.values())])
     tol = max(1e-18, min(ks) * 1e-6)
@@ -227,6 +292,9 @@ def solve(i, folder):
         max_iter=700,
         tol=tol,
     ):
+        if fields:
+            yield m, r
+            continue
         q = r["reaction"]
         active = np.flatnonzero(r["draining"])
         yield [

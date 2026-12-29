@@ -12,7 +12,7 @@ from fem3d import Mesh, Solid
 from fem3d_interaction import BondedBeam, BondEnvelope, beam_nodes
 
 
-def pull(n=10):
+def pull(n=10, *, interface=None):
     x = np.linspace(0, 0.25, n + 1)
     m = Mesh.box(x, [-0.2, 0, 0.2], [-0.2, 0, 0.2], 1)
     axis = np.flatnonzero(np.all(m.xyz[:, 1:] == 0, axis=1))
@@ -25,6 +25,8 @@ def pull(n=10):
     movement = np.array([0, 1, 4, 8, 15, 24, 35, 48]) * 1e-3
     force = np.array([0, 19, 41, 55, 80, 91, 98, 100]) * 0.001 / 0.25
     envelope = BondEnvelope(movement, force, weights)
+    if interface is not None:
+        envelope = interface(weights, movement, force)
     radius = 0.0095
     member = BondedBeam(
         m,

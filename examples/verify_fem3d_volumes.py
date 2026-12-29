@@ -98,7 +98,7 @@ def diagnostic(s, f, fixed, p):
     ]
 
 
-def valley():
+def valley(*, strength=False):
     x = [0, 95, 145, 215, 265, 360]
     y = [0, 47.5, 73.5, 97.5, 102.5, 132.5, 177.5, 225]
     m = Mesh.box(x, y, [0, 0.5, 1], 1)
@@ -126,6 +126,8 @@ def valley():
         & (np.ptp(X[m.faces], axis=1) > 0)
         & (np.ptp(Y[m.faces], axis=1) > 0)
     )
+    if strength:
+        return m, p, top, tag
     return diagnostic(s, s.gravity() + ponding(m, p, top), fixed, p)
 
 

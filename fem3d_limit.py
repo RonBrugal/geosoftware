@@ -30,6 +30,7 @@ def solve_cones(
     tangents=(),
     interaction=None,
     interface_margin=None,
+    retry_scaling=False,
 ):
     """Maximize live load with effective stresses in equilibrium. B maps free motion
     to engineering strains. Components xx,zz,xz[,hoop] or xx,yy,zz,xy,yz,zx.
@@ -298,14 +299,25 @@ def solve_cones(
     options.max_threads = 1
     q = np.zeros(nv)
     q[-1] = -1
-    result = cl.DefaultSolver(
+    problem = (
         sp.csc_matrix((nv, nv)),
         q,
         sp.vstack(matrices, format="csc"),
         np.concatenate(rhs),
         cones,
-        options,
-    ).solve()
+    )
+    result = cl.DefaultSolver(*problem, options).solve()
+    if retry_scaling and str(result.status) in (
+        "NumericalError",
+        "InsufficientProgress",
+        "MaxIterations",
+    ):
+        # Refined face constraints can be almost dependent. Change only
+        # linear-system regularization and scaling, not feasibility tolerances.
+        options.equilibrate_max_iter = 30
+        options.static_regularization_constant = 1.0e-6
+        options.iterative_refinement_max_iter = 20
+        result = cl.DefaultSolver(*problem, options).solve()
     if str(result.status) == "DualInfeasible":
         raise UnboundedLoad("Unbounded static load multiplier")
     if (
@@ -801,9 +813,14 @@ def strength_reduction(
     rock=None,
     rock_mask=None,
     cables=(),
+    *,
+    nodal_pressure=None,
 ):
     """Reduce matrix and plane strengths together. Scale pore and applied forces
     proportionally in each capacity solve so that unity tests the specified state.
+    Supply either constant pressure per cell or a continuous nodal_pressure
+    field at mesh corners. The latter integrates pressure against the strain
+    matrix at each Gauss point. Apply external reservoir tractions separately.
     """
     if (
         np.any(np.asarray(phi) < 0)
@@ -813,12 +830,26 @@ def strength_reduction(
         )
     ):
         raise ValueError("Invalid friction")
-    p = np.broadcast_to(pressure, mesh.volume.shape)
+    if nodal_pressure is not None:
+        h = np.asarray(nodal_pressure, float)
+        if (
+            np.any(pressure)
+            or h.shape != (len(mesh.vertices),)
+            or not np.isfinite(h).all()
+        ):
+            raise ValueError(
+                "Use either cell pressures or a finite corner pressure field"
+            )
+        p = h[mesh.corners] @ mesh.L.T
+    else:
+        p = np.broadcast_to(pressure, mesh.volume.shape)
     forces = np.array(load, dtype=float, order="C")
     local = np.einsum(
-        "eqij,e->ej",
+        "eqij,e->ej" if nodal_pressure is None else "eqij,eq->ej",
         mesh.B.reshape(len(p), len(mesh.L), 6, -1)[:, :, :3, :],
-        p * mesh.volume / len(mesh.L),
+        p * mesh.volume / len(mesh.L)
+        if nodal_pressure is None
+        else p * mesh.volume[:, None] / len(mesh.L),
     )
     np.add.at(forces.reshape(-1), mesh.dofs, local)
 

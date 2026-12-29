@@ -1,0 +1,64 @@
+qfull.csv bends quadratic cutoff
+terrain_q.csv terrain quadratic
+xslope.csv xslope ARCHIVES
+slopes.csv limits
+ssrm.csv ssrm XSLOPE
+quadratic.csv cut quadratic
+nocap.csv bends quadratic coarse
+qcap.csv bends quadratic cutoff coarse
+foot.csv limits footings
+cap.csv bends cutoff
+bends.csv bends
+terrain.csv terrain
+cut.csv cut
+water.csv water MODELS 4 5 6 7 8 9 10 11 12 13 19 20 21 22
+aquifer.csv water aquifer
+joints.csv networks MODELS
+nonlinear.csv interaction MODELS
+interaction.txt interaction
+waves.csv waves
+baseline.csv main
+extended.csv extended
+volumes.csv volumes
+inputs.csv inputs
+core.csv core
+displacement_ssr.txt slopes
+load_history.txt footings
+profiles.csv profiles
+strip.csv strip
+relief.csv relief
+adaptive.csv adaptive
+control.csv control
+coupling.txt coupling
+localization.txt localization XSLOPE
+extra.csv archive ARCHIVES
+seismic.csv seismic ARCHIVES
+interfaces.csv interfaces ARCHIVES
+staged.csv native MODELS box 1 10
+scaled.csv native MODELS native
+split.csv split ARCHIVES
+retries.csv retries ARCHIVES
+corridor.csv corridor ARCHIVES
+fabric.csv fabric
+prisms.csv prisms
+meshpair.csv meshpair
+cyclic_lab.csv cyclic_lab
+postpeak.csv postpeak
+direct.csv undrained MODELS
+steps.csv steps MODELS
+bounds.csv bounds
+zones.csv zones
+bond.csv bond
+mobility.csv mobility
+traces.csv traces MODELS
+fronts.csv fronts
+midpoint.csv midpoint MODELS
+bands.csv bands MODELS
+blocks.csv blocks MODELS
+grout.csv grout
+orbits.csv orbits
+valley.csv valley
+piles.csv piles
+normalized.csv normalized
+queries.csv queries MODELS
+valley_refined.csv valley_refined

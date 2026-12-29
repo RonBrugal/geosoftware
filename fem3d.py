@@ -647,6 +647,7 @@ class Solid(Procedures):
         storage=0.0,
         *,
         ties=(),
+        pressure_ties=(),
         sources=None,
         boundary_pressure=None,
         acceleration=None,
@@ -658,6 +659,7 @@ class Solid(Procedures):
         prescribed=None,
         initial=None,
         max_cuts=0,
+        plastic_limit=None,
         max_iter=35,
         tol=1e-8,
     ):
@@ -668,6 +670,14 @@ class Solid(Procedures):
         storage in inverse stress. Supply absolute loads including the initial load.
         Optional xyz ground acceleration(t) uses average-acceleration Newmark.
         prescribed(time) sets absolute displacement on constrained DOFs.
+        pressure_ties groups undrained (free) corner indices with identical
+        excess pressure. Each group balances the summed fluid residual. This
+        pairs with displacement ties in a plane-strain extrusion. Individual
+        entries of balance include internal exchanges at tied nodes.
+        plastic_limit optionally bounds each accepted local plastic multiplier
+        increment. Violations retry with bisected time and load up to max_cuts.
+        plastic_volume_fraction is the volume participation ratio of accumulated
+        plastic multiplier, not a physical shear band thickness.
         reuse_lu uses a previous tangent as a GMRES preconditioner.
         cyclic is a contraction law at Gauss points. Its volumetric
         contraction enters fluid continuity as a source. Pressure is solved, not
@@ -799,6 +809,32 @@ class Solid(Procedures):
         C = (P.T @ Q)[:, pids]
         M = S[pids][:, pids]
         D = H[pids][:, pids]
+        pressure_ties = tuple(pressure_ties)
+        R = None
+        if pressure_ties:
+            mapping = np.arange(n)
+            used = set()
+            for group in pressure_ties:
+                group = np.asarray(group)
+                if (
+                    group.ndim != 1
+                    or group.dtype.kind not in "iu"
+                    or len(group) < 2
+                    or len(set(group)) != len(group)
+                    or used.intersection(group)
+                    or not np.isin(group, pids).all()
+                ):
+                    raise ValueError("Invalid corner pressure tie")
+                mapping[group] = group[0]
+                used.update(group)
+            _, index = np.unique(mapping[pids], return_inverse=True)
+            R = csr_matrix(
+                (np.ones(len(index)), (np.arange(len(index)), index)),
+                shape=(len(index), int(index.max()) + 1),
+            )
+            C = C @ R
+            M = R.T @ M @ R
+            D = R.T @ D @ R
         u = np.zeros(m.ndof)
         p = np.zeros(n)
         last = None
@@ -853,6 +889,8 @@ class Solid(Procedures):
         mass = self.mass(gravity) if dynamic else None
         velocity = np.zeros_like(u)
         accel = np.zeros_like(u)
+        if R is not None and not np.allclose(p[mapping], p):
+            raise ValueError("Restart pressures differ on tied nodes")
         origin = u.copy()
         history = None
         mobility = cyclic is not None and hasattr(cyclic, "response")
@@ -877,11 +915,14 @@ class Solid(Procedures):
 
             if mobility:
                 kshear = cyclic.component
+                biaxial = np.ndim(kshear) == 1
                 shape = m.B[:, kshear, :]
+                count = 2 if biaxial else 1
+                shape = shape.reshape(-1, m.dofs.shape[1])
                 shear_map = csr_matrix(
                     (
                         shape.ravel(),
-                        np.repeat(m.dofs, self.q, axis=0).ravel(),
+                        np.repeat(m.dofs, self.q * count, axis=0).ravel(),
                         np.arange(len(shape) + 1) * shape.shape[1],
                     ),
                     shape=(len(shape), m.ndof),
@@ -895,6 +936,12 @@ class Solid(Procedures):
                 _, state = cyclic.advance(shear, history)
                 return W @ (state[-1] - (0 if history is None else history[-1])), state
 
+        if plastic_limit is not None and (
+            self.law is None or not 0 < plastic_limit < np.inf
+        ):
+            raise ValueError("A positive increment cap requires a plastic material")
+        if mobility and R is not None:
+            Wfree = R.T @ W[pids]
         if max_iter < 1 or tol <= 0:
             raise ValueError("Check nonlinear iteration controls")
 
@@ -965,11 +1012,17 @@ class Solid(Procedures):
                         g = shear_map @ (un - origin)
                         old_p = (p[m.corners] @ m.L.T).ravel()
                         tau, kt, source, ds, candidate_history = cyclic.response(
-                            g, old_p, self.D[:, kshear, kshear], history
+                            g.reshape(-1, 2) if biaxial else g,
+                            old_p,
+                            self.D[:, 5, 5] if biaxial else self.D[:, kshear, kshear],
+                            history,
                         )
                         trial[:, kshear] = tau
                         tangent = self.D.copy()
-                        tangent[:, kshear, kshear] = kt
+                        if biaxial:
+                            tangent[:, kshear[:, None], kshear] = kt
+                        else:
+                            tangent[:, kshear, kshear] = kt
                         injection = W @ source
                     reaction = (
                         self.internal(trial)
@@ -990,6 +1043,9 @@ class Solid(Procedures):
                         elif it == 1:
                             injection, candidate_history = generated(un)
                         balance -= injection
+                    fluid_error = balance[pids]
+                    if R is not None:
+                        fluid_error = R.T @ fluid_error
                     mech = P.T @ reaction
                     if (
                         it
@@ -998,7 +1054,7 @@ class Solid(Procedures):
                             or abs(weights @ un - goal) <= tol * max(1, abs(goal))
                         )
                         and np.linalg.norm(mech) <= tol * max(1, np.linalg.norm(f))
-                        and np.linalg.norm(balance[pids])
+                        and np.linalg.norm(fluid_error)
                         <= tol * max(1, np.linalg.norm(dt * rate))
                     ):
                         break
@@ -1029,7 +1085,24 @@ class Solid(Procedures):
                             )
                         continuity = C.T
                         if mobility:
-                            continuity = continuity - W[pids] @ diags(ds) @ free_shear
+                            gradient = (
+                                csr_matrix(
+                                    (
+                                        ds.ravel(),
+                                        np.arange(ds.size),
+                                        2 * np.arange(len(ds) + 1),
+                                    ),
+                                    shape=(len(ds), ds.size),
+                                )
+                                if biaxial
+                                else diags(ds)
+                            )
+                            continuity = (
+                                continuity
+                                - (W[pids] if R is None else Wfree)
+                                @ gradient
+                                @ free_shear
+                            )
                         try:
                             solve = linear_solver(
                                 bmat([[Ku, -C], [continuity, M + dt * D]], format="csc")
@@ -1047,10 +1120,10 @@ class Solid(Procedures):
                                 )
                             )
                         last = dt
-                    x = solve(-np.r_[mech, balance[pids]])
+                    x = solve(-np.r_[mech, fluid_error])
                     if control is not None:
                         direction = solve(
-                            np.r_[P.T @ pattern.ravel(), np.zeros(len(pids))]
+                            np.r_[P.T @ pattern.ravel(), np.zeros(C.shape[1])]
                         )
                         projected = P.T @ weights
                         sensitivity = projected @ direction[: len(labels)]
@@ -1068,7 +1141,7 @@ class Solid(Procedures):
                         fluid = max(1, np.linalg.norm(dt * rate))
                         norm = np.hypot(
                             np.linalg.norm(mech) / scale,
-                            np.linalg.norm(balance[pids]) / fluid,
+                            np.linalg.norm(fluid_error) / fluid,
                         )
                         for _ in range(12):
                             de = self.strain((un + alpha * du - u).reshape(-1, 3))
@@ -1086,7 +1159,7 @@ class Solid(Procedures):
                             test += P.T @ (extra @ (un + alpha * du) - offset)
                             if control is not None:
                                 test -= alpha * change * (P.T @ pattern.ravel())
-                            flow = (1 - alpha) * balance[pids]
+                            flow = (1 - alpha) * fluid_error
                             if (
                                 np.hypot(
                                     np.linalg.norm(test) / scale,
@@ -1097,10 +1170,14 @@ class Solid(Procedures):
                                 break
                             alpha *= 0.5
                     un += alpha * du
-                    pn[pids] += alpha * dp
+                    pn[pids] += alpha * (dp if R is None else R @ dp)
                     if control is not None:
                         trial_factor += alpha * change
                         f = trial_factor * pattern
+                if plastic_limit is not None and np.max(abs(mult)) > plastic_limit:
+                    raise ArithmeticError(
+                        "Plastic increment limit exceeded. Increase max_cuts."
+                    )
             except ArithmeticError:
                 mid = (time + accepted) * 0.5
                 if depth >= max_cuts or not accepted < mid < time:
@@ -1126,7 +1203,15 @@ class Solid(Procedures):
                 ]
                 history = (accepted_shear, *candidate_history[1:])
             u, p = un, pn
+            weights_plastic = np.repeat(m.volume / self.q, self.q)
+            integral = weights_plastic @ abs(plastic)
+            squared = weights_plastic @ (plastic**2)
             yield {
+                "peak_plastic_increment": np.max(abs(mult)),
+                "plastic_volume_fraction": integral**2
+                / (weights_plastic.sum() * squared)
+                if squared
+                else 0.0,
                 "time": time,
                 "displacement": u.reshape(-1, 3).copy(),
                 "pressure": p.copy(),
@@ -1136,7 +1221,7 @@ class Solid(Procedures):
                 "reaction": reaction.reshape(-1, 3),
                 "balance": balance,
                 "drained_volume": -balance[drained].sum(),
-                "fluid_residual": np.linalg.norm(balance[pids]),
+                "fluid_residual": np.linalg.norm(fluid_error),
                 "mechanical_residual": np.linalg.norm(mech) / max(1, np.linalg.norm(f)),
                 "_restart": None if dynamic else self,
                 "load_factor": multiplier,

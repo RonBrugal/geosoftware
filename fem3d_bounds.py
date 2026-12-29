@@ -66,7 +66,9 @@ def equilibrated_operator(mesh, supports):
     return A[keep].T.tocsr(), size
 
 
-def static_bound(mesh, supports, body, c, phi, *, tension=None, tol=0.015):
+def static_bound(
+    mesh, supports, body, c, phi, *, tension=None, tol=0.015, retry_scaling=False
+):
     """Bracket the strength reduction limit of admissible linear stress fields.
 
     Body force per unit volume is constant in each cell. The feasible end
@@ -96,6 +98,7 @@ def static_bound(mesh, supports, body, c, phi, *, tension=None, tol=0.015):
             0 * live,
             live,
             reserve=True,
+            retry_scaling=retry_scaling,
             tension=None if tension is None else field(tension) / (F * scale),
         )
         err = B.T @ r["stress"].ravel() - live
@@ -162,3 +165,61 @@ def kinematic_bound(mesh, fixed, load, c, phi, *, frames=None, tension=None, tol
         return r
 
     return reduction(check, tol, expand=True)
+
+
+def refine_bound(mesh, solve, *, endpoint, levels=3, fraction=0.08, budget=1800):
+    """Refine one side of the dry limit bracket using its incipient mechanism.
+
+    solve(mesh, original_cell_ids) rebuilds all loads, strengths and supports.
+    Use endpoint='lower' for static_bound and 'upper' for kinematic_bound.
+    For the static problem strain is a dual indicator, not a physical strain.
+    Retain the tightest certified side even if a subsequent solve is noisy.
+    """
+    from fem3d_limit import refine_tetrahedra
+
+    if (
+        endpoint not in ("lower", "upper")
+        or not 0 < fraction <= 1
+        or levels < 1
+        or budget < len(mesh.volume)
+    ):
+        raise ValueError("Check endpoint and refinement controls")
+    ids = np.arange(len(mesh.volume))
+    best = None
+    for level in range(levels):
+        result = solve(mesh, ids)
+        value = result[endpoint]
+        if not np.isfinite(value) or not 0 < result["lower"] <= result["upper"]:
+            raise ArithmeticError("Invalid strength bracket")
+        best = (
+            value
+            if best is None
+            else (max if endpoint == "lower" else min)(value, best)
+        )
+        yield {
+            "level": level,
+            "cells": len(ids),
+            "estimate": value,
+            "best": best,
+            "residual": result["stable"]["residual"],
+            "equilibrium": result["stable"].get("equilibrium_error", ""),
+            "yield_excess": result["stable"].get("yield_excess", ""),
+        }
+        if level + 1 == levels:
+            return
+        # Variation of strain across a cell picks out shear fronts as well
+        # as uniformly active elements. Dual weights already include volume.
+        e = result["unstable"]["strain"].reshape(len(ids), 4, 6).copy()
+        e[:, :, 3:] /= np.sqrt(2)
+        score = np.linalg.norm(e - e.mean(axis=1, keepdims=True), axis=2).sum(
+            1
+        ) + np.linalg.norm(e, axis=2).sum(1)
+        if endpoint == "upper":
+            score *= mesh.volume
+        if not np.any(score):
+            raise ArithmeticError("No active mechanism")
+        child, parents = refine_tetrahedra(mesh, score, fraction)
+        if len(parents) > budget:
+            return
+        ids = ids[parents]
+        mesh = child

@@ -307,7 +307,7 @@ def cylinder(add):
         add(label, "kPa", sol["multiplier"], ref)
 
 
-def strip(add, i):
+def strip(add, i, *, normalized=False):
     big = i == 9
     length, height, width, half, pressure, E, nu, k = (
         (100, 100, 5, 5, 100, 40000, 0, 9.81e-6)
@@ -332,6 +332,52 @@ def strip(add, i):
     )
     s = Solid(m, E, nu, strength=strength)
     drain = m.vertices[:, 2] == 0
+    if normalized:
+        if i not in [3, 9]:
+            raise ValueError("Only for the linear consolidation examples")
+        # S9 d=2Gk/gamma_w and b=5 m. C3 project stages after the 1 s
+        # preload are separated by 12261 s per unit Tv. Table 3.1 uses
+        # H=1 m but the project and Figure 3-2 have a 5 m deep section.
+        scale = 25 / 0.04 if big else 12261.0
+        storage = 1 / 2200000 if big else 0.0
+        point = (h == 0) & (a == (0 if big else half))
+        initial = next(
+            s.consolidate(
+                fixed, drain & False, None, 9.81, [1.0], load, storage=storage
+            )
+        )
+        w0 = -initial["displacement"][point, 2].mean()
+        for top in [True, False] if big else [True]:
+            refs = (
+                (
+                    {0.1: 0.335, 1: 0.88, 4: 1.28}
+                    if top
+                    else {0.1: 0.06, 1: 0.40, 10: 1.04}
+                )
+                if big
+                else {0.001: 0.10, 0.01: 0.28, 0.1: 0.61, 0.5: 0.87, 1: 0.96, 10: 1.0}
+            )
+            times = sorted(set(np.geomspace(1.0e-5, 1000, 81).round(10)) | set(refs))
+            settlements = {}
+            for r, t in zip(
+                s.consolidate(
+                    fixed,
+                    drain & top,
+                    k,
+                    9.81,
+                    np.array(times) * scale,
+                    load,
+                    storage=storage,
+                ),
+                times,
+            ):
+                settlements[t] = -r["displacement"][point, 2].mean()
+            for tv, ref in refs.items():
+                value = (settlements[tv] - w0) * (
+                    40000 / (100 * half) if big else 1 / (settlements[1000] - w0)
+                )
+                add(f"top drain={top} normalized time {tv}", "ratio", value, ref)
+        return
     if i == 6:
         scale = half**2 / 0.196
         for q in (5, 10, 15):

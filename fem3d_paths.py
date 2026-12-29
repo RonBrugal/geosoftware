@@ -7,12 +7,33 @@ from fem3d_mesh import Mesh
 
 
 class DuncanChang:
-    """Stress-dependent hyperbolic tangent using start-of-increment stresses."""
+    """Hyperbolic tangent. Optional midpoint integration for nonlinear elastic paths."""
 
     def __init__(self, stress, spec, history):
+        if spec.get("integration", "start") not in (
+            "start",
+            "midpoint",
+            "predictor",
+        ) or (
+            spec.get("integration") in ("midpoint", "predictor")
+            and (
+                spec.get("plastic", True)
+                or not 0 < spec.get("reversal_band", 0.05) <= 1
+                or not spec.get("pressure_floor", 0.01) > 0
+            )
+        ):
+            raise ValueError(
+                "Midpoint requires nonlinear elasticity, a positive pressure floor and reversal band"
+            )
         self.spec = spec
         self.history = np.zeros((len(stress), 1)) if history is None else history.copy()
         self.refresh(stress)
+        if spec.get("integration") == "predictor":
+            if "_predicted" not in spec:
+                raise ValueError("Use duncan_step to calculate predicted stresses")
+            trial = spec["_predicted"]
+            de = np.linalg.solve(self.D, (trial - stress)[..., None])[..., 0]
+            self.D = self._midpoint(stress, de, frozen=True)
 
     def refresh(self, stress):
         from fem3d import tensor
@@ -71,8 +92,68 @@ class DuncanChang:
             tension=p.get("tension", 0),
         )
 
+    def _midpoint(self, stress, de, *, frozen=False):
+        """Explicit RK2 with spectral derivative and a smooth reversal band.
+
+        Use a secant approximation across the unloading transition. Within
+        reversal_band of the committed peak, blend in the stiffer branch.
+        The predictor uses the frozen startup tangent. Trial evaluations
+        must not ratchet the committed maximum during Newton iterations.
+        """
+        from fem3d import A, B, tensor
+
+        p = self.spec
+        inc = np.einsum("nij,nj->ni", self.D, de)
+        x, V = np.linalg.eigh(tensor(stress + 0.5 * inc))
+
+        def projector(j):
+            v = V[:, :, j]
+            return v[:, A] * v[:, B] * [1, 1, 1, 2, 2, 2]
+
+        a = p["p_ref"]
+        floor = a * p.get("pressure_floor", 0.01)
+        minor = np.maximum(-x[:, 2], floor)
+        dminor = -projector(2) * (-x[:, 2] > floor)[:, None]
+        theta = np.radians(p["phi"])
+        k = 2 * np.sin(theta) / (1 - np.sin(theta))
+        strength = 2 * p["c"] * np.cos(theta) / (1 - np.sin(theta)) + k * minor
+        raw = (x[:, 2] - x[:, 0]) / strength
+        level = np.minimum(1, raw)
+        dl = (projector(2) - projector(0) - dminor * (raw * k)[:, None]) * (
+            (raw < 1) / strength
+        )[:, None]
+        width = p.get("reversal_band", 0.05)
+        t = np.clip((self.history[:, 0] - level) / width, 0, 1)
+        unload = t * t * (3 - 2 * t)
+        load = p["K"] * (1 - p["rf"] * level) ** 2
+        reload = p.get("Kur", p["K"])
+        K = load + (reload - load) * unload
+        dK = (
+            -2 * p["rf"] * p["K"] * (1 - p["rf"] * level) * (1 - unload)
+            - (reload - load) * 6 * t * (1 - t) / width
+        )
+        base = a * (minor / a) ** p["n"]
+        dE = base[:, None] * (dl * dK[:, None] + dminor * (K * p["n"] / minor)[:, None])
+        E = base * K
+        inclusion = np.broadcast_to(p.get("elastic_E", 0), E.shape)
+        E = np.where(inclusion > 0, inclusion, E)
+        dE[inclusion > 0] = 0
+        nu = p["nu"]
+        unit = np.diag([1.0, 1.0, 1.0, 0.5, 0.5, 0.5])
+        unit[:3, :3] += nu / (1 - 2 * nu)
+        unit /= 1 + nu
+        if frozen:
+            return E[:, None, None] * unit
+        direction = de @ unit.T
+        gradient = 0.5 * np.einsum("ni,nij->nj", dE, self.D)
+        tangent = E[:, None, None] * unit + direction[:, :, None] * gradient[:, None, :]
+        return stress + E[:, None] * direction, tangent, np.zeros(len(stress))
+
     def update(self, stress, de):
         from fem3d import constitutive
+
+        if self.spec.get("integration") == "midpoint":
+            return self._midpoint(stress, de)
 
         trial = stress + np.einsum("nij,nj->ni", self.D, de)
         if self.law is None:
@@ -738,3 +819,26 @@ def adaptive_path(
             "rejected": rejected,
             "max_ratio": worst,
         }
+
+
+def duncan_step(solid, previous, fixed, load, **options):
+    """Globally equilibrated midpoint step for a nonlinear elastic solid.
+
+    Use a frozen-modulus prediction to evaluate confined stiffness at
+    mid-increment, then re-equilibrate the full load from the original
+    state. Neither prediction nor midpoint commits material history.
+    """
+    from copy import copy
+
+    if (
+        not solid.advanced
+        or solid.advanced.get("model") != "duncan"
+        or solid.advanced.get("plastic", True)
+        or options.get("steps", 1) != 1
+    ):
+        raise ValueError("Requires a single nonlinear elastic Duncan-Chang increment")
+    work = copy(solid)
+    work.advanced = dict(solid.advanced, integration="start")
+    pred = work.solve(load, fixed, previous=previous, **options)
+    work.advanced.update(integration="predictor", _predicted=pred.effective)
+    return work.solve(load, fixed, previous=previous, **options)

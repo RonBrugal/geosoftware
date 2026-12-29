@@ -47,7 +47,7 @@ def read(folder, series, label):
     return Mesh(v[ids], t.reshape(-1, 4), 1 if e[0] == 16 else 2), doc
 
 
-def sand(folder, steps, *, integration=None):
+def sand(folder, steps, *, integration=None, midpoint=False, increments=None):
     m, _doc = read(folder, "Stress", "steps=" + str(steps) + ".")
     x, y, z = m.xyz.T
     fixed = np.c_[
@@ -142,7 +142,15 @@ def sand(folder, steps, *, integration=None):
         return
     for i in range(15):
         q = 2.5 * (i + 1)
-        state = s.solve(f + q * unit, fixed, previous=state, steps=steps, tol=1.0e-6)
+        if midpoint:
+            from fem3d_paths import duncan_step
+
+            for pressure in np.linspace(q - 2.5, q, (increments or steps) + 1)[1:]:
+                state = duncan_step(s, state, fixed, f + pressure * unit, tol=1.0e-6)
+        else:
+            state = s.solve(
+                f + q * unit, fixed, previous=state, steps=steps, tol=1.0e-6
+            )
         yield (
             q,
             12 * (base - state.displacement[top, 2].mean()),
@@ -151,7 +159,7 @@ def sand(folder, steps, *, integration=None):
         )
 
 
-def ramp(folder, native=True, *, direct=False, diagnostics=False):
+def ramp(folder, native=True, *, direct=False, diagnostics=False, graded=False):
     m, doc = read(
         folder,
         "Consolidation",
@@ -164,6 +172,12 @@ def ramp(folder, native=True, *, direct=False, diagnostics=False):
             -np.r_[0, np.geomspace(0.1, 8, 11)][::-1],
             2,
         )
+    if graded:
+        if native:
+            raise ValueError("Select a structured grid for graded refinement")
+        xgrid = np.r_[np.linspace(0, 1, 8), 1 + np.geomspace(0.08, 15, 11)]
+        zgrid = -np.r_[0, np.geomspace(0.06, 8, 15)][::-1]
+        m = Mesh.box(xgrid, [0, 1], zgrid, 2)
     times = np.array([float(a.text) for a in doc.findall(".//Stages/Stage/Time")])
     press = np.r_[
         0, [float(a.text) for a in doc.findall(".//LoadStageFactor/MagnitudeFactor")]
@@ -244,6 +258,28 @@ def ramp(folder, native=True, *, direct=False, diagnostics=False):
         )
         refs = dict(zip(refs, (centers + 3.4 - 122.66) * 0.16 / 401.08))
     edge = np.isclose(x, 1) & np.isclose(z, 0)
+    extra = {}
+    peak = cuts = 0
+    if graded:
+        fixed[:, 1] = True
+        # Apply the same transverse restriction to both trial spaces,
+        # otherwise an antisymmetric pressure mode can have zero work.
+        groups = {}
+        for j, (X, Z) in enumerate(zip(x, z)):
+            for k in (0, 2):
+                if not fixed[j, k]:
+                    groups.setdefault((round(X, 10), round(Z, 10), k), []).append(
+                        3 * j + k
+                    )
+        pressure = {}
+        for j, (X, _, Z) in enumerate(m.vertices):
+            if direct or not np.isclose(Z, 0):
+                pressure.setdefault((X, Z), []).append(j)
+        extra = {
+            "plastic_limit": 0.05,
+            "ties": [v for v in groups.values() if len(v) > 1],
+            "pressure_ties": list(pressure.values()),
+        }
     for r in s.consolidate(
         fixed,
         np.zeros(len(m.vertices), bool) if direct else np.isclose(m.vertices[:, 2], 0),
@@ -252,9 +288,12 @@ def ramp(folder, native=True, *, direct=False, diagnostics=False):
         times[1:],
         lambda t: load * np.interp(t, times, press),
         storage=0 if direct else 1e-7,
-        max_cuts=3,
+        max_cuts=7 if graded else 3,
         reuse_lu=native,
+        **extra,
     ):
+        peak = max(peak, r["peak_plastic_increment"])
+        cuts = max(cuts, r["cut_depth"])
         i = np.argmin(abs(times - r["time"]))
         if np.isclose(times[i], r["time"]):
             if diagnostics:
@@ -266,7 +305,19 @@ def ramp(folder, native=True, *, direct=False, diagnostics=False):
                     "fluid": r["fluid_residual"],
                     "force": r["mechanical_residual"],
                     "outflow": r["drained_volume"],
+                    **(
+                        {
+                            "center": -r["displacement"][(x == 0) & (z == 0), 2].mean(),
+                            "peak_increment": peak,
+                            "cut_depth": cuts,
+                            "participation": r["plastic_volume_fraction"],
+                            "max_plastic": max(r["plastic"]),
+                        }
+                        if graded
+                        else {}
+                    ),
                 }
+                peak = cuts = 0
                 continue
             yield (
                 press[i],

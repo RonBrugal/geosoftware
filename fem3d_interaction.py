@@ -164,6 +164,7 @@ class BondedBeam:
     """Straight line of independent beam nodes paired with soil stations.
     Axial segments, displacement-based bending via slope changes and
     elastoplastic axial bond with degradation. Supply tributary station properties.
+    moment_capacity gives a circular biaxial hinge limit at interior stations.
     """
 
     def __init__(
@@ -180,6 +181,8 @@ class BondedBeam:
         distance,
         *,
         lateral_capacity=None,
+        moment_capacity=None,
+        envelope=None,
     ):
         self.mesh = mesh
         self.beam_ids = np.asarray(beam)
@@ -199,6 +202,7 @@ class BondedBeam:
             or peak - residual >= distance * axial
         ):
             raise ValueError("Check beam, spring and softening parameters")
+        self.envelope = envelope
         self.lateral_capacity = None
         if lateral_capacity is not None:
             cap = np.broadcast_to(lateral_capacity, (count,)).astype(float)
@@ -219,6 +223,12 @@ class BondedBeam:
         diff = sp.diags([-1.0, 1.0], [0, 1], shape=(count - 1, count)) @ B
         slope = sp.diags(1 / L) @ diff
         curve = slope[1:] - slope[:-1]
+        self.hinges = None
+        if moment_capacity is not None:
+            cap = np.broadcast_to(moment_capacity, (count - 2,)).astype(float)
+            if not np.isfinite(cap).all() or np.any(cap <= 0):
+                raise ValueError("Specify positive moment limits at interior stations")
+            self.hinges = (curve, 2 * EI / (L[1:] + L[:-1]), cap)
         self.moment = sp.diags(2 * EI / (L[1:] + L[:-1])) @ curve
         self.K = sp.kron(diff.T @ sp.diags(EA / L) @ diff, self.P) + sp.kron(
             curve.T @ self.moment, self.Q
@@ -235,18 +245,27 @@ class BondedBeam:
         d = (self.A @ u.ravel()).reshape(-1, 3)
         slip = 0 if old is None else old["slip"]
         total = 0 if old is None else old["total"]
-        k = self.axial
-        h = (self.peak - self.residual) / self.dc
-        trial = k * (d @ self.axis - slip)
-        cap = np.maximum(self.peak - h * total, self.residual)
-        dl = np.maximum(
-            0,
-            np.minimum((abs(trial) - cap) / (k - h), (abs(trial) - self.residual) / k),
-        )
-        f = trial - np.sign(trial) * k * dl
-        tangent = np.where(
-            dl == 0, k, np.where(total + dl < self.dc, -k * h / (k - h), 0)
-        )
+        if self.envelope is not None:
+            f, tangent, new_slip, new_total = self.envelope.evaluate(
+                d @ self.axis, slip, total
+            )
+        else:
+            k = self.axial
+            h = (self.peak - self.residual) / self.dc
+            trial = k * (d @ self.axis - slip)
+            cap = np.maximum(self.peak - h * total, self.residual)
+            dl = np.maximum(
+                0,
+                np.minimum(
+                    (abs(trial) - cap) / (k - h), (abs(trial) - self.residual) / k
+                ),
+            )
+            f = trial - np.sign(trial) * k * dl
+            tangent = np.where(
+                dl == 0, k, np.where(total + dl < self.dc, -k * h / (k - h), 0)
+            )
+            new_slip = slip + np.sign(trial) * dl
+            new_total = total + dl
         # Radial return in the transverse plane. The input capacity is a station force.
         transverse = np.zeros_like(d) if old is None else old["transverse_slip"]
         shear = self.lateral * (d @ self.Q - transverse)
@@ -272,16 +291,40 @@ class BondedBeam:
             + self.A.T @ blocks(tangent[:, None, None] * self.P + lateral_K) @ self.A
         )
         r = self.K @ u.ravel() + self.A.T @ (f[:, None] * self.axis + shear).ravel()
+        moment = self.moment @ u @ self.Q
+        rotation = np.zeros_like(moment)
+        if self.hinges is not None:
+            # Backward Euler return to the circle in the transverse plane.
+            # Correct the elastic force and stiffness already assembled in K.
+            curve, kb, cap = self.hinges
+            prior = rotation if old is None else old["plastic_rotation"]
+            predictor = moment - kb[:, None] * prior
+            norm = np.linalg.norm(predictor, axis=1)
+            direction = predictor / np.maximum(norm[:, None], 1.0e-30)
+            scale = np.minimum(1.0, cap / np.maximum(norm, 1.0e-30))
+            actual = scale[:, None] * predictor
+            rotation = prior + (predictor - actual) / kb[:, None]
+            correction = kb[:, None, None] * (
+                (scale - 1)[:, None, None] * self.Q
+                - (scale * (norm > cap))[:, None, None]
+                * direction[:, :, None]
+                * direction[:, None, :]
+            )
+            G = sp.kron(curve, sp.eye(3), format="csr")
+            K += G.T @ blocks(correction) @ G
+            r += G.T @ (actual - moment).ravel()
+            moment = actual
         return (
             r,
             K,
             {
-                "slip": slip + np.sign(trial) * dl,
-                "total": total + dl,
+                "plastic_rotation": rotation,
+                "slip": new_slip,
+                "total": new_total,
                 "shaft": f,
                 "transverse_slip": transverse,
                 "lateral_force": shear,
-                "moment": self.moment @ u @ self.Q,
+                "moment": moment,
             },
         )
 
@@ -399,3 +442,150 @@ class CyclicPressureCurve:
         if not np.isfinite(damage).all():
             raise ArithmeticError("Cyclic increment overflow")
         return excess, (g.copy(), damage, self.storage * excess)
+
+
+class CyclicMobility:
+    """Single shear component Iwan model with contraction and cyclic dilation.
+
+    Equal-modulus parallel sliders. The yield forces sum to effective normal
+    stress times tan(phi). Use the previous converged pore pressure for
+    confinement and an explicit lower stress floor. The shear and volume
+    responses are both evaluated at the current trial shear strain.
+    Initial static shear on this component must be zero. Not a general
+    multiaxial or critical-state sand model.
+    """
+
+    def __init__(self, curve, phi, phase, dilation, *, floor=0.01, sliders=12):
+        if (
+            not isinstance(curve, CyclicPressureCurve)
+            or not 0 < phase < phi < 90
+            or not 0 <= dilation < phi
+            or not 0 < floor < 1
+            or not isinstance(sliders, int)
+            or sliders < 2
+            or curve.b < curve.m
+        ):
+            raise ValueError(
+                "Check cyclic backbone, friction, phase transformation, dilation and sliders"
+            )
+        self.curve = curve
+        self.sigma, self.storage, self.component = (
+            curve.sigma,
+            curve.storage,
+            curve.component,
+        )
+        self.floor = floor
+        self.friction, self.phase, self.dilation = np.tan(
+            np.radians([phi, phase, dilation])
+        )
+        self.weights = np.geomspace(0.05, 1.0, sliders)
+        self.weights /= self.weights.sum()
+
+    def response(self, gamma, pressure, G, history=None):
+        """Return shear, tangent, volumetric source, derivative and disposable history."""
+        g, p, mod = np.broadcast_arrays(gamma, pressure, G)
+        if np.any(mod <= 0) or not np.isfinite([g, p, mod]).all():
+            raise ValueError("Invalid cyclic shear inputs")
+        old, damage, previous, swell = (
+            (0.0, 0.0, 0.0, 0.0) if history is None else history[:4]
+        )
+        effective = np.maximum(self.sigma * self.floor, self.sigma - p)
+        k = mod * np.sqrt(effective / self.sigma) / len(self.weights)
+        limits = (self.friction * effective)[..., None] * self.weights
+        trial = previous + k[..., None] * (g - old)[..., None]
+        branches = np.clip(trial, -limits, limits)
+        tangent = k * (np.abs(trial) < limits).sum(axis=-1)
+        tau = branches.sum(axis=-1)
+        ratio = np.abs(tau) / effective
+        # Dilation builds on outward plastic sliding above phase transformation.
+        # Reversal recovers the previous dilation over the elastic unloading range.
+        mob = np.clip((ratio - self.phase) / (self.friction - self.phase), 0.0, 1.0)
+        dmob = np.where(
+            (mob > 0) & (mob < 1),
+            np.sign(tau) * tangent / effective / (self.friction - self.phase),
+            0.0,
+        )
+        slip = np.mean(np.abs(trial - branches), axis=-1) / k
+        dslip = np.mean(np.sign(trial - branches), axis=-1)
+        dil = mob * (swell + self.dilation * slip)
+        ddil = dmob * (swell + self.dilation * slip) + mob * self.dilation * dslip
+        # The contraction source is integrated over absolute transformed shear.
+        _, h = self.curve.advance(g, (old, damage))
+        a, b, m = self.curve.A, self.curve.b, self.curve.m
+        d = h[1]
+        grad = np.sign(g - old) * (b / m) * 250 * (np.abs(g) / 0.001) ** (b / m - 1)
+        deriv = (
+            self.sigma
+            * self.storage
+            * a
+            * m
+            * np.maximum(d, 1.0e-30) ** (m - 1)
+            * grad
+            / (1 + a * d**m) ** 2
+        )
+        total = h[-1] - dil
+        before = 0.0 if history is None else history[-1]
+        return (
+            tau,
+            tangent,
+            total - before,
+            deriv - ddil,
+            (g.copy(), d, branches, dil, total),
+        )
+
+
+class BondEnvelope:
+    """Tabulated force per length versus monotonic displacement, symmetric unloading.
+
+    Local elastic unloading follows the first segment. Plastic slip accumulates
+    in either direction. The final segment continues at constant residual force.
+    """
+
+    def __init__(self, movement, force, lengths):
+        x, y = np.asarray(movement, float), np.asarray(force, float)
+        self.lengths = np.asarray(lengths, float)
+        if (
+            x.ndim != 1
+            or len(x) < 2
+            or x.shape != y.shape
+            or x[0] != 0
+            or y[0] != 0
+            or np.any(y < 0)
+            or y[1] <= 0
+            or np.any(np.diff(x) <= 0)
+            or self.lengths.ndim != 1
+            or not np.isfinite([x, y]).all()
+            or not np.isfinite(self.lengths).all()
+            or np.any(self.lengths <= 0)
+        ):
+            raise ValueError("Check bond envelope and positive station lengths")
+        self.k = y[1] / x[1]
+        self.slopes = np.r_[np.diff(y) / np.diff(x), 0.0]
+        if np.any(self.slopes[1:] >= self.k):
+            raise ValueError(
+                "All post-yield slopes must be below the unloading stiffness"
+            )
+        self.x, self.y = x, y
+        self.plastic = x[1:] - y[1:] / self.k
+        self.plastic[0] = 0.0
+
+    def evaluate(self, displacement, slip, total):
+        if np.shape(displacement) != self.lengths.shape:
+            raise ValueError("One tributary length required per station")
+        relative = displacement - slip
+        onset = np.interp(total, self.plastic, self.y[1:])
+        magnitude = np.abs(relative)
+        yielding = self.k * magnitude > onset
+        # At new cumulative slip h, f=k*(|relative|+total-h).
+        # Thus |relative|+total is the monotonic displacement on the envelope.
+        x = magnitude + total
+        force = np.where(yielding, np.interp(x, self.x, self.y), self.k * magnitude)
+        dl = np.where(yielding, np.maximum(magnitude - force / self.k, 0.0), 0.0)
+        idx = np.searchsorted(self.x, x, side="right") - 1
+        tangent = np.where(yielding, self.slopes[idx], self.k)
+        return (
+            np.sign(relative) * force * self.lengths,
+            tangent * self.lengths,
+            slip + np.sign(relative) * dl,
+            total + dl,
+        )

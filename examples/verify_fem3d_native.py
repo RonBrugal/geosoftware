@@ -47,7 +47,7 @@ def read(folder, series, label):
     return Mesh(v[ids], t.reshape(-1, 4), 1 if e[0] == 16 else 2), doc
 
 
-def sand(folder, steps):
+def sand(folder, steps, *, integration=None):
     m, _doc = read(folder, "Stress", "steps=" + str(steps) + ".")
     x, y, z = m.xyz.T
     fixed = np.c_[
@@ -114,6 +114,32 @@ def sand(folder, steps):
             0.4595,
         ],
     }
+    if integration is not None:
+        from fem3d_paths import adaptive_path
+
+        def monitor(r):
+            return 12 * (base - r.displacement[top, 2].mean())
+
+        for i, r in enumerate(
+            adaptive_path(
+                s,
+                fixed,
+                2.5 * np.arange(1, 16),
+                lambda q: {"load": f + q * unit},
+                initial=state,
+                monitor=monitor,
+                tol=1.0e-6,
+                **integration,
+            )
+        ):
+            state = r.pop("state")
+            r.update(
+                graph=refs[steps][i] if i < 12 else None,
+                settlement=monitor(state),
+                residual=state.residual,
+            )
+            yield r
+        return
     for i in range(15):
         q = 2.5 * (i + 1)
         state = s.solve(f + q * unit, fixed, previous=state, steps=steps, tol=1.0e-6)
@@ -125,8 +151,12 @@ def sand(folder, steps):
         )
 
 
-def ramp(folder, native=True):
-    m, doc = read(folder, "Consolidation", "005 (load rate)")
+def ramp(folder, native=True, *, direct=False, diagnostics=False):
+    m, doc = read(
+        folder,
+        "Consolidation",
+        "005 (undrained conditions)" if direct else "005 (load rate)",
+    )
     if not native:
         m = Mesh.box(
             np.r_[np.linspace(0, 1, 5), np.geomspace(1, 16, 8)[1:]],
@@ -187,20 +217,57 @@ def ramp(folder, native=True):
             / 401.08,
         )
     )
+    if direct:
+        # Open squares in the same figure. Direct undrained project, all stages.
+        centers = np.array(
+            [
+                125.5,
+                131.9,
+                138.3,
+                144.7,
+                150.9,
+                157.3,
+                163.7,
+                170.1,
+                176.5,
+                185.1,
+                198.5,
+                218.1,
+                246.7,
+                287.9,
+                315.1,
+                347.9,
+                391.1,
+                450.9,
+                463.3,
+            ]
+        )
+        refs = dict(zip(refs, (centers + 3.4 - 122.66) * 0.16 / 401.08))
     edge = np.isclose(x, 1) & np.isclose(z, 0)
     for r in s.consolidate(
         fixed,
-        np.isclose(m.vertices[:, 2], 0),
-        0.01,
+        np.zeros(len(m.vertices), bool) if direct else np.isclose(m.vertices[:, 2], 0),
+        None if direct else 0.01,
         9.81,
         times[1:],
         lambda t: load * np.interp(t, times, press),
-        storage=1e-7,
+        storage=0 if direct else 1e-7,
         max_cuts=3,
         reuse_lu=native,
     ):
         i = np.argmin(abs(times - r["time"]))
         if np.isclose(times[i], r["time"]):
+            if diagnostics:
+                yield {
+                    "pressure": press[i],
+                    "settlement": -r["displacement"][edge, 2].mean(),
+                    "graph": refs.get(i),
+                    "peak_pressure": max(r["pressure"]),
+                    "fluid": r["fluid_residual"],
+                    "force": r["mechanical_residual"],
+                    "outflow": r["drained_volume"],
+                }
+                continue
             yield (
                 press[i],
                 -r["displacement"][edge, 2].mean(),

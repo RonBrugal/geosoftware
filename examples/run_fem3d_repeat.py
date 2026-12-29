@@ -42,7 +42,7 @@ def execute(root, job, locations):
     return name, run.stderr
 
 
-def main():
+def main(destination=ROOT, report=audit):
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("archives", "models", "xslope"):
         parser.add_argument("--" + key, type=Path, required=True)
@@ -54,14 +54,14 @@ def main():
     for path in locations.values():
         if not path.is_dir():
             parser.error(f"Expected directory {path}")
-    jobs = (ROOT / "runs.txt").read_text().splitlines()
+    jobs = (destination / "runs.txt").read_text().splitlines()
     with (
         tempfile.TemporaryDirectory(dir=ROOT.parent) as tmp,
         ThreadPoolExecutor(max_workers=args.jobs) as pool,
     ):
         root = Path(tmp)
         (root / "archive_links.txt").write_bytes(
-            (ROOT / "archive_links.txt").read_bytes()
+            (destination / "archive_links.txt").read_bytes()
         )
         warnings = {}
         for future in as_completed(
@@ -74,9 +74,9 @@ def main():
         (root / "failures.txt").write_text(
             "".join(f"{k}\n{warnings[k]}\n" for k in sorted(warnings))
         )
-        audit(root)
+        report(root)
         for f in root.iterdir():
-            f.replace(ROOT / f.name)
+            f.replace(destination / f.name)
 
 
 if __name__ == "__main__":

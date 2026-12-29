@@ -465,6 +465,8 @@ def arc_path(
         state.mesh is not m
         or not state.active.all()
         or len(state.pile_state) != len(solid.piles)
+        or len(state.member_reference) != len(solid.piles)
+        or not all(state.member_active)
     ):
         raise ValueError("Require matching full mesh and member history")
     free = np.flatnonzero(~fixed.ravel())
@@ -488,8 +490,10 @@ def arc_path(
         )
         K = solid.stiffness(D)
         histories = []
-        for member, old in zip(solid.piles, state.pile_state):
-            force, tangent, hist = member.evaluate(u, old)
+        for member, old, ref in zip(
+            solid.piles, state.pile_state, state.member_reference
+        ):
+            force, tangent, hist = member.evaluate(u - ref, old)
             residual += force
             K += tangent
             histories.append(hist)
@@ -547,6 +551,8 @@ def arc_path(
             error,
             it,
             pile_state=hist,
+            member_active=state.member_active,
+            member_reference=state.member_reference,
         )
         lam = target
         secant = inc
@@ -633,3 +639,102 @@ class SofteningMC:
 
     def commit(self, stress, de):
         self.history[:, 0] = self.integrate(stress, de, False)[3]
+
+
+def adaptive_path(
+    solid,
+    fixed,
+    targets,
+    loading,
+    *,
+    initial=None,
+    monitor=None,
+    rtol=0.01,
+    atol=1e-7,
+    max_cuts=8,
+    **options,
+):
+    """Equilibrium step doubling for rate-independent staged loads.
+
+    Compare a full step with two half steps starting at the same converged
+    state. Commit the two-half-step solution only. Errors are measured in
+    the monitored response relative to the starting state. This controls
+    local integration error, not global error or strength uncertainty.
+    loading(t) must specify absolute phase inputs, continuous in t.
+    """
+    if not (
+        0 < rtol < 1
+        and 0 < atol < np.inf
+        and isinstance(max_cuts, int)
+        and max_cuts >= 0
+    ):
+        raise ValueError("Invalid path tolerance or subdivision limit")
+    if monitor is None:
+        monitor = lambda s: s.displacement
+
+    def value(s):
+        if s is None:
+            return 0.0
+        x = np.asarray(monitor(s), float).ravel()
+        if not len(x) or not np.isfinite(x).all():
+            raise ValueError("Nonfinite or empty monitor")
+        return x
+
+    def step(prev, t):
+        kw = loading(t)
+        if {"days", "steps", "previous", "initial", "_extra"} & (
+            kw.keys() | options.keys()
+        ):
+            raise ValueError(
+                "Provide rate-independent phase loads without integration controls"
+            )
+        return solid.solve(fixed=fixed, previous=prev, **kw, **options)
+
+    last = 0.0
+    origin = value(initial)
+    state = initial
+    for end in targets:
+        if not last < end < np.inf:
+            raise ValueError("Require increasing positive path parameters")
+        pending = [(end, 0, None)]
+        rejected = steps = 0
+        worst = 0.0
+        while pending:
+            t, depth, coarse = pending.pop()
+            mid = (t + last) * 0.5
+            if not last < mid < t:
+                raise ArithmeticError("Step length underflow")
+            half = None
+            try:
+                if coarse is None:
+                    coarse = step(state, t)
+                half = step(state, mid)
+                fine = step(half, t)
+                a, b = value(coarse), value(fine)
+                if a.shape != b.shape:
+                    raise ValueError("Variable monitor size")
+                norm = np.linalg.norm(a - b) / (
+                    np.sqrt(len(a)) * atol + rtol * np.linalg.norm(b - origin)
+                )
+                if not norm <= 1:
+                    raise ArithmeticError(
+                        f"Step doubling ratio {norm:.4g} exceeds 1 at {t}"
+                    )
+            except ArithmeticError:
+                if depth >= max_cuts:
+                    raise
+                # The first half step may be reused as the next coarse predictor.
+                pending.extend([(t, depth + 1, None), (mid, depth + 1, half)])
+                rejected += 1
+                continue
+            state = fine
+            last = t
+            steps += 2
+            worst = max(worst, float(norm))
+        yield {
+            "t": end,
+            "state": state,
+            "substeps": steps,
+            "rejected": rejected,
+            "max_ratio": worst,
+        }

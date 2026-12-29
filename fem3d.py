@@ -82,6 +82,8 @@ class Result:
     history: np.ndarray | None = None
     contact: dict | None = None
     pile_state: tuple = ()
+    member_active: tuple = ()
+    member_reference: tuple = ()
 
     @property
     def principal(self):
@@ -251,10 +253,13 @@ class Solid(Procedures):
         backtrack=False,
         _extra=None,
         _gauss_pressure=None,
+        member_active=None,
         undrained=None,
     ):
         """Solve a phase. Inputs are absolute forces, pressure and prescribed displacement.
         Newly activated elements start stress-free in the last converged configuration.
+        member_active gives one Boolean per discrete member (piles). Inactive
+        members have no force or history. Reinstallation resets their origins.
         """
         m = self.mesh
         f, lock = np.asarray(load, float), np.asarray(fixed, bool).copy()
@@ -277,8 +282,25 @@ class Solid(Procedures):
             raise ValueError("Empty or invalid phase.")
         alive = np.zeros(len(f), bool)
         alive[m.cells[on]] = True
-        for member in self.piles:
-            if hasattr(member, "beam_ids"):
+        was = previous.member_active if previous is not None else ()
+        refs = previous.member_reference if previous is not None else ()
+        if not was:
+            was = (True,) * len(self.piles)
+            refs = (0.0,) * len(self.piles)
+        flags = np.asarray(was if member_active is None else member_active)
+        if (
+            flags.shape != (len(self.piles),)
+            or len(was) != len(flags)
+            or len(refs) != len(flags)
+            or (flags.size and flags.dtype.kind != "b")
+        ):
+            raise ValueError("Specify one Boolean per discrete member")
+        refs = tuple(
+            (ref if old else previous.displacement.copy()) if flag else 0.0
+            for ref, flag, old in zip(refs, flags, was)
+        )
+        for member, enabled in zip(self.piles, flags):
+            if enabled and hasattr(member, "beam_ids"):
                 alive[member.beam_ids] = True
         if f[~alive].any() or any(
             not alive[a] or not alive[b] for a, b, _ in self.bars
@@ -290,7 +312,8 @@ class Solid(Procedures):
         if not pile_state:
             pile_state = (None,) * len(self.piles)
         if len(pile_state) != len(self.piles) or any(
-            p.mesh is not m or not alive[p.nodes].all() for p in self.piles
+            p.mesh is not m or (enabled and not alive[p.nodes].all())
+            for p, enabled in zip(self.piles, flags)
         ):
             raise ValueError("Pile history and active mesh must match.")
         contact = self.contacts
@@ -395,8 +418,9 @@ class Solid(Procedures):
         start = u.copy()
         alpha = np.repeat(self.biot, self.q)[:, None] * I
         f0 = self.internal(s - p[:, None] * alpha) + self.barK @ u.ravel()
-        for member, old in zip(self.piles, pile_state):
-            f0 += member.evaluate(u, old)[0]
+        for member, old, enabled, ref in zip(self.piles, pile_state, flags, refs):
+            if enabled:
+                f0 += member.evaluate(u - ref, old)[0]
         if contact is not None:
             f0 += contact.evaluate(u, slip)[0]
         if _extra is not None:
@@ -449,8 +473,13 @@ class Solid(Procedures):
 
                 trial_piles = []
                 addK = Kc if contact is not None else None
-                for member, old in zip(self.piles, pile_state):
-                    fp, kp, history = member.evaluate(u + du, old)
+                for member, old, enabled, ref in zip(
+                    self.piles, pile_state, flags, refs
+                ):
+                    if not enabled:
+                        trial_piles.append(None)
+                        continue
+                    fp, kp, history = member.evaluate(u + du - ref, old)
                     r += fp
                     addK = kp if addK is None else addK + kp
                     trial_piles.append(history)
@@ -536,6 +565,8 @@ class Solid(Procedures):
             None if law is None else law.history.copy(),
             interface,
             pile_state,
+            tuple(flags),
+            refs,
         )
 
     def reduce_strength(self, previous, load, fixed, factors, **options):
@@ -631,13 +662,16 @@ class Solid(Procedures):
         tol=1e-8,
     ):
         """Taylor-Hood u-p, backward Euler. Zero initial increments, excess pressure, prescribed drains.
+        Set k=None for a direct undrained step (zero Darcy operator, no drains).
+        Use initial=last_step for consecutive quasi-static phases on this solid,
+        including opening drains after undrained loading. Each phase starts at t=0.
         storage in inverse stress. Supply absolute loads including the initial load.
         Optional xyz ground acceleration(t) uses average-acceleration Newmark.
         prescribed(time) sets absolute displacement on constrained DOFs.
         reuse_lu uses a previous tangent as a GMRES preconditioner.
         cyclic is a contraction law at Gauss points. Its volumetric
         contraction enters fluid continuity as a source. Pressure is solved, not
-        clipped to the material law's scalar estimate. Initial pressure must be zero.
+        clipped to the material law's scalar estimate. Static Solid.solve states must have zero initial pressure.
         viscosity is an optional stiffness-proportional retardation time.
         control=(weights, target(t)) adjusts the multiplier of a constant load
         pattern so weights.ravel() @ displacement.ravel() equals target(t).
@@ -723,7 +757,12 @@ class Solid(Procedures):
             )
         uids = np.flatnonzero(~fixed.ravel())
         pids = np.flatnonzero(~drained)
-        H = self.hydraulic(k)[0] / gamma_w
+        if k is None:
+            if drained.any() or boundary_pressure is not None:
+                raise ValueError("Direct undrained loading requires a closed boundary")
+            H = csr_matrix((n, n))
+        else:
+            H = self.hydraulic(k)[0] / gamma_w
         S = assemble(
             mass_shape(1)[None] * (store * m.volume)[:, None, None],
             m.corners,
@@ -767,7 +806,22 @@ class Solid(Procedures):
         plastic = np.zeros(len(sigma))
         if not 0 <= viscosity < np.inf or (cyclic is not None and acceleration is None):
             raise ValueError("Check retardation time and dynamic excitation")
-        if initial is not None:
+        if isinstance(initial, dict):
+            if initial.get("_restart") is not self or acceleration is not None:
+                raise ValueError("Require a static continuation on the same solid")
+            for key, dst in (
+                ("pressure", p),
+                ("effective", sigma),
+                ("plastic", plastic),
+                ("displacement", u.reshape(-1, 3)),
+            ):
+                a = np.asarray(initial[key], float)
+                if dst.shape != a.shape or not np.isfinite(a).all():
+                    raise ValueError("Inconsistent coupled restart data")
+                dst[:] = a
+            if np.any(u[fixed.ravel()]) and prescribed is None:
+                raise ValueError("Restate nonzero prescribed displacements")
+        elif initial is not None:
             if (
                 not initial.active.all()
                 or np.any(initial.pressure)
@@ -801,6 +855,15 @@ class Solid(Procedures):
         accel = np.zeros_like(u)
         origin = u.copy()
         history = None
+        mobility = cyclic is not None and hasattr(cyclic, "response")
+        if mobility and (
+            self.law is not None
+            or np.any(sigma[:, cyclic.component])
+            or not np.allclose(store, cyclic.storage, atol=0)
+        ):
+            raise ValueError(
+                "Cyclic mobility requires elastic matrix, matched storage and zero initial shear"
+            )
         if cyclic is not None:
             # Integrate contraction against linear pressure test functions.
             row = np.broadcast_to(m.corners[:, None, :], (self.n, self.q, 4))
@@ -811,6 +874,19 @@ class Solid(Procedures):
             W = csr_matrix(
                 (weights.ravel(), (row.ravel(), cols.ravel())), shape=(n, len(sigma))
             )
+
+            if mobility:
+                kshear = cyclic.component
+                shape = m.B[:, kshear, :]
+                shear_map = csr_matrix(
+                    (
+                        shape.ravel(),
+                        np.repeat(m.dofs, self.q, axis=0).ravel(),
+                        np.arange(len(shape) + 1) * shape.shape[1],
+                    ),
+                    shape=(len(shape), m.ndof),
+                )
+                free_shear = shear_map @ P
 
             def generated(candidate):
                 shear = self.strain((candidate - origin).reshape(-1, 3))[
@@ -885,6 +961,16 @@ class Solid(Procedures):
                     mult = np.zeros(len(trial))
                     if self.law is not None:
                         trial, tangent, mult = constitutive(trial, self.D, self.law)
+                    if mobility:
+                        g = shear_map @ (un - origin)
+                        old_p = (p[m.corners] @ m.L.T).ravel()
+                        tau, kt, source, ds, candidate_history = cyclic.response(
+                            g, old_p, self.D[:, kshear, kshear], history
+                        )
+                        trial[:, kshear] = tau
+                        tangent = self.D.copy()
+                        tangent[:, kshear, kshear] = kt
+                        injection = W @ source
                     reaction = (
                         self.internal(trial)
                         + self.barK @ un
@@ -894,7 +980,9 @@ class Solid(Procedures):
                         - offset
                     )
                     balance = Q.T @ (un - u) + S @ (pn - p) + dt * (H @ pn - rate)
-                    if cyclic is not None:
+                    if mobility:
+                        balance -= injection
+                    elif cyclic is not None:
                         # Freeze discontinuous reversal events at the first coupled predictor.
                         # Re-evaluating the sign during Newton iteration can switch the event on/off.
                         if it == 0:
@@ -920,6 +1008,7 @@ class Solid(Procedures):
                         )
                     if (
                         self.law is not None
+                        or mobility
                         or last is None
                         or not np.isclose(last, dt, rtol=1e-12, atol=0)
                     ):
@@ -929,14 +1018,21 @@ class Solid(Procedures):
                             Ku = (
                                 P.T
                                 @ (
-                                    (K if self.law is None else self.stiffness(tangent))
+                                    (
+                                        K
+                                        if self.law is None and not mobility
+                                        else self.stiffness(tangent)
+                                    )
                                     + extra
                                 )
                                 @ P
                             )
+                        continuity = C.T
+                        if mobility:
+                            continuity = continuity - W[pids] @ diags(ds) @ free_shear
                         try:
                             solve = linear_solver(
-                                bmat([[Ku, -C], [C.T, M + dt * D]], format="csc")
+                                bmat([[Ku, -C], [continuity, M + dt * D]], format="csc")
                             )
                         except ArithmeticError:
                             if self.law is None or not max_cuts:
@@ -1022,7 +1118,9 @@ class Solid(Procedures):
                 next_accel = 4 * (un - pred) / dt**2
                 velocity = velocity + dt * (accel + next_accel) / 2
                 accel = next_accel
-            if cyclic is not None:
+            if mobility:
+                history = candidate_history
+            elif cyclic is not None:
                 accepted_shear = self.strain((un - origin).reshape(-1, 3))[
                     :, cyclic.component
                 ]
@@ -1038,6 +1136,9 @@ class Solid(Procedures):
                 "reaction": reaction.reshape(-1, 3),
                 "balance": balance,
                 "drained_volume": -balance[drained].sum(),
+                "fluid_residual": np.linalg.norm(balance[pids]),
+                "mechanical_residual": np.linalg.norm(mech) / max(1, np.linalg.norm(f)),
+                "_restart": None if dynamic else self,
                 "load_factor": multiplier,
                 "cut_depth": depth,
                 "velocity": velocity.reshape(-1, 3).copy(),

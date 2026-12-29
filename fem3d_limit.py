@@ -25,14 +25,18 @@ def solve_cones(
     reserve=False,
     tension=None,
     rock=None,
+    rock_mask=None,
     elastic=None,
     tangents=(),
     interaction=None,
+    interface_margin=None,
 ):
     """Maximize live load with effective stresses in equilibrium. B maps free motion
     to engineering strains. Components xx,zz,xz[,hoop] or xx,yy,zz,xy,yz,zx.
     Optional ubiquitous planes are (unit normal, cohesion, friction angle).
     """
+    if interface_margin is not None and (not reserve or interaction is None):
+        raise ValueError("Interface margin requires strength reserve and member forces")
     n = len(weight)
     d = B.shape[0] // n
     if d not in (3, 4, 6) or B.shape != (d * n, len(live)) or not np.linalg.norm(live):
@@ -43,7 +47,11 @@ def solve_cones(
         elastic = np.broadcast_to(np.asarray(elastic, bool), (n,))
         if elastic.all():
             raise ValueError("At least one yielding point is required")
-    if rock is not None and (d not in (3, 6) or not np.isfinite(rock).all()):
+    if rock_mask is not None and (d != 6 or rock is None):
+        raise ValueError("Rock zoning requires a 3D rock law")
+    if rock is not None and (
+        d not in (3, 6) or len(rock) != 5 or not all(np.isfinite(a).all() for a in rock)
+    ):
         raise ValueError("Rock cone requires finite section or solid parameters")
     c, phi, p, _ = np.broadcast_arrays(c, phi, pressure, np.zeros(n))
     if (
@@ -101,7 +109,22 @@ def solve_cones(
     if interaction is not None:
         selector = sp.eye(count, nv, k=n * h, format="csr")
         matrices[0] = matrices[0] + G @ selector
-        matrices.append(C @ selector)
+        Y = C @ selector
+        if interface_margin is not None:
+            # A traction margin on the soil yield surface must also relax
+            # joint inequalities when a whole block can slide as a unit.
+            scale = np.asarray(interface_margin, float)
+            if (
+                scale.shape != (len(bounds),)
+                or not np.isfinite(scale).all()
+                or np.any(scale <= 0)
+            ):
+                raise ValueError("Require positive tributary weights")
+            Y = Y + sp.csr_matrix(
+                (scale, (np.arange(len(scale)), np.full(len(scale), nv - 1))),
+                shape=Y.shape,
+            )
+        matrices.append(Y)
         rhs.append(np.asarray(bounds))
         cones.append(cl.NonnegativeConeT(len(bounds)))
 
@@ -167,22 +190,50 @@ def solve_cones(
             else 0
         )
         if double:
-            ucs, mb, hb_s, exponent, F = rock
-            if min(ucs, mb, hb_s, F) <= 0 or not 0 < exponent < 1:
-                raise ValueError("Check 3D Hoek-Brown parameters.")
-            # r <= principal stresses <= upper. The power cone bounds their spread.
-            upper = X[d + 1]
-            block(
-                [-mb / ucs * upper, 0 * r, F / ucs * (upper - r)],
-                lambda _: cl.PowerConeT(exponent),
+            mask = (
+                np.ones(n, bool)
+                if rock_mask is None
+                else np.broadcast_to(np.asarray(rock_mask, bool), (n,))
             )
-            rhs[-1] = np.tile([hb_s, 1.0, 0.0], n)
+            ucs, mb, hb_s, exponent, F = [np.broadcast_to(q, (n,))[mask] for q in rock]
+            if np.any(np.minimum.reduce([ucs, mb, hb_s, F]) <= 0) or np.any(
+                (exponent <= 0) | (exponent >= 1)
+            ):
+                raise ValueError("Check 3D Hoek-Brown parameters.")
+            # Independent upper principal stress bound at every point.
+            # Rock zones use power cones. Elsewhere use the linear MC envelope.
+            upper = X[d + 1]
+            count_hb = int(mask.sum())
+            if count_hb:
+                triplet = sp.vstack(
+                    [
+                        -sp.diags(mb / ucs) @ upper[mask],
+                        0 * r[mask],
+                        sp.diags(F / ucs) @ (upper - r)[mask],
+                    ],
+                    format="csr",
+                )
+                matrices.append(
+                    -triplet[np.arange(count_hb * 3).reshape(3, -1).T.ravel()]
+                )
+                rhs.append(
+                    np.column_stack(
+                        [hb_s, np.ones(count_hb), np.zeros(count_hb)]
+                    ).ravel()
+                )
+                cones.extend(cl.PowerConeT(a) for a in exponent)
+            if not mask.all():
+                matrices.append((plus @ upper - minus @ r)[~mask])
+                rhs.append(k[~mask])
+                cones.append(cl.NonnegativeConeT(n - count_hb))
         for sign in (1, -1):
             a = r if sign == 1 else sp.diags((1 - s) / (1 + s)) @ r
             if sign < 0 and double:
                 # Shift the upper admissible bound for a signed margin.
                 # At zero margin this is the unmodified rock cone.
-                a = upper - 2 * slack
+                a = upper
+                if reserve:
+                    a = upper - sp.diags(np.where(mask, 2.0, 2 / (1 + s))) @ slack
             elif sign < 0 and reserve:
                 a = a - sp.diags(2 / (1 + s)) @ slack
             block(
@@ -288,9 +339,14 @@ def limit3d(
     tension=None,
     margin=False,
     rock=None,
+    rock_mask=None,
     cables=(),
 ):
-    """Full tetrahedral limit analysis with joint sets."""
+    """Full tetrahedral limit analysis with joint sets.
+
+    rock=(ucs,mb,s,a,F) accepts scalars or cell arrays. An optional Boolean
+    rock_mask selects rock cells. Other cells retain the specified MC strength.
+    """
     free = np.flatnonzero(~np.asarray(fixed, bool).ravel())
     nq = len(mesh.L)
     ids = np.repeat(mesh.dofs, 6 * nq, axis=0)
@@ -347,7 +403,10 @@ def limit3d(
         tension=expand(tension) / S if tension is not None else None,
         reserve=margin,
         interaction=interaction,
-        rock=None if rock is None else (rock[0] / S, *rock[1:]),
+        rock=None
+        if rock is None
+        else (expand(rock[0]) / S, *(expand(x) for x in rock[1:])),
+        rock_mask=None if rock_mask is None else expand(rock_mask),
     )
     if margin:
         result["reserve"] = result.pop("multiplier") * S
@@ -740,6 +799,7 @@ def strength_reduction(
     tension=None,
     margin=False,
     rock=None,
+    rock_mask=None,
     cables=(),
 ):
     """Reduce matrix and plane strengths together. Scale pore and applied forces
@@ -777,6 +837,7 @@ def strength_reduction(
             planes=joints,
             cables=cables,
             rock=None if rock is None else (*rock, F),
+            rock_mask=rock_mask,
             frames=frames,
             margin=margin,
             tension=None if tension is None else np.asarray(tension) / F,

@@ -340,3 +340,62 @@ class ByrnePressure:
             np.where(turn, prev, peak),
             volume,
         )
+
+
+class CyclicPressureCurve:
+    """Empirical strain-controlled ru backbone for symmetric cyclic shear.
+
+    ru/(1-ru) = A (gamma/0.001)^b N^m under uniform cycles. For variable
+    amplitudes, integrate absolute variation of the signed transformed strain
+    to get equivalent cycles. No independent treatment of mean strain or fabric.
+    Storage times sigma0 times ru is a volume source, not a pressure constraint.
+    """
+
+    def __init__(self, A, b, m, sigma0, storage, component=5):
+        if (
+            component not in (3, 4, 5)
+            or min(A, b, m, sigma0, storage) <= 0
+            or not np.isfinite([A, b, m, sigma0, storage]).all()
+        ):
+            raise ValueError("Use positive parameters, effective stress and storage")
+        self.A, self.b, self.m, self.sigma, self.storage, self.component = (
+            A,
+            b,
+            m,
+            sigma0,
+            storage,
+            component,
+        )
+
+    @classmethod
+    def fit(cls, amplitudes, cycles, ratios, **kwargs):
+        """Fit in log odds, with amplitudes supplied as fractions."""
+        g, n, r = np.asarray([amplitudes, cycles, ratios], float)
+        if (
+            g.ndim != 1
+            or np.any(g <= 0)
+            or np.any(n <= 0)
+            or np.any((r <= 0) | (r >= 1))
+            or not np.isfinite([g, n, r]).all()
+        ):
+            raise ValueError("Check cyclic observations")
+        X = np.column_stack([np.ones_like(g), np.log(g / 0.001), np.log(n)])
+        params, _, rank, _ = np.linalg.lstsq(X, np.log(r / (1 - r)), rcond=None)
+        if rank < 3:
+            raise ValueError("Vary both cycle count and amplitude")
+        return cls(np.exp(params[0]), *params[1:], **kwargs)
+
+    def advance(self, gamma, state=None):
+        g = np.asarray(gamma, float)
+        if not np.isfinite(g).all():
+            raise ValueError("Nonfinite strain")
+        old, damage = (0.0, 0.0) if state is None else state[:2]
+
+        def transform(x):
+            return np.sign(x) * (abs(x) / 0.001) ** (self.b / self.m)
+
+        damage = damage + abs(transform(g) - transform(old)) / 4
+        excess = self.sigma * (1 - 1 / (1 + self.A * damage**self.m))
+        if not np.isfinite(damage).all():
+            raise ArithmeticError("Cyclic increment overflow")
+        return excess, (g.copy(), damage, self.storage * excess)

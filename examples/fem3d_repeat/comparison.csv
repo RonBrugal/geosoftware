@@ -1,0 +1,474 @@
+case,measurement,unit,geo_freeware,reference,difference_pct,status,scope,absolute_error,crosses_unity,series
+RS3 Consolidation 1,analytical Tv=0.0001,m,0.0002900090748972871,0.0002794084924659208,3.7939370911065815,selected outputs,Settlement samples,1.0600582431366306e-05,,repeat
+RS3 Consolidation 1,analytical Tv=0.0005,m,0.0008902973163363205,0.0008886129629214677,0.18954859822381848,selected outputs,Settlement samples,1.6843534148527819e-06,,repeat
+RS3 Consolidation 1,analytical Tv=0.001,m,0.0012929800282568595,0.0012916415723656235,0.1036244047785388,selected outputs,Settlement samples,1.338455891236037e-06,,repeat
+RS3 Consolidation 1,analytical Tv=0.005,m,0.0029400622189439413,0.002948703602661599,-0.29305704750581496,selected outputs,Settlement samples,8.641383717657679e-06,,repeat
+RS3 Consolidation 1,analytical Tv=0.01,m,0.0041729485203759985,0.0041806272852623035,-0.18367494546510924,selected outputs,Settlement samples,7.678764886305013e-06,,repeat
+RS3 Consolidation 1,analytical Tv=0.05,m,0.009331563635422898,0.009366947700254395,-0.3777544827173129,selected outputs,Settlement samples,3.5384064831497225e-05,,repeat
+RS3 Consolidation 1,analytical Tv=0.1,m,0.01321870540891012,0.013250126962342254,-0.2371415271826137,selected outputs,Settlement samples,3.142155343213368e-05,,repeat
+RS3 Consolidation 1,analytical Tv=0.5,m,0.02816296430065694,0.0283742162060644,-0.7445206728294022,selected outputs,Settlement samples,0.00021125190540745992,,repeat
+RS3 Consolidation 1,analytical Tv=1,m,0.034431688405343316,0.03458933018425961,-0.45575262104390174,selected outputs,Settlement samples,0.0001576417789162926,,repeat
+RS3 Consolidation 1,plotted Tv=1,m,0.034431688405343316,0.0341,0.9726932708015192,selected outputs,Settlement samples,0.00033168840534331806,,repeat
+RS3 Consolidation 2,center pressure Tv=0.0001,kPa,0.5030915394331905,0.5028043049859869,0.057126489243480565,selected outputs,Mandel pressure series,0.00028723444720357705,,repeat
+RS3 Consolidation 2,center pressure Tv=0.0005,kPa,0.5064292597559205,0.5063048717960306,0.0245677983402862,selected outputs,Mandel pressure series,0.00012438795988989337,,repeat
+RS3 Consolidation 2,center pressure Tv=0.001,kPa,0.509042926226166,0.508953030223192,0.017662927153515598,selected outputs,Mandel pressure series,8.989600297393263e-05,,repeat
+RS3 Consolidation 2,center pressure Tv=0.005,kPa,0.5204635477586133,0.5203712591358085,0.017735149892408316,selected outputs,Mandel pressure series,9.228862280474814e-05,,repeat
+RS3 Consolidation 2,center pressure Tv=0.01,kPa,0.529285260311662,0.529146503277412,0.026222800942764884,selected outputs,Mandel pressure series,0.0001387570342500366,,repeat
+RS3 Consolidation 2,center pressure Tv=0.05,kPa,0.4968093048465329,0.49677140541622494,0.007629148919352436,selected outputs,Mandel pressure series,3.789943030796383e-05,,repeat
+RS3 Consolidation 2,center pressure Tv=0.1,kPa,0.38231262159583274,0.38218634810176494,0.03303977096381628,selected outputs,Mandel pressure series,0.00012627349406779675,,repeat
+RS3 Consolidation 2,center pressure Tv=0.5,kPa,0.04146488191667937,0.04097760226869863,1.1891365551003985,selected outputs,Mandel pressure series,0.00048727964798074563,,repeat
+RS3 Consolidation 2,center pressure Tv=1,kPa,0.0025876791597974702,0.0025112386386296546,3.043936963694062,selected outputs,Mandel pressure series,7.64405211678156e-05,,repeat
+RS3 Dynamics 1,vertical period,s,0.2554203390259713,0.256,-0.22643006797997203,selected outputs,Period only,0.0005796609740287284,,repeat
+RS3 Dynamics 2,first bending mode,Hz,24.836471330280492,24.836470664490257,2.680695837914841e-06,reduced,"Equivalent beam, first mode only",6.657902353879308e-07,,repeat
+RS3 Dynamics 3,first bending mode,Hz,3.1626063612998876,3.162592614726594,0.00043466152514992217,reduced,"Equivalent beam, first mode only",1.3746573293449416e-05,,repeat
+RS3 Dynamics 4,first bending mode,Hz,3.162606350911152,3.162592614726594,0.00043433303719984164,reduced,"Equivalent beam, first mode only",1.3736184557799902e-05,,repeat
+RS3 Dynamics 5,peak magnitude 1 s alpha=0.0,m,0.0817578236352745,0.08175856887572572,-0.0009115135715544566,selected outputs,Harmonic peak and RMS vs analytical oscillator,7.452404512109378e-07,,repeat
+RS3 Dynamics 5,RMS 1 s alpha=0.0,m,0.043763554139429915,0.04376385309899983,-0.0006831198551829865,selected outputs,Harmonic peak and RMS vs analytical oscillator,2.989595699123826e-07,,repeat
+RS3 Dynamics 5,peak magnitude 1 s alpha=5.657,m,0.06693065836261651,0.0669312051481156,-0.0008169365811903102,selected outputs,Harmonic peak and RMS vs analytical oscillator,5.467854990864884e-07,,repeat
+RS3 Dynamics 5,RMS 1 s alpha=5.657,m,0.02441864718001698,0.0244188862739269,-0.000979135195759922,selected outputs,Harmonic peak and RMS vs analytical oscillator,2.3909390992060686e-07,,repeat
+RS3 Dynamics 6,mid-height half-step arrival fixed,s,0.1575,0.16,-1.5625000000000013,selected outputs,Half-step arrival only,0.0025000000000000022,,repeat
+RS3 Dynamics 6,mid-height half-step arrival viscous,s,0.1575,0.16,-1.5625000000000013,selected outputs,Half-step arrival only,0.0025000000000000022,,repeat
+RS3 Dynamics 7,peak absolute vertical displacement time,s,0.71,0.62,14.516129032258059,timing proxy,Displacement peak vs first arrival,0.08999999999999997,,repeat
+RS3 Groundwater 1,maximum head,m,4.247057805117369,4.46,-4.774488674498451,reduced,Dupuit approximation,0.2129421948826309,,repeat
+RS3 Groundwater 1,location,m,4.0,4.25,-5.882352941176471,reduced,Dupuit approximation,0.25,,repeat
+RS3 Groundwater 2,head x=-1,m,0.6935215837104891,0.7,-0.9254880413586924,selected outputs,Cylinder flow samples,0.006478416289510847,,repeat
+RS3 Groundwater 2,head x=1,m,0.30652130928522625,0.3,2.1737697617420877,selected outputs,Cylinder flow samples,0.006521309285226262,,repeat
+RS3 Groundwater 3,plotted head x=0m,m,4.474432923885141,4.49,-0.346705481399982,selected outputs,Graph samples,0.01556707611485919,,repeat
+RS3 Groundwater 3,plotted head x=8m,m,3.8359745169278625,3.86,-0.622421841247082,selected outputs,Graph samples,0.024025483072137366,,repeat
+RS3 Groundwater 3,plotted head x=16m,m,1.9539052148813176,1.87,4.486909886701472,selected outputs,Graph samples,0.08390521488131752,,repeat
+RS3 Groundwater 3,plotted head x=24m,m,0.5006274883697786,0.45,11.250552971061898,selected outputs,Graph samples,0.05062748836977854,,repeat
+RS3 Groundwater 3,plotted head x=32m,m,0.14323892618531892,0.14,2.3135187037992155,selected outputs,Graph samples,0.003238926185318902,,repeat
+RS3 Groundwater 3,plotted head x=40m,m,0.07503945241563714,0.08,-6.200684480453574,selected outputs,Graph samples,0.004960547584362859,,repeat
+RS3 Groundwater 14,analytical v=0.000864 z=0.5,m,-0.4371461053748561,-0.4371452765262696,-0.00018960483642268552,selected outputs,Steady Gardner column,8.288485864871298e-07,,repeat
+RS3 Groundwater 14,analytical v=0.000864 z=1,m,-0.841436788184509,-0.8414349212595709,-0.00022187395494507645,selected outputs,Steady Gardner column,1.8669249380875996e-06,,repeat
+RS3 Groundwater 14,analytical v=-0.000864 z=0.5,m,-0.5670705910702335,-0.567071996552622,0.0002478490204095197,selected outputs,Steady Gardner column,1.4054823884723788e-06,,repeat
+RS3 Groundwater 14,analytical v=-0.000864 z=1,m,-1.1885300061447488,-1.1885346374836052,0.00038966797519891143,selected outputs,Steady Gardner column,4.631338856420086e-06,,repeat
+RS3 Groundwater 15,steady head r=0.15,m,4.894166337123539,4.887007214682809,0.14649297875437656,selected outputs,Confined steady well,0.007159122440730137,,repeat
+RS3 Groundwater 15,steady head r=1.0,m,8.666378507079953,8.661207505095433,0.059703014637136814,selected outputs,Confined steady well,0.0051710019845199184,,repeat
+RS3 Groundwater 15,steady head r=10.0,m,13.244212373807231,13.242054998091856,0.016291849835139156,selected outputs,Confined steady well,0.0021573757153756645,,repeat
+RS3 Groundwater 16,well head,m,12.03881399569228,12.036198409249828,0.021731001380322305,reduced,Dupuit approximation,0.002615586442452411,,repeat
+RS3 Groundwater 17,case 1 t=100,ratio,0.9987461866288493,0.9990719249358494,-0.0326040897426907,reduced,Pressure diffusion only,0.00032573830700011186,,repeat
+RS3 Groundwater 17,case 1 t=500,ratio,0.765461115827676,0.7651023083575831,0.046896665475119115,reduced,Pressure diffusion only,0.00035880747009287006,,repeat
+RS3 Groundwater 17,case 1 t=1000,ratio,0.4659781558052966,0.46522172242349674,0.16259631598012103,reduced,Pressure diffusion only,0.0007564333817998703,,repeat
+RS3 Groundwater 17,case 1 t=2000,ratio,0.17059957498050582,0.1700207388307392,0.3404503202064449,reduced,Pressure diffusion only,0.000578836149766615,,repeat
+RS3 Groundwater 17,case 2 t=100,ratio,0.9999999997132875,0.9999999999949316,-2.8164415244589876e-08,reduced,Pressure diffusion only,2.8164415244447127e-10,,repeat
+RS3 Groundwater 17,case 2 t=500,ratio,0.9963804686923234,0.9965171974943482,-0.013720666574400013,reduced,Pressure diffusion only,0.0001367288020247548,,repeat
+RS3 Groundwater 17,case 2 t=1000,ratio,0.9462527040324715,0.9463475619027613,-0.01002357633795856,reduced,Pressure diffusion only,9.485787028973292e-05,,repeat
+RS3 Groundwater 17,case 2 t=2000,ratio,0.7653561732359553,0.7651023083575831,0.033180513978210736,reduced,Pressure diffusion only,0.00025386487837220084,,repeat
+RS3 Groundwater 18,case 1 t=0.1,ratio,0.9485365103336846,0.9493053626844702,-0.0809910468230611,reduced,Pressure diffusion only,0.0007688523507856093,,repeat
+RS3 Groundwater 18,case 1 t=0.25,ratio,0.6858486893588677,0.6854457668903521,0.05878254531259528,reduced,Pressure diffusion only,0.00040292246851558744,,repeat
+RS3 Groundwater 18,case 1 t=0.5,ratio,0.3713434669487976,0.3707774297995239,0.15266224526659433,reduced,Pressure diffusion only,0.0005660371492737237,,repeat
+RS3 Groundwater 18,case 1 t=1.0,ratio,0.10831386315234637,0.10797704444410902,0.3119354766296555,reduced,Pressure diffusion only,0.0003368187082373464,,repeat
+RS3 Groundwater 18,case 2 t=0.1,ratio,0.9906360046807745,0.9907781850673876,-0.014350375165294568,reduced,Pressure diffusion only,0.00014218038661306664,,repeat
+RS3 Groundwater 18,case 2 t=0.25,ratio,0.9400093794428817,0.9400033598227988,0.0006403828262887217,reduced,Pressure diffusion only,6.019620082842181e-06,,repeat
+RS3 Groundwater 18,case 2 t=0.5,ratio,0.8558927390855712,0.8558671945863794,0.0029846335218085478,reduced,Pressure diffusion only,2.5544499191787473e-05,,repeat
+RS3 Groundwater 18,case 2 t=1.0,ratio,0.7095067657150909,0.7094596169925729,0.0066457232221126305,reduced,Pressure diffusion only,4.714872251798674e-05,,repeat
+RS3 Groundwater 18,case 3 t=0.1,ratio,0.9064821198870239,0.9078740132495835,-0.15331349308893383,reduced,Pressure diffusion only,0.0013918933625596264,,repeat
+RS3 Groundwater 18,case 3 t=0.25,ratio,0.45703711633036803,0.4557026347396654,0.2928404378142376,reduced,Pressure diffusion only,0.001334481590702652,,repeat
+RS3 Groundwater 18,case 3 t=0.5,ratio,0.10167794468132126,0.10067353563650501,0.9976892521613586,reduced,Pressure diffusion only,0.0010044090448162457,,repeat
+RS3 Groundwater 18,case 3 t=1.0,ratio,0.004260961043622138,0.004170422846788219,2.1709596403070925,reduced,Pressure diffusion only,9.053819683391834e-05,,repeat
+RS3 Joint 1,T4 top movement,mm,1.5996969696969667,1.6,-0.01893939393958488,selected outputs,Column displacement,0.0003030303030333581,,repeat
+RS3 Joint 1,T10 top movement,mm,1.5996969696968697,1.6,-0.018939393945649474,selected outputs,Column displacement,0.0003030303031303916,,repeat
+RS3 Joint 2,T4 top movement,mm,24.49682323795788,24.5,-0.012966375682122116,selected outputs,Gravity displacement,0.0031767620421199183,,repeat
+RS3 Joint 2,T10 top movement,mm,24.495454545452628,24.5,-0.018552875703560935,selected outputs,Gravity displacement,0.0045454545473724295,,repeat
+RS3 Joint 3,T4 opening,mm,0.9374881606364833,0.9375,-0.001262865441778634,selected outputs,Bonded pressure displacement,1.1839363516674695e-05,,repeat
+RS3 Joint 3,T10 opening,mm,0.9374881606364821,0.9375,-0.0012628654419089003,selected outputs,Bonded pressure displacement,1.183936351789594e-05,,repeat
+RS3 Stress 1,Boussinesq 2m r=0.1,m per MN,0.00013692372623224706,0.00014483099821362475,-5.459654410248915,selected outputs,Finite domain vs half-space,7.90727198137769e-06,,repeat
+RS3 Stress 1,Boussinesq 2m r=0.2,m per MN,6.494689238980956e-05,7.241549910681237e-05,-10.313547250412054,selected outputs,Finite domain vs half-space,7.4686067170028135e-06,,repeat
+RS3 Stress 1,Boussinesq 2m r=0.3,m per MN,4.091558695728746e-05,4.827699940454159e-05,-15.248280833629476,selected outputs,Finite domain vs half-space,7.361412447254131e-06,,repeat
+RS3 Stress 1,Boussinesq 20m r=0.1,m per MN,0.00014271196559992533,0.00014483099821362475,-1.4631070971242353,selected outputs,Finite domain vs half-space,2.119032613699418e-06,,repeat
+RS3 Stress 1,Boussinesq 20m r=0.2,m per MN,7.075161333032351e-05,7.241549910681237e-05,-2.297692893112067,selected outputs,Finite domain vs half-space,1.6638857764888603e-06,,repeat
+RS3 Stress 1,Boussinesq 20m r=0.3,m per MN,4.682601308438728e-05,4.827699940454159e-05,-3.0055437124325692,selected outputs,Finite domain vs half-space,1.4509863201543087e-06,,repeat
+RS3 Stress 2,radial closure r=1,m,0.0035691723543722345,0.0036,-0.8563234896601507,selected outputs,Radial closure,3.0827645627765424e-05,,repeat
+RS3 Stress 2,radial closure r=2,m,0.0017691591534423404,0.0018,-1.7133803643144196,selected outputs,Radial closure,3.0840846557659554e-05,,repeat
+RS3 Stress 3,outermost yielded point dilation 0,m,1.7147300190085553,1.7349981445794187,-1.1681929248274003,selected outputs,Yield radius only,0.020268125570863438,,repeat
+RS3 Stress 3,outermost yielded point dilation 30,m,1.7147300190085553,1.7349981445794187,-1.1681929248274003,selected outputs,Yield radius only,0.020268125570863438,,repeat
+RS3 Stress 15,fixed soil shaft,kN,271.4342981394822,282.0,-3.7467027874176515,reduced,Fixed soil axial load transfer,10.565701860517777,,repeat
+RS3 Stress 15,fixed soil shaft + toe,kN,493.4342981394338,502.0,-1.7063151116665751,reduced,Fixed soil axial load transfer,8.565701860566207,,repeat
+RS3 Stress 16,analytical thin plate n=8,m,219.67801705565975,221.80445527497983,-0.9586995070427456,selected outputs,"Analytical plate only, manual load conflict",2.126438219320079,,repeat
+RS3 Stress 16,analytical thin plate n=16,m,221.27802263078013,221.80445527497983,-0.2373408791753357,selected outputs,"Analytical plate only, manual load conflict",0.5264326441997014,,repeat
+RS3 Stress 16,analytical thin plate n=32,m,221.67314881629883,221.80445527497983,-0.05919919801349793,selected outputs,"Analytical plate only, manual load conflict",0.13130645868099577,,repeat
+PLAXIS Dam,crest spectrum peak 1,Hz,2.9,2.9,0.0,selected outputs,"Crest spectrum, two dominant peaks only",0.0,,repeat
+PLAXIS Dam,crest spectrum peak 2,Hz,6.4,6.4,0.0,selected outputs,"Crest spectrum, two dominant peaks only",0.0,,repeat
+PLAXIS Ground response,fundamental,Hz,1.5000562651788518,1.5,0.003751011923454802,reduced,"First mode only, no accelerogram",5.626517885182203e-05,,repeat
+PLAXIS Lamb,peak absolute vertical displacement time,s,0.5650000000000001,0.6115731468245069,-7.615302775527387,timing proxy,Displacement peak vs estimated Rayleigh timing,0.04657314682450686,,repeat
+PLAXIS Beam,first frequency,Hz,1.5715975907621105,1.57,0.10175737338282881,reduced,"Equivalent unit strip, first mode and displacement",0.0015975907621104124,,repeat
+PLAXIS Beam,first period,s,0.636295197878913,0.637,-0.11064397505290952,reduced,"Equivalent unit strip, first mode and displacement",0.0007048021210870337,,repeat
+PLAXIS Beam,midspan,m,0.13014322916621726,0.1302,-0.04360279092377022,reduced,"Equivalent unit strip, first mode and displacement",5.677083378274883e-05,,repeat
+PLAXIS Biot,active fluid stress,kPa,35720.0,35720.0,0.0,reduced,"Equivalent borehole increments, modified boundary",0.0,,repeat
+PLAXIS Biot,normalized closure r=0.1,ratio,0.49808318993944106,0.5,-0.38336201211178755,reduced,"Equivalent borehole increments, modified boundary",0.0019168100605589378,,repeat
+PLAXIS Biot,normalized closure r=0.5,ratio,0.09862695182746874,0.1,-1.3730481725312687,reduced,"Equivalent borehole increments, modified boundary",0.0013730481725312688,,repeat
+PLAXIS TheisThiem,steady head r=10.0,m,13.53591900183532,13.534,0.01417911803841117,selected outputs,Steady only,0.0019190018353185678,,repeat
+PLAXIS TheisThiem,steady head r=100.0,m,14.267959042446066,14.267,0.006722103077494565,selected outputs,Steady only,0.0009590424460661495,,repeat
+PLAXIS Earth dam,upstream discharge,m3/s,0.0005634404652495354,0.000546,3.194224404676808,selected outputs,Assumed coarse soil curve and toe outlet,1.7440465249535372e-05,,repeat
+PLAXIS Wells,top outflow,m3/day,1.0000000000000115,1.0,1.1546319456101628e-12,selected outputs,Total discharge only,1.1546319456101628e-14,,repeat
+PLAXIS compression,1 ux,mm,-0.9374999999999991,-0.9375,9.473903143468003e-14,selected outputs,Constrained displacements,8.881784197001252e-16,,repeat
+PLAXIS compression,1 uz,mm,0.3124999999999995,0.3125,-1.5987211554602254e-13,selected outputs,Constrained displacements,4.996003610813204e-16,,repeat
+PLAXIS compression,2 ux,mm,0.3124999999999995,0.3125,-1.5987211554602254e-13,selected outputs,Constrained displacements,4.996003610813204e-16,,repeat
+PLAXIS compression,2 uz,mm,-0.9374999999999991,-0.9375,9.473903143468003e-14,selected outputs,Constrained displacements,8.881784197001252e-16,,repeat
+PLAXIS compression,3 ux,mm,-0.6249999999999996,-0.625,7.105427357601002e-14,selected outputs,Constrained displacements,4.440892098500626e-16,,repeat
+PLAXIS compression,3 uz,mm,-0.6249999999999993,-0.625,1.0658141036401503e-13,selected outputs,Constrained displacements,6.661338147750939e-16,,repeat
+PLAXIS shear,magnitude,strain,0.002499999999999995,0.0025,-2.0816681711721685e-13,selected outputs,Shear magnitude,5.204170427930421e-18,,repeat
+PLAXIS Bishop,vertical z=0,kPa,-43.263544827400274,-43.264,0.00105208163768682,selected outputs,Effective stresses,0.00045517259972882584,,repeat
+PLAXIS Bishop,vertical z=2,kPa,-3.263544827401006,-3.264000000000003,0.013945238939858039,selected outputs,Effective stresses,0.0004551725989969668,,repeat
+PLAXIS Bishop,horizontal z=0,kPa,-10.815886206850069,-10.816,0.00105208163768682,selected outputs,Effective stresses,0.00011379314993220646,,repeat
+PLAXIS Bishop,horizontal z=2,kPa,-0.8158862068502515,-0.8160000000000007,0.013945238939858039,selected outputs,Effective stresses,0.0001137931497492417,,repeat
+PLAXIS Undrained,case 1 local volumetric strain,strain,-0.00019801980198019822,-0.000198,-0.01000100010011854,reduced,"Equivalent constrained tangent, local strain",1.980198019823471e-08,,repeat
+PLAXIS Undrained,case 2 local volumetric strain,strain,-0.009457159069415534,-0.009569,1.1687838915713826,reduced,"Equivalent constrained tangent, local strain",0.00011184093058446559,,repeat
+PLAXIS Undrained,case 3 local volumetric strain,strain,-0.0075884049172863744,-0.007799,2.7002831480141802,reduced,"Equivalent constrained tangent, local strain",0.00021059508271362593,,repeat
+PLAXIS MC,failure (displacement control),kPa,6.464101615137754,6.4641,2.498627425638985e-05,selected outputs,Displacement controlled failure,1.6151377542072964e-06,,repeat
+PLAXIS HS,triaxial compression,kPa,-372.85919747234686,-372.85,-0.002466802292300146,selected outputs,Failure stresses only,0.009197472346841096,,repeat
+PLAXIS HS,triaxial extension,kPa,-26.057871310931223,-26.06,0.008168415459616917,selected outputs,Failure stresses only,0.0021286890687761684,,repeat
+PLAXIS Anchor,loose uniform,kN,200.00000000000364,200.0,1.8189894035458565e-12,reduced,Prescribed shaft limits in fixed ground,3.637978807091713e-12,,repeat
+PLAXIS Anchor,loose linear,kN,200.0,200.0,0.0,reduced,Prescribed shaft limits in fixed ground,0.0,,repeat
+PLAXIS Anchor,dense uniform,kN,752.0000000000146,752.0,1.9350951101551664e-12,reduced,Prescribed shaft limits in fixed ground,1.4551915228366852e-11,,repeat
+PLAXIS Anchor,dense linear,kN,752.0,752.0,0.0,reduced,Prescribed shaft limits in fixed ground,0.0,,repeat
+PLAXIS Plates,case 1 deflection,mm,25.600000000026377,25.6,1.0302869668521453e-10,reduced,Reduced unit strips,2.637534635141492e-11,,repeat
+PLAXIS Plates,case 1 support shear,kN/m,50.00000000005298,51.49,-2.8937657796601743,reduced,Reduced unit strips,1.489999999947024,,repeat
+PLAXIS Plates,case 1 moment,kNm/m,25.00000000002649,25.0,1.0595613275654614e-10,reduced,Reduced unit strips,2.6489033189136535e-11,,repeat
+PLAXIS Plates,case 2 deflection,mm,31.85000000003598,31.85,1.1296179411369756e-10,reduced,Reduced unit strips,3.597833142521267e-11,,repeat
+PLAXIS Plates,case 2 support shear,kN/m,100.00000000007685,101.34,-1.3222814287775322,reduced,Reduced unit strips,1.339999999923151,,repeat
+PLAXIS Plates,case 2 moment,kNm/m,25.000000000038426,25.02,-0.0799360510054893,reduced,Reduced unit strips,0.019999999961573423,,repeat
+RS3 Stress 6,"first peak envelope crossing, elastic field",m,1.1494564585276448,1.1607126725897952,-0.969767482337846,reduced,"Elastic stress intersection only, no residual rock annulus",0.011256214062150383,,repeat
+RS3 Stress 7,OCR=1.0 q=129.03 axial,strain,0.015159957974438636,0.0151,0.39707267840155663,selected outputs,Cam Clay normally consolidated strains vs analytical table. OCR 2 and 5 partial,5.9957974438635056e-05,,repeat
+RS3 Stress 7,OCR=1.0 q=129.03 volume,strain,0.016317740570179252,0.01628,0.23182168414774215,selected outputs,Cam Clay normally consolidated strains vs analytical table. OCR 2 and 5 partial,3.774057017925242e-05,,repeat
+RS3 Stress 7,OCR=1.0 q=258.06 axial,strain,0.05393447287182091,0.05379,0.2685868596782185,selected outputs,Cam Clay normally consolidated strains vs analytical table. OCR 2 and 5 partial,0.00014447287182091373,,repeat
+RS3 Stress 7,OCR=1.0 q=258.06 volume,strain,0.03518942525792679,0.03513,0.1691581495211669,selected outputs,Cam Clay normally consolidated strains vs analytical table. OCR 2 and 5 partial,5.9425257926785935e-05,,repeat
+RS3 Stress 7,OCR=1.0 q=387.1 axial,strain,0.20167422123971404,0.20007,0.8018299793642442,selected outputs,Cam Clay normally consolidated strains vs analytical table. OCR 2 and 5 partial,0.0016042212397140432,,repeat
+RS3 Stress 7,OCR=1.0 q=387.1 volume,strain,0.05144539531245704,0.05139,0.10779395302011902,selected outputs,Cam Clay normally consolidated strains vs analytical table. OCR 2 and 5 partial,5.539531245703916e-05,,repeat
+RS3 Stress 8,p=0 inclination=0,kPa,384.1964252665272,384.19642539423324,-3.3239772154927566e-08,selected outputs,Analytical uniaxial strength with one plane set,1.277060164284194e-07,,repeat
+RS3 Stress 8,p=0 inclination=30,kPa,384.19642527264784,384.19642539423324,-3.1646676873117745e-08,selected outputs,Analytical uniaxial strength with one plane set,1.2158540130258189e-07,,repeat
+RS3 Stress 8,p=0 inclination=45,kPa,189.28203212884605,189.2820323027551,-9.187827059203049e-08,selected outputs,Analytical uniaxial strength with one plane set,1.739090578212199e-07,,repeat
+RS3 Stress 8,p=0 inclination=60,kPa,138.56406456093708,138.56406460551017,-3.216785311947595e-08,selected outputs,Analytical uniaxial strength with one plane set,4.4573084778676275e-08,,repeat
+RS3 Stress 8,p=0 inclination=75,kPa,189.2820316213115,189.2820323027551,-3.600149549415067e-07,selected outputs,Analytical uniaxial strength with one plane set,6.814436233071319e-07,,repeat
+RS3 Stress 8,p=0 inclination=90,kPa,384.19642520331877,384.19642539423324,-4.969189312999579e-08,selected outputs,Analytical uniaxial strength with one plane set,1.9091447711616638e-07,,repeat
+RS3 Stress 11,dense q=300 stage 1,strain,0.0012120751688696303,0.0012167979203848683,-0.3881294860977611,selected outputs,Hyperbolic first loading vs theory,4.7227515152380335e-06,,repeat
+RS3 Stress 11,loose q=300 stage 1,strain,0.009031024363310158,0.009088032097650967,-0.627283593722598,selected outputs,Hyperbolic first loading vs theory,5.700773434080819e-05,,repeat
+RS3 Stress 13,shaft at 0.0025 m,MPa,42.886255160396985,40.582254355800494,5.677360317138656,reduced,Fixed ground bolt vs Farmer shear decay,2.304000804596491,,repeat
+RS3 Stress 13,shaft at 0.0225 m,MPa,26.200260155687847,25.49230904112647,2.777116476264449,reduced,Fixed ground bolt vs Farmer shear decay,0.707951114561375,,repeat
+RS3 Stress 13,shaft at 0.0525 m,MPa,12.51085012384107,12.691667449140688,-1.424693217216783,reduced,Fixed ground bolt vs Farmer shear decay,0.1808173252996177,,repeat
+RS3 Stress 13,shaft at 0.1025 m,MPa,3.6496861346082135,3.969183703481324,-8.049452802924767,reduced,Fixed ground bolt vs Farmer shear decay,0.31949756887311054,,repeat
+RS3 Joint 4,p=35 inclination=35,MPa,415.1897503307108,415.18975078757876,-1.1003835008061898e-07,selected outputs,Analytical plane failure under confinement,4.568679514704854e-07,,repeat
+RS3 Joint 4,p=35 inclination=40,MPa,239.0500643722623,239.0500643646294,3.193015606671076e-09,selected outputs,Analytical plane failure under confinement,7.63290586291987e-09,,repeat
+RS3 Joint 4,p=35 inclination=45,MPa,183.31316400260215,183.31316400719018,-2.50283786932065e-09,selected outputs,Analytical plane failure under confinement,4.588031288221828e-09,,repeat
+RS3 Joint 4,p=35 inclination=50,MPa,158.46440029740134,158.46440030139178,-2.518191100429202e-09,selected outputs,Analytical plane failure under confinement,3.990436425738153e-09,,repeat
+RS3 Joint 4,p=35 inclination=55,MPa,146.97507755025228,146.97507755391126,-2.48952578304893e-09,selected outputs,Analytical plane failure under confinement,3.6589824503607815e-09,,repeat
+RS3 Joint 4,p=35 inclination=60,MPa,143.57277148067422,143.57277148455887,-2.705701633443762e-09,selected outputs,Analytical plane failure under confinement,3.884650823238189e-09,,repeat
+RS3 Joint 4,p=70 inclination=35,MPa,563.5732229535952,563.5732233470151,-6.980812421068405e-08,selected outputs,Analytical plane failure under confinement,3.934198957722401e-07,,repeat
+RS3 Joint 4,p=70 inclination=40,MPa,334.90363768883805,334.9036376808779,2.3768404125777618e-09,selected outputs,Analytical plane failure under confinement,7.960125003592111e-09,,repeat
+RS3 Joint 4,p=70 inclination=45,MPa,262.54439727898625,262.5443972968221,-6.793469373726126e-09,selected outputs,Analytical plane failure under confinement,1.7835873222793452e-08,,repeat
+RS3 Joint 4,p=70 inclination=50,MPa,230.28502055211305,230.28502056966832,-7.62327729444133e-09,selected outputs,Analytical plane failure under confinement,1.7555265685587074e-08,,repeat
+RS3 Joint 4,p=70 inclination=55,MPa,215.36925270293355,215.36925271742925,-6.7306251492325555e-09,selected outputs,Analytical plane failure under confinement,1.4495697087113513e-08,,repeat
+RS3 Joint 4,p=70 inclination=60,MPa,210.95228152037646,210.95228153400137,-6.4587652973019525e-09,selected outputs,Analytical plane failure under confinement,1.3624912753584795e-08,,repeat
+RS3 Joint 5,residual at 35 kPa,kPa,10.096239608025794,10.096239608025794,0.0,diagnostic,Residual law recovery only,0.0,,repeat
+RS3 Joint 5,residual at 345 kPa,kPa,45.72210356797437,45.722103567974365,1.5540464683645778e-14,diagnostic,Residual law recovery only,7.105427357601002e-15,,repeat
+RS3 Joint 6,residual at 3000 kPa,kPa,804.8475772933689,804.8475772933681,9.887684159124196e-14,diagnostic,Residual law recovery only,7.958078640513122e-13,,repeat
+RS3 Joint 6,residual at 9000 kPa,kPa,2412.542731880105,2412.5427318801044,1.8849297252947625e-14,diagnostic,Residual law recovery only,4.547473508864641e-13,,repeat
+RS3 Consolidation 4,drained associated proxy,kPa,1.0174084751259436,1.02,-0.2540710660839657,reduced,Associated and Tresca capacity proxies,0.00259152487405645,,repeat
+RS3 Consolidation 4,undrained Tresca proxy,kPa,1.2005662265260157,1.2,0.047185543834649124,reduced,Associated and Tresca capacity proxies,0.0005662265260157895,,repeat
+RS3 Stress 4,collapse pressure,kPa,516.8138115515089,514,0.547434153990065,reduced,Associated strip or axisymmetric limit analysis,2.813811551508934,,repeat
+RS3 Stress 5,collapse pressure,kPa,2040.5662225342226,2010,1.5207075887672916,reduced,Associated strip or axisymmetric limit analysis,30.56622253422256,,repeat
+PLAXIS Circular,collapse pressure,kPa,229.89228530048533,232.74,-1.2235604964830638,reduced,Associated strip or axisymmetric limit analysis,2.8477146995146825,,repeat
+RS3 Groundwater 10,inflow,m3/s,6.071556963389515e-05,6.0708e-05,0.01246892319817734,selected outputs,Seepage face on corner mesh,7.5696338951495e-09,,repeat
+RS3 Groundwater 10,exit elevation,m,4.75,5,-5.0,selected outputs,Seepage face on corner mesh,0.25,,repeat
+RS3 Groundwater 23,initial 0 ft at 1.0 h x=5 ft,ft,0.0015008135272921632,0.00013992539173717376,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0013608881355549895,,repeat
+RS3 Groundwater 23,initial 0 ft at 1.0 h x=10 ft,ft,6.763292173104186e-09,2.679321921679929e-16,,reduced,"Ferris head series, assumed English units. See absolute errors",6.763291905171994e-09,,repeat
+RS3 Groundwater 23,initial 0 ft at 1.0 h x=20 ft,ft,3.576532283269481e-21,2.5132353289423823e-62,,reduced,"Ferris head series, assumed English units. See absolute errors",3.576532283269481e-21,,repeat
+RS3 Groundwater 23,initial 0 ft at 12.0 h x=5 ft,ft,1.1296674911876186,1.1326638157992037,,reduced,"Ferris head series, assumed English units. See absolute errors",0.002996324611585166,,repeat
+RS3 Groundwater 23,initial 0 ft at 12.0 h x=10 ft,ft,0.08090923814963577,0.07788525606806632,,reduced,"Ferris head series, assumed English units. See absolute errors",0.003023982081569454,,repeat
+RS3 Groundwater 23,initial 0 ft at 12.0 h x=20 ft,ft,1.3393002204826301e-05,6.578926868993436e-06,,reduced,"Ferris head series, assumed English units. See absolute errors",6.814075335832865e-06,,repeat
+RS3 Groundwater 23,initial 0 ft at 24.0 h x=5 ft,ft,1.9594078070608791,1.9623915734381088,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0029837663772296352,,repeat
+RS3 Groundwater 23,initial 0 ft at 24.0 h x=10 ft,ft,0.4369594198039188,0.4360861251823982,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0008732946215205817,,repeat
+RS3 Groundwater 23,initial 0 ft at 24.0 h x=20 ft,ft,0.0034318149446555023,0.0031250048924661763,,reduced,"Ferris head series, assumed English units. See absolute errors",0.000306810052189326,,repeat
+RS3 Groundwater 23,initial 0 ft at 48.0 h x=5 ft,ft,2.7254204449671287,2.7269936490322366,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0015732040651079693,,repeat
+RS3 Groundwater 23,initial 0 ft at 48.0 h x=10 ft,ft,1.1319019219523971,1.1326638157992037,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0007618938468065828,,repeat
+RS3 Groundwater 23,initial 0 ft at 48.0 h x=20 ft,ft,0.0786494200994607,0.07788525606806632,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0007641640313943848,,repeat
+RS3 Groundwater 23,initial 0 ft at 72.0 h x=5 ft,ft,3.1065846270319226,3.107553450281015,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0009688232490923099,,repeat
+RS3 Groundwater 23,initial 0 ft at 72.0 h x=10 ft,ft,1.6163263565671762,1.6171817552264693,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0008553986592931828,,repeat
+RS3 Groundwater 23,initial 0 ft at 72.0 h x=20 ft,ft,0.24193557237634916,0.24143053838340828,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0005050339929408842,,repeat
+RS3 Groundwater 23,initial 0 ft at 120.0 h x=5 ft,ft,3.5102297590368776,3.5107253218090073,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0004955627721296985,,repeat
+RS3 Groundwater 23,initial 0 ft at 120.0 h x=10 ft,ft,2.2211652297628426,2.2217956356192663,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0006304058564237103,,repeat
+RS3 Groundwater 23,initial 0 ft at 120.0 h x=20 ft,ft,0.630472783519775,0.6304477697629522,,reduced,"Ferris head series, assumed English units. See absolute errors",2.5013756822733768e-05,,repeat
+RS3 Groundwater 23,initial 0 ft at 240.0 h x=5 ft,ft,3.934011853328917,3.9341998317837623,,reduced,"Ferris head series, assumed English units. See absolute errors",0.00018797845484552766,,repeat
+RS3 Groundwater 23,initial 0 ft at 240.0 h x=10 ft,ft,2.942811455029279,2.943114538363472,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0003030833341930439,,repeat
+RS3 Groundwater 23,initial 0 ft at 240.0 h x=20 ft,ft,1.3967896646209312,1.3970062025456724,,reduced,"Ferris head series, assumed English units. See absolute errors",0.00021653792474118916,,repeat
+RS3 Groundwater 23,initial 0 ft at 600.0 h x=5 ft,ft,4.320965799019264,4.321015375121897,,reduced,"Ferris head series, assumed English units. See absolute errors",4.95761026328978e-05,,repeat
+RS3 Groundwater 23,initial 0 ft at 600.0 h x=10 ft,ft,3.661465272359238,3.6615564359693242,,reduced,"Ferris head series, assumed English units. See absolute errors",9.116361008620899e-05,,repeat
+RS3 Groundwater 23,initial 0 ft at 600.0 h x=20 ft,ft,2.469415591208276,2.469543518700312,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0001279274920360507,,repeat
+RS3 Groundwater 23,initial 5 ft at 1.0 h x=5 ft,ft,5.001500813527292,5.000139925391737,,reduced,"Ferris head series, assumed English units. See absolute errors",0.001360888135554461,,repeat
+RS3 Groundwater 23,initial 5 ft at 1.0 h x=10 ft,ft,5.000000006763292,5.0,,reduced,"Ferris head series, assumed English units. See absolute errors",6.763292148548317e-09,,repeat
+RS3 Groundwater 23,initial 5 ft at 1.0 h x=20 ft,ft,5.0,5.0,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0,,repeat
+RS3 Groundwater 23,initial 5 ft at 12.0 h x=5 ft,ft,6.129667491187618,6.132663815799203,,reduced,"Ferris head series, assumed English units. See absolute errors",0.002996324611585166,,repeat
+RS3 Groundwater 23,initial 5 ft at 12.0 h x=10 ft,ft,5.080909238149637,5.0778852560680665,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0030239820815705087,,repeat
+RS3 Groundwater 23,initial 5 ft at 12.0 h x=20 ft,ft,5.000013393002205,5.000006578926869,,reduced,"Ferris head series, assumed English units. See absolute errors",6.814075335981329e-06,,repeat
+RS3 Groundwater 23,initial 5 ft at 24.0 h x=5 ft,ft,6.9594078070608765,6.962391573438109,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0029837663772322998,,repeat
+RS3 Groundwater 23,initial 5 ft at 24.0 h x=10 ft,ft,5.4369594198039195,5.436086125182398,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0008732946215213033,,repeat
+RS3 Groundwater 23,initial 5 ft at 24.0 h x=20 ft,ft,5.003431814944655,5.003125004892466,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0003068100521890216,,repeat
+RS3 Groundwater 23,initial 5 ft at 48.0 h x=5 ft,ft,7.725420444967121,7.726993649032236,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0015732040651155188,,repeat
+RS3 Groundwater 23,initial 5 ft at 48.0 h x=10 ft,ft,6.131901921952393,6.132663815799203,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0007618938468105796,,repeat
+RS3 Groundwater 23,initial 5 ft at 48.0 h x=20 ft,ft,5.07864942009946,5.0778852560680665,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0007641640313931219,,repeat
+RS3 Groundwater 23,initial 5 ft at 72.0 h x=5 ft,ft,8.10658462703191,8.107553450281015,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0009688232491047444,,repeat
+RS3 Groundwater 23,initial 5 ft at 72.0 h x=10 ft,ft,6.616326356567166,6.617181755226469,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0008553986593033969,,repeat
+RS3 Groundwater 23,initial 5 ft at 72.0 h x=20 ft,ft,5.241935572376349,5.241430538383408,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0005050339929404402,,repeat
+RS3 Groundwater 23,initial 5 ft at 120.0 h x=5 ft,ft,8.510229759036863,8.510725321809007,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0004955627721443534,,repeat
+RS3 Groundwater 23,initial 5 ft at 120.0 h x=10 ft,ft,7.221165229762825,7.221795635619266,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0006304058564410298,,repeat
+RS3 Groundwater 23,initial 5 ft at 120.0 h x=20 ft,ft,5.630472783519767,5.630447769762952,,reduced,"Ferris head series, assumed English units. See absolute errors",2.501375681518425e-05,,repeat
+RS3 Groundwater 23,initial 5 ft at 240.0 h x=5 ft,ft,8.934011853328897,8.934199831783761,,reduced,"Ferris head series, assumed English units. See absolute errors",0.0001879784548641794,,repeat
+RS3 Groundwater 23,initial 5 ft at 240.0 h x=10 ft,ft,7.942811455029245,7.9431145383634725,,reduced,"Ferris head series, assumed English units. See absolute errors",0.00030308333422723877,,repeat
+RS3 Groundwater 23,initial 5 ft at 240.0 h x=20 ft,ft,6.3967896646209015,6.397006202545672,,reduced,"Ferris head series, assumed English units. See absolute errors",0.00021653792477049905,,repeat
+RS3 Groundwater 23,initial 5 ft at 600.0 h x=5 ft,ft,9.320965799019225,9.321015375121897,,reduced,"Ferris head series, assumed English units. See absolute errors",4.957610267197765e-05,,repeat
+RS3 Groundwater 23,initial 5 ft at 600.0 h x=10 ft,ft,8.66146527235917,8.661556435969324,,reduced,"Ferris head series, assumed English units. See absolute errors",9.116361015415464e-05,,repeat
+RS3 Groundwater 23,initial 5 ft at 600.0 h x=20 ft,ft,7.4694155912081746,7.469543518700312,,reduced,"Ferris head series, assumed English units. See absolute errors",0.00012792749213730303,,repeat
+RS3 Dynamics 9,absolute peak at 20.5 m,m,1.0363121145666893e-07,1.0359468025306343e-07,0.03526359028886499,reduced,Radial blast vs Blake solution,3.6531203605500013e-11,,repeat
+RS3 Dynamics 9,absolute peak at 34.2 m,m,5.3329347811329266e-08,5.332679779217946e-08,0.004781871883145002,reduced,Radial blast vs Blake solution,2.5500191498058193e-12,,repeat
+RS3 Dynamics 9,absolute peak at 48.7 m,m,3.5033778681136565e-08,3.505190206426612e-08,-0.051704421335901314,reduced,Radial blast vs Blake solution,1.8123383129555644e-11,,repeat
+RS3 2D-Swept 15,3D FS,FS,0.87841796875,0.74,18.70513091216216,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.13841796875,False,repeat
+RS3 2D-Swept 16,3D FS,FS,1.56572265625,0.64,144.6441650390625,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.9257226562499999,True,repeat
+RS3 2D-Swept 17,3D FS,FS,1.4624023437499998,0.56,161.1432756696428,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.9024023437499997,True,repeat
+RS3 2D-Swept 18,3D FS,FS,1.07607421875,1.71,-37.07168311403508,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.6339257812499999,False,repeat
+RS3 2D-Extruded 1,"section FS, shared or simplified geometry",FS,1.04013671875,1.06,-1.8738944575471832,section only,ACADS,0.019863281250000142,False,repeat
+RS3 2D-Extruded 2,"section FS, shared or simplified geometry",FS,1.04013671875,1.06,-1.8738944575471832,section only,ACADS,0.019863281250000142,False,repeat
+RS3 2D-Extruded 3,"section FS, shared or simplified geometry",FS,1.40849609375,1.44,-2.1877712673611107,section only,ACADS layers,0.03150390624999999,False,repeat
+RS3 2D-Extruded 4,"section FS, shared or simplified geometry",FS,1.40849609375,1.35,4.333043981481471,section only,ACADS layers,0.05849609374999987,False,repeat
+RS3 2D-Extruded 5,"section FS, shared or simplified geometry",FS,1.00419921875,1.01,-0.5743347772277281,section only,ACADS layers,0.005800781250000053,False,repeat
+RS3 2D-Extruded 6,"section FS, shared or simplified geometry",FS,1.00419921875,1.01,-0.5743347772277281,section only,ACADS layers,0.005800781250000053,False,repeat
+RS3 2D-Extruded 7,"section FS, shared or simplified geometry",FS,1.29169921875,1.4,-7.735770089285705,section only,base at seam,0.10830078124999987,False,repeat
+RS3 2D-Extruded 8,"section FS, shared or simplified geometry",FS,1.2647460937500001,1.53,-17.33685661764705,section only,Arai,0.2652539062499999,False,repeat
+RS3 2D-Extruded 9,"section FS, shared or simplified geometry",FS,1.2647460937500001,1.53,-17.33685661764705,section only,Arai,0.2652539062499999,False,repeat
+RS3 2D-Extruded 10,"section FS, shared or simplified geometry",FS,0.44716796875,0.44,1.6290838068181763,section only,Arai layered,0.007167968749999976,False,repeat
+RS3 2D-Extruded 11,"section FS, shared or simplified geometry",FS,0.44716796875,0.44,1.6290838068181763,section only,Arai layered,0.007167968749999976,False,repeat
+RS3 2D-Extruded 12,"section FS, shared or simplified geometry",FS,2.6573242187500004,2.71,-1.9437557656826425,section only,reservoir,0.05267578124999961,False,repeat
+RS3 2D-Extruded 13,"section FS, shared or simplified geometry",FS,1.99248046875,1.96,1.6571667729591832,section only,reservoir,0.03248046874999999,False,repeat
+RS3 2D-Extruded 14,"section FS, shared or simplified geometry",FS,2.04638671875,2.39,-14.377124738493729,section only,weak seam variants,0.3436132812500001,False,repeat
+RS3 2D-Extruded 15,"section FS, shared or simplified geometry",FS,1.05361328125,1.33,-20.78095629699248,section only,weak seam variants,0.27638671875,False,repeat
+RS3 2D-Extruded 16,"section FS, shared or simplified geometry",FS,0.9952148437500001,1.27,-21.636626476377945,section only,weak seam variants,0.2747851562499999,True,repeat
+RS3 2D-Extruded 17,"section FS, shared or simplified geometry",FS,1.15693359375,1.04,11.243614783653845,section only,two layers,0.11693359375000001,False,repeat
+RS3 2D-Extruded 18,"section FS, shared or simplified geometry",FS,1.1254882812500002,1.4,-19.607979910714263,section only,toe at base,0.2745117187499997,False,repeat
+RS3 2D-Extruded 19,"section FS, shared or simplified geometry",FS,1.79931640625,2.03,-11.363723830049251,section only,homogeneous,0.2306835937499998,False,repeat
+RS3 2D-Extruded 20,"section FS, shared or simplified geometry",FS,1.15693359375,1.2,-3.588867187499993,section only,seam and approximate piezometric line,0.04306640624999991,False,repeat
+RS3 2D-Extruded 21,"section FS, shared or simplified geometry",FS,1.61513671875,1.68,-3.8609095982142767,section only,strip surcharge,0.06486328124999985,False,repeat
+RS3 2D-Extruded 22,"section FS, shared or simplified geometry",FS,0.96826171875,1.25,-22.5390625,section only,unreinforced baseline only,0.28173828125,True,repeat
+RS3 2D-Extruded 23,"section FS, shared or simplified geometry",FS,1.24677734375,1.261,-1.127887093576515,section only,"Slide3 Spencer only, 0.15 m seam approximation, no imposed slip path",0.014222656249999854,False,repeat
+RS3 2D-Extruded 24,"section FS, shared or simplified geometry",FS,1.2602539062500002,1.242,1.4697186996779572,section only,"Slide3 Spencer only, 0.15 m seam approximation, no imposed slip path",0.01825390625000023,False,repeat
+RS3 2D-Extruded 25,"section FS, shared or simplified geometry",FS,1.31416015625,1.196,9.879611726588637,section only,"Slide3 Spencer only, 0.15 m seam approximation, no imposed slip path",0.11816015625000009,False,repeat
+RS3 2D-Extruded 26,"section FS, shared or simplified geometry",FS,1.4354492187499999,1.131,26.918586980548174,section only,"Slide3 Spencer only, 0.15 m seam approximation, no imposed slip path",0.30444921874999986,False,repeat
+RS3 2D-Extruded 27,"section FS, shared or simplified geometry",FS,1.6420898437500002,1.43,14.831457604895125,section only,submerged,0.21208984375000028,False,repeat
+RS3 2D-Extruded 28,"section FS, shared or simplified geometry",FS,1.6420898437500002,1.43,14.831457604895125,section only,submerged,0.21208984375000028,False,repeat
+RS3 2D-Extruded 29,"section FS, shared or simplified geometry",FS,1.2872070312500001,1.37,-6.043282390510946,section only,sand over clay,0.08279296874999997,False,repeat
+RS3 2D-Extruded 30,"section FS, shared or simplified geometry",FS,1.1299804687500001,1.08,4.627821180555561,section only,ponded,0.04998046875000006,False,repeat
+RS3 2D-Extruded 31,"section FS, shared or simplified geometry",FS,1.1299804687500001,1.08,4.627821180555561,section only,ponded,0.04998046875000006,False,repeat
+RS3 2D-Extruded 32,"section FS, shared or simplified geometry",FS,1.37255859375,1.49,-7.881973573825503,section only,core and shell,0.11744140624999999,False,repeat
+RS3 2D-Extruded 33,"section FS, shared or simplified geometry",FS,1.37255859375,1.49,-7.881973573825503,section only,core and shell,0.11744140624999999,False,repeat
+RS3 2D-Extruded 34,"section FS, shared or simplified geometry",FS,1.0850585937500001,1.18,-8.045881885593204,section only,unconstrained failure surface,0.0949414062499998,False,repeat
+RS3 2D-Extruded 35,"section FS, shared or simplified geometry",FS,1.0850585937500001,1.18,-8.045881885593204,section only,unconstrained failure surface,0.0949414062499998,False,repeat
+RS3 2D-Extruded 36,"section FS, shared or simplified geometry",FS,1.0715820312500002,1.16,-7.622238685344807,section only,unconstrained failure surface,0.08841796874999974,False,repeat
+RS3 2D-Extruded 37,"section FS, shared or simplified geometry",FS,1.0715820312500002,1.16,-7.622238685344807,section only,unconstrained failure surface,0.08841796874999974,False,repeat
+RS3 2D-Swept 1,"section FS, shared or simplified geometry",FS,1.1793945312500003,2.17,-45.65002160138248,section only,"weak seam, straight section only",0.9906054687499997,False,repeat
+RS3 2D-Swept 2,"section FS, shared or simplified geometry",FS,1.1793945312500003,1.48,-20.311180320945926,section only,"weak seam, straight section only",0.3006054687499997,False,repeat
+RS3 2D-Swept 3,"section FS, shared or simplified geometry",FS,1.1793945312500003,1.47,-19.7690795068027,section only,"weak seam, straight section only",0.2906054687499997,False,repeat
+RS3 2D-Swept 4,"section FS, shared or simplified geometry",FS,1.1793945312500003,1.38,-14.53662817028983,section only,"weak seam, straight section only",0.20060546874999963,False,repeat
+RS3 2D-Swept 5,"section FS, shared or simplified geometry",FS,1.1793945312500003,1.27,-7.134288877952736,section only,"weak seam, straight section only",0.09060546874999975,False,repeat
+RS3 2D-Swept 6,"section FS, shared or simplified geometry",FS,1.1793945312500003,1.3,-9.277343749999984,section only,"weak seam, straight section only",0.12060546874999978,False,repeat
+RS3 2D-Swept 12,"section FS, shared or simplified geometry",FS,1.44892578125,1.4,3.4946986607142954,section only,"weak seam, straight section only",0.04892578125000013,False,repeat
+RS3 2D-Swept 13,"section FS, shared or simplified geometry",FS,1.44892578125,1.4,3.4946986607142954,section only,"weak seam, straight section only",0.04892578125000013,False,repeat
+RS3 2D-Swept 7,"section FS, shared or simplified geometry",FS,2.6124023437500004,2.81,-7.03194506227757,section only,straight section only,0.1975976562499997,False,repeat
+RS3 2D-Swept 8,"section FS, shared or simplified geometry",FS,2.6124023437500004,2.91,-10.22672358247422,section only,straight section only,0.2975976562499998,False,repeat
+RS3 2D-Swept 9,"section FS, shared or simplified geometry",FS,2.6124023437500004,2.87,-8.975528092334486,section only,straight section only,0.25759765624999975,False,repeat
+RS3 2D-Swept 10,"section FS, shared or simplified geometry",FS,2.04638671875,1.95,4.942908653846156,section only,"axisymmetric cone, fixed stadium",0.09638671875000004,False,repeat
+RS3 2D-Swept 11,"section FS, shared or simplified geometry",FS,1.32763671875,1.41,-5.841367464539003,section only,straight section without reinforcement,0.08236328124999992,False,repeat
+RS3 2D-Swept 14,"section FS, shared or simplified geometry",FS,1.2872070312500001,1.49,-13.610266359060393,section only,straight section without reinforcement,0.20279296874999986,False,repeat
+RS3 2D-Swept 19,"section FS, shared or simplified geometry",FS,1.49384765625,1.55,-3.6227318548387095,section only,straight section only,0.05615234375,False,repeat
+RS3 2D-Swept 20,"section FS, shared or simplified geometry",FS,1.49384765625,1.86,-19.68560987903226,section only,straight section only,0.36615234375000005,False,repeat
+RS3 2D-Swept 21,"section FS, shared or simplified geometry",FS,0.86494140625,1.11,-22.077350788288292,section only,in-plane seismic component only,0.24505859375000005,True,repeat
+RS3 2D-Swept 22,"section FS, shared or simplified geometry",FS,0.51005859375,0.24,112.52441406249999,section only,straight section only,0.27005859374999996,False,repeat
+RS3 2D-Swept 23,"section FS, shared or simplified geometry",FS,0.51005859375,0.96,-46.868896484375,section only,straight section only,0.44994140625,False,repeat
+RS3 2D-Swept 24,"section FS, shared or simplified geometry",FS,0.52802734375,0.31,70.33140120967744,section only,straight section without nails,0.21802734375000005,False,repeat
+RS3 2D-Swept 25,"section FS, shared or simplified geometry",FS,0.52802734375,0.93,-43.22286626344086,section only,straight section without nails,0.40197265625,False,repeat
+RS3 2D-Swept 26,"section FS, shared or simplified geometry",FS,0.8020507812500002,0.78,2.8270232371795063,section only,straight profile only,0.02205078125000015,False,repeat
+RS3 3D 8,"section FS, shared or simplified geometry",FS,1.8981445312499998,1.16,63.633149245689644,section only,XZ slice only,0.7381445312499999,False,repeat
+RS3 3D 6,"section FS, shared or simplified geometry",FS,0.60888671875,0.51,19.389552696078432,section only,approximate first profile only,0.09888671874999999,False,repeat
+RS3 3D 11,T4 FS,FS,0.7166992187499999,0.47,52.48919547872338,diagnostic,"T4 and T10 end cut, reserve formulation on both quadratic levels",0.2466992187499999,False,repeat
+RS3 3D 11,T10 FS,FS,0.6358398437499999,0.47,35.28507313829786,diagnostic,"T4 and T10 end cut, reserve formulation on both quadratic levels",0.16583984374999994,False,repeat
+RS3 2D-Extruded 38,Wedge force balance,FS,0.2794500695850989,0.288,-2.9687258385073254,diagnostic,"Figure 38 fixed weak plane, Slide3 Bishop only",0.008549930414901097,False,repeat
+RS3 2D-Swept 15,T4 zero tension FS,FS,0.66279296875,0.74,-10.433382601351344,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.07720703124999995,False,repeat
+RS3 2D-Swept 16,T4 zero tension FS,FS,1.1928710937500002,0.64,86.38610839843753,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.5528710937500002,True,repeat
+RS3 2D-Swept 17,T4 zero tension FS,FS,1.2288085937500002,0.56,119.43010602678572,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.6688085937500001,True,repeat
+RS3 2D-Swept 18,T4 zero tension FS,FS,0.79755859375,1.71,-53.35914656432748,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.9124414062499999,True,repeat
+RS3 2D-Swept 16,"T10 no cutoff, coarse FS",FS,1.3433593750000001,0.64,109.89990234375001,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.7033593750000001,True,repeat
+RS3 2D-Swept 17,"T10 no cutoff, coarse FS",FS,0.9300781250000001,0.56,66.08537946428571,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.37007812500000004,False,repeat
+RS3 2D-Swept 16,T10 zero tension FS,FS,0.8941406250000001,0.64,39.709472656250014,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.2541406250000001,False,repeat
+RS3 2D-Swept 17,T10 zero tension FS,FS,0.8402343750000001,0.56,50.04185267857143,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.28023437500000004,False,repeat
+RS3 2D-Extruded 40,Section FS,FS,0.95478515625,1.01,-5.466816212871284,section only,"Digitized section, assumed layer order. Additional elastic extrusion in volumes.csv",0.055214843749999964,True,repeat
+RS3 2D-Extruded 41,Section FS,FS,0.8918945312500002,0.92,-3.0549422554347676,section only,"Digitized section, assumed layer order. Additional elastic extrusion in volumes.csv",0.028105468749999862,False,repeat
+RS3 2D-Extruded 42,Section FS,FS,0.61787109375,0.65,-4.942908653846151,section only,"Digitized section, assumed layer order. Additional elastic extrusion in volumes.csv",0.03212890624999998,False,repeat
+RS3 2D-Extruded 43,Section FS,FS,0.6942382812500001,0.79,-12.121736550632905,section only,"Digitized section, assumed layer order. Additional elastic extrusion in volumes.csv",0.09576171874999995,False,repeat
+RS3 3D 13,T4 FS,FS,1.6533203125,0.97,70.44539304123711,diagnostic,Seven published sections with longitudinal resampling and interpolated pressure,0.6833203125,True,repeat
+RS3 3D 13,T10 FS,FS,0.678515625,0.97,-30.04993556701031,diagnostic,Seven published sections with longitudinal resampling and interpolated pressure,0.291484375,False,repeat
+RS3 3D 3,RS2 section sensitivity,FS,1.8622070312499999,1.55,20.142389112903214,diagnostic,"Approximate figure p. 23, single material. Prismatic gravity only. No original 3D FS.",0.3122070312499998,False,repeat
+RS3 3D 4,RS2 section sensitivity,FS,2.67529296875,2.31,15.813548430735928,diagnostic,"Approximate figure p. 28, single material. Prismatic gravity only. No original 3D FS.",0.36529296874999995,False,repeat
+RS3 3D 5,RS2 section sensitivity,FS,1.48935546875,1.23,21.085810467479668,diagnostic,"Approximate figure p. 33, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.25935546874999993,False,repeat
+RS3 3D 7,RS2 section sensitivity,FS,1.57919921875,0.71,122.42242517605635,diagnostic,"Approximate figure p. 48, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.86919921875,True,repeat
+RS3 3D 9,RS2 section sensitivity,FS,1.6331054687500002,1.3,25.623497596153857,diagnostic,"Approximate figure p. 62, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.33310546875000013,False,repeat
+RS3 3D 10,RS2 section sensitivity,FS,1.4803710937499999,0.98,51.05827487244897,diagnostic,"Approximate figure p. 68, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.5003710937499999,True,repeat
+RS3 3D 12,RS2 section sensitivity,FS,1.9071289062499999,1.41,35.25736923758865,diagnostic,"Approximate figure p. 79, single material. Prismatic gravity only. No original 3D FS.",0.49712890624999995,False,repeat
+RS3 3D 14,RS2 section sensitivity,FS,2.17216796875,2.1,3.4365699404761947,diagnostic,"Approximate figure p. 94, single material. Prismatic gravity only. No original 3D FS.",0.07216796875000009,False,repeat
+RS3 3D 15,RS2 section sensitivity,FS,1.5208007812500002,1.45,4.882812500000015,diagnostic,"Approximate figure p. 94, single material. Prismatic gravity only. No original 3D FS.",0.07080078125000022,False,repeat
+RS3 3D 16,RS2 section sensitivity,FS,1.50283203125,1.41,6.583832003546112,diagnostic,"Approximate figure p. 94, single material. Prismatic gravity only. No original 3D FS.",0.09283203125000017,False,repeat
+RS3 3D 17,RS2 section sensitivity,FS,1.04462890625,0.92,13.546620244565217,diagnostic,"Approximate figure p. 94, single material. Prismatic gravity only. No original 3D FS.",0.12462890625,True,repeat
+RS3 3D 18,RS2 section sensitivity,FS,1.7139648437500001,1.4,22.42606026785716,diagnostic,"Approximate figure p. 118, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.3139648437500002,False,repeat
+RS3 3D 19,RS2 section sensitivity,FS,0.51005859375,0.36,41.68294270833332,diagnostic,"Approximate figure p. 124, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.15005859374999997,False,repeat
+RS3 3D 20,Slide2 GLE section sensitivity,FS,0.188525390625,1.107,-82.96970274390245,diagnostic,"Approximate figure p. 131, one isotropic unit. Prismatic gravity only. No original 3D FS.",0.918474609375,True,repeat
+RS3 3D 21,RS2 section sensitivity,FS,1.51630859375,1.26,20.341951884920636,diagnostic,"Approximate figure p. 135, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.25630859375000004,False,repeat
+RS3 3D 22,Slide2 GLE section sensitivity,FS,3.58271484375,1.095,227.18857020547946,diagnostic,"Approximate figure p. 142, one isotropic unit. Prismatic gravity only. No original 3D FS.",2.48771484375,False,repeat
+RS3 3D 23,RS2 section sensitivity,FS,1.1075195312500001,1.1,0.683593750000004,diagnostic,"Approximate figure p. 147, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.007519531250000044,False,repeat
+RS3 3D 24,RS2 section sensitivity,FS,0.7391601562500001,0.92,-19.656504755434778,diagnostic,"Approximate figure p. 154, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.18083984374999995,False,repeat
+RS3 3D 25,RS2 section sensitivity,FS,0.99970703125,1.26,-20.65817212301587,diagnostic,"Approximate figure p. 160, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.26029296874999996,True,repeat
+RS3 3D 26,RS2 section sensitivity,FS,0.99072265625,0.78,27.015725160256405,diagnostic,"Approximate figure p. 166, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.21072265624999997,False,repeat
+RS3 3D 27,RS2 section sensitivity,FS,1.91611328125,1.74,10.121452945402295,diagnostic,"Approximate figure p. 172, single material. Prismatic gravity only. No original 3D FS.",0.17611328124999992,False,repeat
+RS3 3D 28,RS2 section sensitivity,FS,0.8514648437500001,1.84,-53.72473675271739,diagnostic,"Approximate figure p. 178, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.98853515625,True,repeat
+RS3 3D 29,RS2 section sensitivity,FS,0.8918945312500002,0.73,22.177333047945236,diagnostic,"Approximate figure p. 184, single material. Prismatic gravity only. No original 3D FS.",0.1618945312500002,False,repeat
+RS3 3D 30,RS2 section sensitivity,FS,3.2323242187500005,0.88,267.30957031250006,diagnostic,"Approximate figure p. 190, one rock unit. Prismatic gravity only. No original 3D FS.",2.3523242187500006,True,repeat
+RS3 3D 31,RS2 section sensitivity,FS,4.65185546875,1.55,200.1197076612903,diagnostic,"Approximate figure p. 197, one rock unit. Prismatic gravity only. No original 3D FS.",3.10185546875,False,repeat
+RS3 2D-Extruded 39,RS2 section sensitivity,FS,1.7004882812500002,1.12,51.82931082589286,diagnostic,"Approximate figure p. 194, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.5804882812500001,False,repeat
+RS3 2D-Extruded 44,RS2 section sensitivity,FS,1.1254882812500002,1.05,7.1893601190476355,diagnostic,"Approximate figure p. 231, assumed layer geometry. Prismatic gravity only. No original 3D FS.",0.07548828125000018,False,repeat
+RS3 2D-Extruded 45,Slide2 GLE section sensitivity,FS,1.31416015625,0.734,79.04089322207086,diagnostic,"Approximate figure p. 236, MC subset only. Prismatic gravity only. No original 3D FS.",0.5801601562500001,True,repeat
+RS3 2D-Extruded 46,Slide2 GLE section sensitivity,FS,1.1614257812500002,1.689,-31.235892169923027,diagnostic,"Approximate figure p. 241, MC subset only. Prismatic gravity only. No original 3D FS.",0.5275742187499999,False,repeat
+RS3 3D 13,"T10 catchment, 7 intervals",FS,0.6605468750000001,0.97,-31.90238402061855,diagnostic,Seven published sections with longitudinal resampling and interpolated pressure,0.3094531249999999,False,repeat
+RS3 3D 14,T10 radial sensitivity,FS,3.4457031250000005,2.23,54.51583520179375,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",1.2157031250000006,False,repeat
+RS3 3D 15,T10 radial sensitivity,FS,1.972265625,1.56,26.427283653846143,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.41226562499999986,False,repeat
+RS3 3D 16,T10 radial sensitivity,FS,2.223828125,1.54,44.40442370129868,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.6838281249999998,False,repeat
+RS3 3D 17,T10 radial sensitivity,FS,1.1996093750000003,1.05,14.24851190476193,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.14960937500000027,False,repeat
+RS3 2D-Swept 16,"Adaptive T4 zero tension, level limit",FS,1.0962890625000004,0.64,71.29516601562506,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.45628906250000034,True,repeat
+RS3 2D-Swept 17,"Adaptive T4 zero tension, level limit",FS,0.9794921875000001,0.56,74.90931919642858,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.41949218750000006,False,repeat
+RS3 2D-Swept 16,"Adaptive T10 zero tension, level limit",FS,0.8537109375,0.64,33.39233398437501,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.21371093750000003,False,repeat
+RS3 2D-Swept 17,"Adaptive T10 zero tension, mesh criterion met",FS,0.8267578125,0.56,47.63532366071428,diagnostic,Reconstructed sweep. See mesh and tensile sensitivity in comparison.csv,0.26675781249999997,False,repeat
+RS3 Consolidation 5,"native edge, 0.3 kPa",m,0.0021105065802901773,0.0024892789468435265,-15.21614791438472,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.0003787723665533492,,native mesh curve
+RS3 Consolidation 5,"native edge, 0.6 kPa",m,0.0042272005141433385,0.005042385558990731,-16.166654360531638,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.0008151850448473927,,native mesh curve
+RS3 Consolidation 5,"native edge, 0.9 kPa",m,0.006349608665378414,0.007595492171137936,-16.4029331831023,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.0012458835057595216,,native mesh curve
+RS3 Consolidation 5,"native edge, 1.2 kPa",m,0.00847734716328304,0.01014859878328513,-16.46780659764245,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.00167125162000209,,native mesh curve
+RS3 Consolidation 5,"native edge, 1.5 kPa",m,0.010610098727061921,0.012701705395432333,-16.4671325877435,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.002091606668370412,,native mesh curve
+RS3 Consolidation 5,"native edge, 1.8 kPa",m,0.012747596416240436,0.015254812007579539,-16.435571871310916,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.002507215591339103,,native mesh curve
+RS3 Consolidation 5,"native edge, 2.1 kPa",m,0.014889611900779101,0.017807918619726745,-16.387691235936387,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.0029183067189476435,,native mesh curve
+RS3 Consolidation 5,"native edge, 2.4 kPa",m,0.017035946922672646,0.02036102523187395,-16.330603549354155,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.003325078309201302,,native mesh curve
+RS3 Consolidation 5,"native edge, 2.7 kPa",m,0.01918642702159861,0.022914131844021145,-16.268147743049596,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.0037277048224225347,,native mesh curve
+RS3 Consolidation 5,"native edge, 3.0 kPa",m,0.021375167581719173,0.02626508427246435,-18.617555687310862,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.004889916690745177,,native mesh curve
+RS3 Consolidation 5,"native edge, 3.3 kPa",m,0.023803976375853277,0.03153086666001796,-24.505797342902095,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.007726890284164685,,native mesh curve
+RS3 Consolidation 5,"native edge, 3.6 kPa",m,0.026865665130651195,0.03919018649645957,-31.447978352748507,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.012324521365808375,,native mesh curve
+RS3 Consolidation 5,"native edge, 3.9 kPa",m,0.03167027689585335,0.050439812506233174,-37.21174738320122,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.018769535610379827,,native mesh curve
+RS3 Consolidation 5,"native edge, 4.2 kPa",m,0.03875176595343025,0.06671586715867159,-41.91521806759072,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.027964101205241336,,native mesh curve
+RS3 Consolidation 5,"native edge, 4.35 kPa",m,0.0431763607837383,0.07724743193377878,-44.106412727413755,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.03407107115004048,,native mesh curve
+RS3 Consolidation 5,"native edge, 4.5 kPa",m,0.048237012762038525,0.0902523187394036,-46.553159591036035,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.04201530597736508,,native mesh curve
+RS3 Consolidation 5,"native edge, 4.65 kPa",m,0.054011894559967265,0.10692729629999002,-49.48727179219596,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.05291540174002276,,native mesh curve
+RS3 Consolidation 5,"native edge, 4.8 kPa",m,0.060719504208584095,0.12886805624813003,-52.882424103866946,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.06814855203954592,,native mesh curve
+RS3 Consolidation 5,"native edge, 4.83 kPa",m,0.06219026548829633,0.13453276154383167,-53.77314434444704,native mesh diagnostic,"T10 corners, regenerated midpoints, inferred restraints, rapid load branch only. Graph estimate.",0.07234249605553535,,native mesh curve
+RS3 Consolidation 5,"box edge, 0.3 kPa",m,0.002063218246127437,0.0024892789468435265,-17.115827908975255,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.00042606070071608956,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 0.6 kPa",m,0.004136209092027402,0.005042385558990731,-17.97118558987597,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.000906176466963329,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 0.9 kPa",m,0.00621743287179988,0.007595492171137936,-18.143120528443635,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.0013780592993380561,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 1.2 kPa",m,0.008305904117018368,0.01014859878328513,-18.157133862673756,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.0018426946662667611,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 1.5 kPa",m,0.010400907492890769,0.012701705395432333,-18.114086501872066,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.0023007979025415643,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 1.8 kPa",m,0.0125018922709337,0.015254812007579539,-18.04623836254434,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.0027529197366458393,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 2.1 kPa",m,0.014608418169676791,0.017807918619726745,-17.9667288377301,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.003199500450049953,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 2.4 kPa",m,0.016720123436521,0.02036102523187395,-17.88172134698472,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.0036409017953529486,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 2.7 kPa",m,0.0188367044742006,0.022914131844021145,-17.794378585128214,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.004077427369820544,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 3.0 kPa",m,0.020993590713005248,0.02626508427246435,-20.070347023350703,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.005271493559459103,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 3.3 kPa",m,0.02336781403603098,0.03153086666001796,-25.889084217079144,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.00816305262398698,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 3.6 kPa",m,0.026186174713352953,0.03919018649645957,-33.1818063286874,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.013004011783106617,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 3.9 kPa",m,0.028822751149835277,0.050439812506233174,-42.85714058458591,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.021617061356397897,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 4.2 kPa",m,0.032003007185847754,0.06671586715867159,-52.03089077784988,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.034712859972823834,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 4.35 kPa",m,0.03451387809917509,0.07724743193377878,-55.320355337168365,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.04273355383460369,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 4.5 kPa",m,0.03780017294843752,0.0902523187394036,-58.11722792676107,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.05245214579096608,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 4.65 kPa",m,0.04175210511135857,0.10692729629999002,-60.952809473250966,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.06517519118863145,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 4.8 kPa",m,0.046377551483837064,0.12886805624813003,-64.01160005506792,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.08249050476429295,,reconstructed ramp
+RS3 Consolidation 5,"box edge, 4.83 kPa",m,0.047413152820205216,0.13453276154383167,-64.7571697212521,native mesh diagnostic,"Structured mesh, prescribed stage schedule. Graph estimate.",0.08711960872362645,,reconstructed ramp
+RS3 Stress 10,"1 substeps, 2.5 psi",in,0.010823735213329235,0.0077,40.56798978349656,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.0031237352133292352,,native mesh curve
+RS3 Stress 10,"1 substeps, 5.0 psi",in,0.01386735397242685,0.0185,-25.041329878773784,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.004632646027573149,,native mesh curve
+RS3 Stress 10,"1 substeps, 7.5 psi",in,0.027976828965138454,0.0305,-8.272691917578838,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.0025231710348615453,,native mesh curve
+RS3 Stress 10,"1 substeps, 10.0 psi",in,0.045675679925788124,0.046,-0.7050436395910341,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.0003243200742118757,,native mesh curve
+RS3 Stress 10,"1 substeps, 12.5 psi",in,0.0674680595086409,0.0677,-0.34260043036793536,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.00023194049135909223,,native mesh curve
+RS3 Stress 10,"1 substeps, 15.0 psi",in,0.08989175922297798,0.098,-8.273715078593897,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.008108240777022019,,native mesh curve
+RS3 Stress 10,"1 substeps, 17.5 psi",in,0.1187968555189553,0.1384,-14.164121734858883,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.019603144481044693,,native mesh curve
+RS3 Stress 10,"1 substeps, 20.0 psi",in,0.1434061986971529,0.1878,-23.638871833251912,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.04439380130284709,,native mesh curve
+RS3 Stress 10,"1 substeps, 22.5 psi",in,0.23256667000719738,0.2452,-5.152255298859143,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.012633329992802617,,native mesh curve
+RS3 Stress 10,"1 substeps, 25.0 psi",in,0.3103062883444345,0.308,0.7487949170241968,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.002306288344434526,,native mesh curve
+RS3 Stress 10,"1 substeps, 27.5 psi",in,0.39502784124650625,0.38,3.9546950648700645,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.015027841246506246,,native mesh curve
+RS3 Stress 10,"1 substeps, 30.0 psi",in,0.4828627783037768,0.46,4.970169196473207,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.022862778303776754,,native mesh curve
+RS3 Stress 10,"10 substeps, 2.5 psi",in,0.0057169931724850905,0.009,-36.477853639054544,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.003283006827514909,,native mesh curve
+RS3 Stress 10,"10 substeps, 5.0 psi",in,0.01683729580386821,0.0193,-12.760125368558501,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.002462704196131791,,native mesh curve
+RS3 Stress 10,"10 substeps, 7.5 psi",in,0.032485977292954084,0.0305,6.5114009605051955,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.0019859772929540845,,native mesh curve
+RS3 Stress 10,"10 substeps, 10.0 psi",in,0.05384721790436568,0.046,17.0591693573167,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.007847217904365683,,native mesh curve
+RS3 Stress 10,"10 substeps, 12.5 psi",in,0.09447332467143968,0.0677,39.5470083773112,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.026773324671439683,,native mesh curve
+RS3 Stress 10,"10 substeps, 15.0 psi",in,0.1576429283977882,0.0976,61.51939385019283,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.0600429283977882,,native mesh curve
+RS3 Stress 10,"10 substeps, 17.5 psi",in,0.22978926029253716,0.1367,68.09748375459925,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.09308926029253717,,native mesh curve
+RS3 Stress 10,"10 substeps, 20.0 psi",in,0.30902503860107355,0.1851,66.95031799085552,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.12392503860107357,,native mesh curve
+RS3 Stress 10,"10 substeps, 22.5 psi",in,0.3975817403015073,0.2425,63.95123311402362,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.1550817403015073,,native mesh curve
+RS3 Stress 10,"10 substeps, 25.0 psi",in,0.4891003350364439,0.3077,58.953635045968134,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.18140033503644393,,native mesh curve
+RS3 Stress 10,"10 substeps, 27.5 psi",in,0.5915893588311608,0.3802,55.59951573675982,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.21138935883116083,,native mesh curve
+RS3 Stress 10,"10 substeps, 30.0 psi",in,0.6955755528946487,0.4595,51.376616516789696,native mesh diagnostic,"T4 mesh and stiff footing, estimated initial stresses and modulus floor. Fixed increments only. Graph estimate.",0.23607555289464865,,native mesh curve
+RS3 3D 3,Forward diagonal vs Slide3 GLE,FS,2.0621093750000004,1.773,16.306225324309107,diagnostic,"Approximate figure p. 23, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.28910937500000045,False,prisms
+RS3 3D 3,Reversed diagonal vs Slide3 GLE,FS,2.0621093750000004,1.773,16.306225324309107,diagnostic,"Approximate figure p. 23, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.28910937500000045,False,prisms
+RS3 3D 4,Forward diagonal vs Slide3 GLE,FS,4.613671875,2.493,85.06505716004813,diagnostic,"Approximate figure p. 28, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",2.1206718749999998,False,prisms
+RS3 3D 4,Reversed diagonal vs Slide3 GLE,FS,4.559765625,2.493,82.90275270758123,diagnostic,"Approximate figure p. 28, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",2.066765625,False,prisms
+RS3 3D 5,Forward diagonal vs RS3,FS,1.990234375,1.3,53.09495192307692,diagnostic,"Approximate figure p. 33, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.690234375,False,prisms
+RS3 3D 5,Reversed diagonal vs RS3,FS,1.810546875,1.3,39.27283653846153,diagnostic,"Approximate figure p. 33, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.510546875,False,prisms
+RS3 3D 7,Forward diagonal vs RS3,FS,1.738671875,0.78,122.90665064102564,diagnostic,"Approximate figure p. 48, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.9586718750000001,True,prisms
+RS3 3D 7,Reversed diagonal vs RS3,FS,1.756640625,0.78,125.21033653846153,diagnostic,"Approximate figure p. 48, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.9766406249999999,True,prisms
+RS3 3D 9,Forward diagonal vs RS3,FS,1.954296875,1.39,40.5968974820144,diagnostic,"Approximate figure p. 62, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.5642968750000001,False,prisms
+RS3 3D 9,Reversed diagonal vs RS3,FS,1.954296875,1.39,40.5968974820144,diagnostic,"Approximate figure p. 62, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.5642968750000001,False,prisms
+RS3 3D 10,Forward diagonal vs RS3,FS,1.6128906250000001,1.09,47.971616972477065,diagnostic,"Approximate figure p. 68, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.522890625,False,prisms
+RS3 3D 10,Reversed diagonal vs RS3,FS,1.576953125,1.09,44.67459862385319,diagnostic,"Approximate figure p. 68, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.4869531249999999,False,prisms
+RS3 3D 12,Forward diagonal vs RS3,FS,2.8167968749999996,1.75,60.95982142857141,diagnostic,"Approximate figure p. 79, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",1.0667968749999996,False,prisms
+RS3 3D 12,Reversed diagonal vs RS3,FS,2.9066406250000005,1.75,66.09375000000003,diagnostic,"Approximate figure p. 79, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",1.1566406250000005,False,prisms
+RS3 3D 14,Forward diagonal vs RS3,FS,2.5472656250000005,2.23,14.227158071748905,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.31726562500000055,False,prisms
+RS3 3D 14,Reversed diagonal vs RS3,FS,2.4214843750000004,2.23,8.586743273542616,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.19148437500000037,False,prisms
+RS3 3D 15,Forward diagonal vs RS3,FS,1.541015625,1.56,-1.2169471153846187,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.018984375000000053,False,prisms
+RS3 3D 15,Reversed diagonal vs RS3,FS,1.451171875,1.56,-6.976161858974362,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.10882812500000005,False,prisms
+RS3 3D 16,Forward diagonal vs RS3,FS,1.738671875,1.54,12.900771103896108,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.19867187500000005,False,prisms
+RS3 3D 16,Reversed diagonal vs RS3,FS,1.6667968750000002,1.54,8.233563311688322,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.12679687500000014,False,prisms
+RS3 3D 17,Forward diagonal vs RS3,FS,1.055859375,1.05,0.5580357142857143,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.005859375,False,prisms
+RS3 3D 17,Reversed diagonal vs RS3,FS,0.9839843750000001,1.05,-6.2872023809523725,diagnostic,"Assumed radial relief from the central section, estimated terrain and lateral constraints",0.06601562499999991,True,prisms
+RS3 3D 18,Forward diagonal vs RS3,FS,1.954296875,1.76,11.039595170454547,diagnostic,"Approximate figure p. 118, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.19429687500000004,False,prisms
+RS3 3D 18,Reversed diagonal vs RS3,FS,1.882421875,1.76,6.955788352272721,diagnostic,"Approximate figure p. 118, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.1224218749999999,False,prisms
+RS3 3D 19,Forward diagonal vs RS3,FS,0.552734375,0.98,-43.59853316326531,diagnostic,"Approximate figure p. 124, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.427265625,False,prisms
+RS3 3D 19,Reversed diagonal vs RS3,FS,0.5707031249999999,0.98,-41.76498724489797,diagnostic,"Approximate figure p. 124, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.4092968750000001,False,prisms
+RS3 3D 20,Forward diagonal vs Slide3 GLE,FS,0.2626953125,1.165,-77.45104613733905,diagnostic,"Approximate figure p. 131, one isotropic unit. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.9023046875,True,prisms
+RS3 3D 20,Reversed diagonal vs Slide3 GLE,FS,0.3009765625,1.165,-74.16510193133047,diagnostic,"Approximate figure p. 131, one isotropic unit. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.8640234375,True,prisms
+RS3 3D 21,Forward diagonal vs RS3,FS,1.738671875,1.58,10.042523734177216,diagnostic,"Approximate figure p. 135, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.15867187500000002,False,prisms
+RS3 3D 21,Reversed diagonal vs RS3,FS,1.7027343750000001,1.58,7.7679984177215236,diagnostic,"Approximate figure p. 135, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.12273437500000006,False,prisms
+RS3 3D 22,Forward diagonal vs Slide3 GLE,FS,4.038671875,1.301,210.4282763259032,diagnostic,"Approximate figure p. 142, one isotropic unit. Estimated prismatic T10 domain. Original 3D surface unavailable.",2.737671875,False,prisms
+RS3 3D 22,Reversed diagonal vs Slide3 GLE,FS,3.876953125,1.301,197.99793428132205,diagnostic,"Approximate figure p. 142, one isotropic unit. Estimated prismatic T10 domain. Original 3D surface unavailable.",2.575953125,False,prisms
+RS3 3D 23,Forward diagonal vs RS3,FS,1.145703125,1.12,2.2949218749999942,diagnostic,"Approximate figure p. 147, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.025703124999999938,False,prisms
+RS3 3D 23,Reversed diagonal vs RS3,FS,1.145703125,1.12,2.2949218749999942,diagnostic,"Approximate figure p. 147, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.025703124999999938,False,prisms
+RS3 3D 24,Forward diagonal vs RS3,FS,0.786328125,0.9,-12.63020833333333,diagnostic,"Approximate figure p. 154, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.11367187499999998,False,prisms
+RS3 3D 24,Reversed diagonal vs RS3,FS,0.786328125,0.9,-12.63020833333333,diagnostic,"Approximate figure p. 154, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.11367187499999998,False,prisms
+RS3 3D 25,Forward diagonal vs RS3,FS,1.0738281250000001,1.28,-16.107177734374993,diagnostic,"Approximate figure p. 160, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.2061718749999999,False,prisms
+RS3 3D 25,Reversed diagonal vs RS3,FS,1.109765625,1.28,-13.299560546874995,diagnostic,"Approximate figure p. 160, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.17023437499999994,False,prisms
+RS3 3D 26,Forward diagonal vs RS3,FS,1.2175781250000002,0.95,28.166118421052655,diagnostic,"Approximate figure p. 166, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.2675781250000002,True,prisms
+RS3 3D 26,Reversed diagonal vs RS3,FS,1.2175781250000002,0.95,28.166118421052655,diagnostic,"Approximate figure p. 166, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.2675781250000002,True,prisms
+RS3 3D 27,Forward diagonal vs RS3,FS,2.295703125,1.84,24.766474184782613,diagnostic,"Approximate figure p. 172, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.4557031250000001,False,prisms
+RS3 3D 27,Reversed diagonal vs RS3,FS,2.3675781250000005,1.84,28.67272418478263,diagnostic,"Approximate figure p. 172, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.5275781250000005,False,prisms
+RS3 3D 28,Forward diagonal vs RS3,FS,0.966015625,1.9,-49.15707236842105,diagnostic,"Approximate figure p. 178, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.9339843749999999,True,prisms
+RS3 3D 28,Reversed diagonal vs RS3,FS,0.9839843750000001,1.9,-48.21134868421051,diagnostic,"Approximate figure p. 178, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.9160156249999998,True,prisms
+RS3 3D 29,Forward diagonal vs RS3,FS,1.145703125,0.87,31.690014367816097,diagnostic,"Approximate figure p. 184, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.27570312500000005,True,prisms
+RS3 3D 29,Reversed diagonal vs RS3,FS,1.109765625,0.87,27.559267241379324,diagnostic,"Approximate figure p. 184, single material. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.2397656250000001,True,prisms
+RS3 3D 30,Forward diagonal vs RS3,FS,3.460693359375,1.03,235.9896465412621,diagnostic,"Approximate figure p. 190, one rock unit. Estimated prismatic T10 domain. Original 3D surface unavailable.",2.4306933593749998,False,prisms
+RS3 3D 30,Reversed diagonal vs RS3,FS,3.460693359375,1.03,235.9896465412621,diagnostic,"Approximate figure p. 190, one rock unit. Estimated prismatic T10 domain. Original 3D surface unavailable.",2.4306933593749998,False,prisms
+RS3 3D 31,Forward diagonal vs RS3,FS,5.1317138671875,2.43,111.18164062499999,diagnostic,"Approximate figure p. 197, one rock unit. Estimated prismatic T10 domain. Original 3D surface unavailable.",2.7017138671875,False,prisms
+RS3 3D 31,Reversed diagonal vs RS3,FS,5.2108154296875,2.43,114.43684895833333,diagnostic,"Approximate figure p. 197, one rock unit. Estimated prismatic T10 domain. Original 3D surface unavailable.",2.7808154296875,False,prisms
+RS3 2D-Extruded 39,Forward diagonal vs RS3,FS,1.846484375,1.32,39.885179924242415,diagnostic,"Approximate figure p. 194, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.5264843749999999,False,prisms
+RS3 2D-Extruded 39,Reversed diagonal vs RS3,FS,1.8644531249999998,1.32,41.246448863636346,diagnostic,"Approximate figure p. 194, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.5444531249999998,False,prisms
+RS3 2D-Extruded 44,Forward diagonal vs RS3,FS,1.1816406250000002,1.1,7.421875000000012,diagnostic,"Approximate figure p. 231, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.08164062500000013,False,prisms
+RS3 2D-Extruded 44,Reversed diagonal vs RS3,FS,1.2175781250000002,1.1,10.688920454545462,diagnostic,"Approximate figure p. 231, assumed layer geometry. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.11757812500000009,False,prisms
+RS3 2D-Extruded 45,Forward diagonal vs Slide3 GLE,FS,1.576953125,0.795,98.35888364779872,diagnostic,"Approximate figure p. 236, MC subset only. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.7819531249999999,True,prisms
+RS3 2D-Extruded 45,Reversed diagonal vs Slide3 GLE,FS,1.487109375,0.795,87.05778301886791,diagnostic,"Approximate figure p. 236, MC subset only. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.6921093749999999,True,prisms
+RS3 2D-Extruded 46,Forward diagonal vs Slide3 GLE,FS,1.379296875,1.718,-19.71496653084982,diagnostic,"Approximate figure p. 241, MC subset only. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.3387031249999999,False,prisms
+RS3 2D-Extruded 46,Reversed diagonal vs Slide3 GLE,FS,1.2355468750000003,1.718,-28.082254074505222,diagnostic,"Approximate figure p. 241, MC subset only. Estimated prismatic T10 domain. Original 3D surface unavailable.",0.4824531249999997,False,prisms
+RS3 3D 2,Forward diagonal vs Slide3 GLE,FS,1.576953125,1.137,38.69420624450308,diagnostic,"Normalized section. Assumed basal plane, omitted side and cohesive liners.",0.43995312499999994,False,fabric
+RS3 3D 2,Reversed diagonal vs Slide3 GLE,FS,1.594921875,1.137,40.274571240105544,diagnostic,"Normalized section. Assumed basal plane, omitted side and cohesive liners.",0.45792187500000003,False,fabric
+RS3 3D 20,Forward diagonal vs Slide3 GLE,FS,0.7503906250000001,1.165,-35.58878755364806,diagnostic,"Assumed jointed CMR domain, two ubiquitous planes.",0.41460937499999995,True,fabric
+RS3 3D 20,Reversed diagonal vs Slide3 GLE,FS,0.858203125,1.165,-26.334495708154513,diagnostic,"Assumed jointed CMR domain, two ubiquitous planes.",0.3067968750000001,True,fabric
+RS3 3D 22,Forward diagonal vs Slide3 GLE,FS,1.8285156249999999,1.301,40.54693504996156,diagnostic,Assumed quartzite domain with foliation.,0.5275156249999999,False,fabric
+RS3 3D 22,Reversed diagonal vs Slide3 GLE,FS,1.738671875,1.301,33.64118946963875,diagnostic,Assumed quartzite domain with foliation.,0.43767187500000015,False,fabric
+RS3 2D-Swept 16,Forward diagonal vs RS3,FS,0.7908203125000001,0.64,23.565673828125007,diagnostic,"Toe-graded T10, zero tension, estimated alignment and end supports.",0.15082031250000005,False,meshpair
+RS3 2D-Swept 16,Reversed diagonal vs RS3,FS,1.1322265625,0.64,76.91040039062501,diagnostic,"Toe-graded T10, zero tension, estimated alignment and end supports.",0.4922265625000001,True,meshpair
+RS3 2D-Swept 17,Forward diagonal vs RS3,FS,0.8177734375000001,0.56,46.03097098214286,diagnostic,"Toe-graded T10, zero tension, estimated alignment and end supports.",0.25777343750000004,False,meshpair
+RS3 2D-Swept 17,Reversed diagonal vs RS3,FS,0.9794921875000001,0.56,74.90931919642858,diagnostic,"Toe-graded T10, zero tension, estimated alignment and end supports.",0.41949218750000006,False,meshpair

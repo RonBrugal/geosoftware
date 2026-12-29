@@ -28,6 +28,10 @@ def material(spec, stress, history, days):
         return CamClay(
             stress, p["nu"], p["compression"], p["swelling"], p["critical"], void, pc
         )
+    if p["model"] == "softening_mc":
+        from fem3d_paths import SofteningMC
+
+        return SofteningMC(stress, p, history)
     if p["model"] == "duncan":
         from fem3d_paths import DuncanChang
 

@@ -145,3 +145,99 @@ def displacement_search(
         else:
             high, right = mid, state
     return {"lower": low, "upper": high, "status": right, "tests": tests}
+
+
+def stratigraphy(xy, triangles, levels, divisions, *, order=2, reverse=False):
+    """Loft a conforming triangulated footprint, preserving pinch-outs and holes.
+
+    levels[interface,station] is bottom to top. Coincident contacts at a station
+    share a node. A global vertex ordering fixes diagonals on shared faces.
+    The caller supplies a planar triangulation without overlapping faces.
+    """
+    p = np.asarray(xy, float)
+    tri = np.asarray(triangles)
+    h = np.asarray(levels, float)
+    d = np.asarray(divisions)
+    if (
+        p.ndim != 2
+        or p.shape[1] != 2
+        or not np.isfinite(p).all()
+        or len(np.unique(p, axis=0)) != len(p)
+        or tri.ndim != 2
+        or tri.shape[1] != 3
+        or tri.dtype.kind not in "iu"
+        or not len(tri)
+        or tri.min() < 0
+        or tri.max() >= len(p)
+        or len(np.unique(np.sort(tri, axis=1), axis=0)) != len(tri)
+        or d.ndim != 1
+        or not len(d)
+        or d.dtype.kind not in "iu"
+        or np.any(d < 1)
+        or h.shape != (len(d) + 1, len(p))
+        or not np.isfinite(h).all()
+        or np.any(np.diff(h, axis=0) < 0)
+    ):
+        raise ValueError("Check footprint, horizon elevations and subdivisions")
+    t = np.sort(tri, axis=1)
+    if reverse:
+        t = t[:, ::-1]
+    area = np.abs(np.linalg.det(p[t[:, 1:]] - p[t[:, :1]])) / 2
+    if min(area) <= 0:
+        raise ValueError("Degenerate triangle")
+    points = [np.c_[p, h[0]]]
+    bottom = np.arange(len(p))
+    count = len(p)
+    cells = []
+    tags = []
+    for j, n in enumerate(d):
+        delta = h[j + 1] - h[j]
+        positive = delta > 0
+        for k in range(1, n + 1):
+            top = bottom.copy()
+            top[positive] = np.arange(count, count + positive.sum())
+            count += positive.sum()
+            points.append(np.c_[p, h[j] + delta * k / n][positive])
+            a, b, c = bottom[t].T
+            u, v, w = top[t].T
+            for corners in ((a, b, c, w), (a, b, v, w), (a, u, v, w)):
+                tet = np.column_stack(corners)
+                keep = np.all(np.diff(np.sort(tet, axis=1), axis=1) != 0, axis=1)
+                cells.append(tet[keep])
+                tags.extend([j] * int(keep.sum()))
+            bottom = top
+    if not tags:
+        raise ValueError("Empty stratigraphy")
+    ids, e = np.unique(np.vstack(cells), return_inverse=True)
+    mesh = Mesh(np.vstack(points)[ids], e.reshape(-1, 4), order)
+    exact = np.diff(h, axis=0)[:, t].mean(axis=2) @ area
+    if not np.allclose(
+        np.bincount(tags, weights=mesh.volume, minlength=len(d)),
+        exact,
+        rtol=1e-9,
+        atol=1e-12,
+    ):
+        raise ArithmeticError("Cell and stratigraphic volumes disagree")
+    return mesh, np.array(tags)
+
+
+def mesh_envelope(results, tolerance=0.05):
+    """Range across independent meshes, including bisection uncertainty."""
+    if len(results) < 2 or not 0 < tolerance < 1:
+        raise ValueError("Need multiple meshes and positive tolerance")
+    limits = np.array([(r["lower"], r["upper"]) for r in results], float)
+    if (
+        not np.isfinite(limits).all()
+        or np.any(limits[:, 0] <= 0)
+        or np.any(limits[:, 1] < limits[:, 0])
+    ):
+        raise ValueError("Incomplete brackets")
+    lo, hi = limits[:, 0].min(), limits[:, 1].max()
+    width = (hi - lo) / lo
+    return {
+        "lower": lo,
+        "upper": hi,
+        "spread": width,
+        "straddles": bool(lo <= 1 <= hi),
+        "consistent": bool(width < tolerance and not lo <= 1 <= hi),
+    }

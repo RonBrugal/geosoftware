@@ -1,0 +1,90 @@
+"""Internal force variables for associated finite-element collapse analysis.
+
+G maps member forces into nodal equilibrium. C f <= b imposes local capacities.
+Use consistent force units (per out-of-plane width in a section).
+"""
+
+import numpy as np
+from scipy import sparse as sp
+
+
+def pair_map(nodes, pairs, axes):
+    pairs = np.asarray(pairs)
+    axes = np.asarray(axes, float)
+    n, d = nodes.shape
+    if (
+        pairs.shape != (len(axes), 2)
+        or pairs.dtype.kind not in "iu"
+        or pairs.min() < 0
+        or pairs.max() >= n
+        or axes.shape != (len(pairs), d)
+        or not np.allclose(np.linalg.norm(axes, axis=1), 1)
+    ):
+        raise ValueError("Require valid pairs and unit axes")
+    ids = (pairs[:, :, None] * d + np.arange(d)).reshape(len(pairs), 2 * d)
+    return sp.csr_matrix(
+        (np.c_[-axes, axes].ravel(), ids.ravel(), np.arange(len(pairs) + 1) * 2 * d),
+        shape=(len(pairs), nodes.size),
+    ).T.tocsr()
+
+
+def cables_map(nodes, cables):
+    """Bonded axial segments (start node, end node, tensile limit). No compression."""
+    a, b, cap = map(np.asarray, zip(*cables))
+    if (
+        not np.isfinite(cap).all()
+        or min(cap) < 0
+        or any(
+            x.dtype.kind not in "iu" or min(x) < 0 or max(x) >= len(nodes)
+            for x in (a, b)
+        )
+    ):
+        raise ValueError("Invalid end nodes or tensile capacity")
+    dx = nodes[b] - nodes[a]
+    length = np.linalg.norm(dx, axis=1)
+    if min(length) <= 0:
+        raise ValueError("Zero-length cable")
+    G = pair_map(nodes, np.c_[a, b], dx / length[:, None])
+    I = sp.eye(len(a))
+    return G, sp.vstack([I, -I]), np.r_[cap, cap * 0]
+
+
+def section_links(nodes, cables, joints, ties, factor):
+    """Combine cables with frictional node pairs and capped tangential end ties.
+
+    Joint rows (a,b,tangent,tributary length,c,tan_phi,reduce) have a on the
+    left of the oriented line, b on the right. Compression positive. Ties are
+    (a,b,direction,limit) with symmetric limits.
+    """
+    if not 0 < factor < np.inf or nodes.shape[1] != 2:
+        raise ValueError("Require section coordinates and positive factor")
+    maps = []
+    if cables:
+        maps.append(cables_map(nodes, cables))
+    if joints:
+        a, b, t, w, c, mu, red = map(np.asarray, zip(*joints))
+        if np.any(w <= 0) or np.any(c < 0) or np.any(mu < 0):
+            raise ValueError("Check joint properties")
+        pairs = np.c_[a, b]
+        if not np.allclose(nodes[a], nodes[b]):
+            raise ValueError("Joint nodes must coincide")
+        normal = np.c_[-t[:, 1], t[:, 0]]
+        G = sp.hstack([pair_map(nodes, pairs, normal), pair_map(nodes, pairs, t)])
+        I = sp.eye(len(a))
+        f = np.where(red, factor, 1.0)
+        M = sp.diags(-mu / f)
+        C = sp.bmat([[-I, None], [M, I], [M, -I]])
+        cap = w * c / f
+        maps.append((G, C, np.r_[cap * 0, cap, cap]))
+    if ties:
+        a, b, t, cap = map(np.asarray, zip(*ties))
+        I = sp.eye(len(a))
+        if min(cap) < 0:
+            raise ValueError("Invalid tie capacity")
+        maps.append(
+            (pair_map(nodes, np.c_[a, b], t), sp.vstack([I, -I]), np.r_[cap, cap])
+        )
+    if not maps:
+        raise ValueError("No interaction elements")
+    G, C, b = zip(*maps)
+    return sp.hstack(G, format="csr"), sp.block_diag(C), np.concatenate(b)

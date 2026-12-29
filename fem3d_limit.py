@@ -27,6 +27,7 @@ def solve_cones(
     rock=None,
     elastic=None,
     tangents=(),
+    interaction=None,
 ):
     """Maximize live load with effective stresses in equilibrium. B maps free motion
     to engineering strains. Components xx,zz,xz[,hoop] or xx,yy,zz,xy,yz,zx.
@@ -42,8 +43,8 @@ def solve_cones(
         elastic = np.broadcast_to(np.asarray(elastic, bool), (n,))
         if elastic.all():
             raise ValueError("At least one yielding point is required")
-    if rock is not None and (d != 3 or not np.isfinite(rock).all()):
-        raise ValueError("Rock cone requires finite plane strain parameters")
+    if rock is not None and (d not in (3, 6) or not np.isfinite(rock).all()):
+        raise ValueError("Rock cone requires finite section or solid parameters")
     c, phi, p, _ = np.broadcast_arrays(c, phi, pressure, np.zeros(n))
     if (
         np.any(c < 0)
@@ -56,7 +57,20 @@ def solve_cones(
     k = 2 * c * np.cos(np.radians(phi))
     # Last variable in each block is the spectral radius (section) or minimum principal stress (3D).
     h = d + 1
-    nv = n * h + 1
+    double = d == 6 and rock is not None
+    h += int(double)
+    # Auxiliary interaction forces J enter equilibrium through G and obey C J <= b.
+    count = 0
+    if interaction is not None:
+        G, C, bounds = interaction
+        count = G.shape[1]
+        if (
+            G.shape[0] != len(live)
+            or C.shape != (len(bounds), count)
+            or not all(np.isfinite(x).all() for x in (G.data, C.data, bounds))
+        ):
+            raise ValueError("Check interface force maps and yield limits")
+    nv = n * h + count + 1
     idx = np.arange(n) * h
 
     def field(j):
@@ -76,13 +90,20 @@ def solve_cones(
     matrices = [A]
     rhs = [np.asarray(dead) + E @ np.outer(p, normal).ravel()]
     if reserve:
-        if planes or d not in (3, 6):
+        if d not in (3, 6):
             raise ValueError(
                 "Reserve method requires plane strain or 3D without imposed joint sets"
             )
         matrices[0] = E @ T
         rhs[0] = rhs[0] + live
     cones = [cl.ZeroConeT(len(live))]
+
+    if interaction is not None:
+        selector = sp.eye(count, nv, k=n * h, format="csr")
+        matrices[0] = matrices[0] + G @ selector
+        matrices.append(C @ selector)
+        rhs.append(np.asarray(bounds))
+        cones.append(cl.NonnegativeConeT(len(bounds)))
 
     def positive(M, b):
         use = slice(None) if elastic is None else ~elastic
@@ -101,7 +122,7 @@ def solve_cones(
         cones.extend(kind(3) for _ in range(n))
 
     plus, minus = sp.diags(1 + s), sp.diags(1 - s)
-    r = X[-1]
+    r = X[d]
     if d <= 4:
         avg = (X[0] + X[1]) * 0.5
         block([r, (X[0] - X[1]) * 0.5, X[2]], cl.SecondOrderConeT)
@@ -145,9 +166,24 @@ def solve_cones(
             if reserve
             else 0
         )
+        if double:
+            ucs, mb, hb_s, exponent, F = rock
+            if min(ucs, mb, hb_s, F) <= 0 or not 0 < exponent < 1:
+                raise ValueError("Check 3D Hoek-Brown parameters.")
+            # r <= principal stresses <= upper. The power cone bounds their spread.
+            upper = X[d + 1]
+            block(
+                [-mb / ucs * upper, 0 * r, F / ucs * (upper - r)],
+                lambda _: cl.PowerConeT(exponent),
+            )
+            rhs[-1] = np.tile([hb_s, 1.0, 0.0], n)
         for sign in (1, -1):
             a = r if sign == 1 else sp.diags((1 - s) / (1 + s)) @ r
-            if sign < 0 and reserve:
+            if sign < 0 and double:
+                # Shift the upper admissible bound for a signed margin.
+                # At zero margin this is the unmodified rock cone.
+                a = upper - 2 * slack
+            elif sign < 0 and reserve:
                 a = a - sp.diags(2 / (1 + s)) @ slack
             block(
                 [
@@ -156,7 +192,7 @@ def solve_cones(
                 ],
                 cl.PSDTriangleConeT,
             )
-            if sign < 0:
+            if sign < 0 and not double:
                 rhs[-1] = np.outer(k / (1 + s), [1, 0, 1, 0, 0, 1]).ravel()
     if tension is not None:
         cap = np.broadcast_to(tension, (n,))
@@ -173,29 +209,33 @@ def solve_cones(
             if d == 4:
                 positive(X[3], cap)
     for normal, cj, pj in planes:
+        normal = np.broadcast_to(np.asarray(normal, float), (n, 3))
+        cj, pj, _ = np.broadcast_arrays(cj, pj, np.zeros(n))
         if (
             d != 6
-            or not np.isclose(np.linalg.norm(normal), 1)
-            or cj < 0
-            or not 0 <= pj < 90
+            or not np.allclose(np.linalg.norm(normal, axis=1), 1)
+            or not np.isfinite([cj, pj]).all()
+            or np.any(cj < 0)
+            or np.any((pj < 0) | (pj >= 90))
         ):
-            raise ValueError("Specify a unit 3D weak plane normal and valid strength")
-        a, b, g = normal
+            raise ValueError("Specify unit 3D normals and valid plane strengths")
+        a, b, g = [sp.diags(x) for x in normal.T]
         traction = [
-            a * X[0] + b * X[3] + g * X[5],
-            a * X[3] + b * X[1] + g * X[4],
-            a * X[5] + b * X[4] + g * X[2],
+            a @ X[0] + b @ X[3] + g @ X[5],
+            a @ X[3] + b @ X[1] + g @ X[4],
+            a @ X[5] + b @ X[4] + g @ X[2],
         ]
-        unit = np.eye(3)[np.argmin(abs(np.asarray(normal)))]
+        unit = np.eye(3)[np.argmin(abs(normal), axis=1)]
         e = np.cross(unit, normal)
-        e /= np.linalg.norm(e)
+        e /= np.linalg.norm(e, axis=1)[:, None]
 
         def project(vec, traction=traction):
-            return sum(v * t for v, t in zip(vec, traction))
+            return sum(sp.diags(v) @ t for v, t in zip(vec.T, traction))
 
         block(
             [
-                -np.tan(np.radians(pj)) * project(normal),
+                -sp.diags(np.tan(np.radians(pj))) @ project(normal)
+                - (slack if reserve else 0),
                 project(e),
                 project(np.cross(normal, e)),
             ],
@@ -228,6 +268,7 @@ def solve_cones(
     return {
         "multiplier": result.x[-1],
         "velocity": v,
+        "interaction": np.asarray(result.x[n * h : -1]),
         "stress": (T @ result.x).reshape(n, d),
         "strain": (B @ v).reshape(n, d),
         "residual": max(result.r_prim, result.r_dual),
@@ -246,6 +287,8 @@ def limit3d(
     frames=None,
     tension=None,
     margin=False,
+    rock=None,
+    cables=(),
 ):
     """Full tetrahedral limit analysis with joint sets."""
     free = np.flatnonzero(~np.asarray(fixed, bool).ravel())
@@ -277,6 +320,14 @@ def limit3d(
         if margin
         else 1.0
     )
+    interaction = None
+    if len(cables):
+        from fem3d_capacity import cables_map
+
+        G, C, bounds = cables_map(mesh.xyz, cables)
+        if frames is not None:
+            G = T.T @ G
+        interaction = (G[free], C, bounds / (S * L**2))
     result = solve_cones(
         B[:, free] * L,
         expand(mesh.volume / nq) / L**3,
@@ -285,13 +336,23 @@ def limit3d(
         dead.ravel()[free] / (S * L**2),
         live.ravel()[free] / (S * L**2),
         expand(pressure) / S,
-        planes=planes,
+        planes=[
+            (
+                np.repeat(np.broadcast_to(normal, (len(mesh.volume), 3)), nq, axis=0),
+                expand(cj) / S,
+                expand(pj),
+            )
+            for normal, cj, pj in planes
+        ],
         tension=expand(tension) / S if tension is not None else None,
         reserve=margin,
+        interaction=interaction,
+        rock=None if rock is None else (rock[0] / S, *rock[1:]),
     )
     if margin:
         result["reserve"] = result.pop("multiplier") * S
         result["stress"] *= S
+        result["interaction"] *= S * L**2
         result["velocity"] *= L
     v = np.zeros(mesh.ndof)
     v[free] = result["velocity"]
@@ -301,7 +362,7 @@ def limit3d(
     return result
 
 
-def section(vertices, triangles, axis=False):
+def section(vertices, triangles, axis=False, *, connectivity=None):
     """Quadratic section with planar or axisymmetric kinematics and three stress points."""
     p = np.asarray(vertices, float)
     t = np.asarray(triangles, int)
@@ -312,6 +373,18 @@ def section(vertices, triangles, axis=False):
     )
     nodes = np.vstack((p, p[edges].mean(1)))
     cells = np.column_stack((t, len(p) + idx.reshape(-1, 3)))
+    if connectivity is not None:
+        cells = np.asarray(connectivity)
+        if (
+            cells.shape != (len(t), 6)
+            or cells.dtype.kind not in "iu"
+            or cells.min() < 0
+            or cells.max() >= len(p)
+            or not np.array_equal(cells[:, :3], t)
+            or not np.allclose(p[cells[:, 3:]], p[edges].mean(1)[idx.reshape(-1, 3)])
+        ):
+            raise ValueError("Check straight-sided six-node connectivity")
+        nodes = p
     J = p[t[:, 1:]] - p[t[:, :1]]
     g = np.linalg.inv(J).transpose(0, 2, 1)
     g = np.concatenate([-g.sum(1, keepdims=True), g], 1)
@@ -388,7 +461,7 @@ def footing(a, R, D, c, phi, gamma=0.0, axis=True, divisions=8, rough=False):
     return sol
 
 
-def reduction(check, tol=0.006):
+def reduction(check, tol=0.006, *, expand=False):
     """Bracket unity collapse load. Never classify numerical failure as collapse."""
     lo, hi = 0.4, 5.0
     if not 0 < tol < 0.1:
@@ -403,8 +476,24 @@ def reduction(check, tol=0.006):
         except UnboundedLoad:
             return {"multiplier": np.inf}
 
-    a, b = capacity(lo), capacity(hi)
-    if a["multiplier"] < 1:
+    if expand:
+        # Start at design strength and expand only on the side containing the transition.
+        lo = hi = 1.0
+        a = b = capacity(lo)
+        for _ in range(8):
+            if a["multiplier"] < 1:
+                hi, b = lo, a
+                lo /= 1.5
+                a = capacity(lo)
+            elif b["multiplier"] >= 1:
+                lo, a = hi, b
+                hi *= 1.5
+                b = capacity(hi)
+            else:
+                break
+    else:
+        a, b = capacity(lo), capacity(hi)
+    if not expand and a["multiplier"] < 1:
         lo = 0.1
         a = capacity(lo)
     if not a["multiplier"] >= 1 > b["multiplier"]:
@@ -650,6 +739,8 @@ def strength_reduction(
     frames=None,
     tension=None,
     margin=False,
+    rock=None,
+    cables=(),
 ):
     """Reduce matrix and plane strengths together. Scale pore and applied forces
     proportionally in each capacity solve so that unity tests the specified state.
@@ -657,7 +748,9 @@ def strength_reduction(
     if (
         np.any(np.asarray(phi) < 0)
         or np.any(np.asarray(phi) >= 90)
-        or any(not 0 <= p < 90 for _, _, p in planes)
+        or any(
+            np.any((np.asarray(p) < 0) | (np.asarray(p) >= 90)) for _, _, p in planes
+        )
     ):
         raise ValueError("Invalid friction")
     p = np.broadcast_to(pressure, mesh.volume.shape)
@@ -673,7 +766,7 @@ def strength_reduction(
         def angle(a):
             return np.degrees(np.arctan(np.tan(np.radians(a)) / F))
 
-        joints = [(n, s / F, angle(a)) for n, s, a in planes]
+        joints = [(n, np.asarray(s) / F, angle(a)) for n, s, a in planes]
         return limit3d(
             mesh,
             fixed,
@@ -682,12 +775,14 @@ def strength_reduction(
             np.zeros_like(forces),
             forces,
             planes=joints,
+            cables=cables,
+            rock=None if rock is None else (*rock, F),
             frames=frames,
             margin=margin,
             tension=None if tension is None else np.asarray(tension) / F,
         )
 
-    bracket = reduction(check, tol)
+    bracket = reduction(check, tol, expand=rock is not None)
     if margin:
         for key in ("stable", "unstable"):
             bracket[key].pop("multiplier")

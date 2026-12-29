@@ -112,7 +112,7 @@ def hydrostatic_edges(v, t, lines, gw):
         if normal[1] >= 0:
             continue
         x, z = np.array([v[a], v[b], mid]).T
-        u = gw * np.maximum(0, np.interp(x, *lines.T) - z)
+        u = gw * np.maximum(0, water_at(lines, x) - z)
         forces[[a, b, len(v) + j]] += np.outer(u * [1, 1, 4], normal) / 6
     return forces
 
@@ -153,17 +153,61 @@ def surface_loads(v, t, segments):
     return forces
 
 
-def run(file, density, *, ponding=False):
+def lower_edges(v, t):
+    """Lower boundary of an x-monotone section, including T6 edge midpoints."""
+    edges, first, n = np.unique(
+        np.sort(t[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1),
+        axis=0,
+        return_index=True,
+        return_counts=True,
+    )
+    a, b = v[edges].transpose(1, 0, 2)
+    dx, dy = (b - a).T
+    inward = v[t[first // 3]].mean(axis=1) - a
+    lower = np.flatnonzero(
+        (n == 1) & (dx * (dx * inward[:, 1] - dy * inward[:, 0]) > 0)
+    )
+    if not np.isclose(abs(dx[lower]).sum(), np.ptp(v[:, 0])):
+        raise ValueError("Lower boundary is not a single-valued graph")
+    return np.unique(np.r_[edges[lower].ravel(), len(v) + lower])
+
+
+def water_at(lines, x):
+    """At an overhang take the uppermost vertical intersection for a sensitivity check."""
+    if np.all(np.diff(lines[:, 0]) >= 0):
+        return np.interp(x, *lines.T)
+    head = np.full_like(x, -np.inf, dtype=float)
+    for a, b in itertools.pairwise(lines):
+        if b[0] < a[0]:
+            a, b = b, a
+        if b[0] == a[0]:
+            continue
+        inside = (x >= a[0]) & (x <= b[0])
+        head[inside] = np.maximum(
+            head[inside], np.interp(x[inside], [a[0], b[0]], [a[1], b[1]])
+        )
+    head[x < lines[:, 0].min()] = lines[lines[:, 0].argmin(), 1]
+    head[x > lines[:, 0].max()] = lines[lines[:, 0].argmax(), 1]
+    return head
+
+
+def run(file, density, *, ponding=False, extended=False, external=None):
     with ZipFile(file) as z:
 
         def data(end):
             return z.read(next(k for k in z.namelist() if k.endswith(end)))
 
-        if not any(n.endswith("_fem_meta.json") for n in z.namelist()):
+        if external is None and not any(
+            n.endswith("_fem_meta.json") for n in z.namelist()
+        ):
             raise ValueError("No saved XSLOPE FEM reference")
         if any(n.endswith("_fem_joints.csv") for n in z.namelist()):
             raise ValueError("Split joint model requires explicit interface conditions")
-        meta = json.loads(data("_fem_meta.json"))
+        meta = (
+            json.loads(data("_fem_meta.json"))
+            if external is None
+            else {"FS": external, "benchmark": file.stem}
+        )
         m = json.loads(data("_mesh.json"))
         w = load_workbook(io.BytesIO(data(".xlsx")), read_only=True, data_only=True)
         seep = (
@@ -171,9 +215,50 @@ def run(file, density, *, ponding=False):
             if any(k.endswith("_seep.csv") for k in z.namelist())
             else None
         )
+    if extended and 4 in m["element_types"] and set(m["element_types"]) <= {3, 4}:
+        elements = []
+        tags = []
+        xy = np.asarray(m["nodes"])
+        for e, k, j in zip(m["elements"], m["element_types"], m["element_materials"]):
+            if k == 3:
+                elements.append(e[:3])
+                tags.append(j)
+                continue
+            # Pick an interior diagonal even for a concave four-node cell.
+            for offset in (0, 1):
+                a, b, c, d = np.roll(e[:4], offset)
+                if (
+                    np.prod(
+                        [np.linalg.det(xy[[q, r]] - xy[a]) for q, r in [(b, c), (c, d)]]
+                    )
+                    > 0
+                ):
+                    elements.extend([[a, b, c], [a, c, d]])
+                    tags.extend([j, j])
+                    break
+            else:
+                raise ValueError("Folded quadrilateral")
+        m.update(
+            elements=elements, element_materials=tags, element_types=[3] * len(tags)
+        )
     if not set(m["element_types"]) <= {6, 3}:
         raise ValueError("Require triangular mesh")
-    v, t, tags = coarsen(m, density)
+    if extended and file.stem == "vp072a_zone" and seep is None:
+        # Same dam, unconstrained seepage field. Retain that field's own numbering.
+        with ZipFile(file.with_name("vp072a.xslz")) as base:
+            seep = base.read("vp072a_seep.csv")
+            seep_nodes = json.loads(base.read("vp072a_mesh.json"))["nodes"]
+    else:
+        seep_nodes = m["nodes"]
+    if density is None:
+        ids, triangles = np.unique(np.array(m["elements"])[:, :3], return_inverse=True)
+        v, t, tags = (
+            np.array(m["nodes"])[ids],
+            triangles.reshape(-1, 3),
+            np.array(m["element_materials"]),
+        )
+    else:
+        v, t, tags = coarsen(m, density)
     mat = {
         row[0]: row
         for row in w["mat"].iter_rows(min_row=11, max_row=50, values_only=True)
@@ -195,6 +280,34 @@ def run(file, density, *, ponding=False):
             phi[idx] = 0
     kh, kv = w["main"]["D13"].value or 0, w["main"]["D14"].value or 0
     nodes, _pts, B, _, weights = section(v, t)
+    if extended and "polygon" in w:
+        from matplotlib.path import Path as Polygon
+
+        sheet = w["polygon"]
+        sheet.reset_dimensions()
+        grid = list(sheet.iter_rows(values_only=True))
+        include = np.zeros(len(weights), bool)
+        restricted = False
+        for col in range(0, len(grid[4]) - 1, 3):
+            kind = grid[4][col + 1]
+            if kind not in ("ssr elastic", "ssr reduce"):
+                continue
+            pts = [
+                row[col : col + 2]
+                for row in grid[9:]
+                if len(row) > col + 1
+                and all(isinstance(q, (float, int)) for q in row[col : col + 2])
+            ]
+            if len(pts) < 3:
+                raise ValueError("Invalid SSR polygon")
+            zone = Polygon(pts).contains_points(_pts)
+            if kind == "ssr elastic":
+                elastic |= zone
+            else:
+                include |= zone
+                restricted = True
+        if restricted:
+            elastic |= ~include
     pore = np.zeros(len(weights))
     methods = np.repeat([mat[j][14] for j in tags], 3)
     if set(methods) - {"none", "piezo", "ru", "seep"}:
@@ -208,12 +321,12 @@ def run(file, density, *, ponding=False):
                 if isinstance(r[0], (float, int)) and isinstance(r[1], (float, int))
             ]
         )
-        if len(lines) < 2 or np.any(np.diff(lines[:, 0]) < 0):
+        if len(lines) < 2 or (not extended and np.any(np.diff(lines[:, 0]) < 0)):
             raise ValueError("Require a monotone piezometric surface")
         mask = methods == "piezo"
         xx, zz = _pts[mask].T
         pore[mask] = float(w["main"]["D10"].value) * np.maximum(
-            0, np.interp(xx, *lines.T) - zz
+            0, water_at(lines, xx) - zz
         )
     if "ru" in methods:
         # Vertical cover from the upper mesh envelope.
@@ -259,10 +372,10 @@ def run(file, density, *, ponding=False):
         if not len(raw) or not np.isfinite(raw).all() or (raw[:, 0] % 1).any():
             raise ValueError("Invalid seepage node data")
         ids = raw[:, 0].astype(int) - 1
-        if min(ids) < 0 or max(ids) >= len(m["nodes"]):
+        if min(ids) < 0 or max(ids) >= len(seep_nodes):
             raise ValueError("Incompatible pressure node numbering")
         mask = methods == "seep"
-        pore[mask] = LinearNDInterpolator(np.asarray(m["nodes"])[ids], raw[:, 1])(
+        pore[mask] = LinearNDInterpolator(np.asarray(seep_nodes)[ids], raw[:, 1])(
             _pts[mask]
         )
     if not np.isfinite(pore).all():
@@ -280,6 +393,8 @@ def run(file, density, *, ponding=False):
         raise ArithmeticError("Projection mismatch")
     x, z = nodes.T
     bot = np.isclose(z, z.min())
+    if extended:
+        bot[lower_edges(v, t)] = True
     free = np.c_[~(bot | np.isclose(x, x.min()) | np.isclose(x, x.max())), ~bot].ravel()
     rows = np.arange(mesh.ndof).reshape(-1, 3)[:, [0, 2]].ravel()
     P = csr_matrix(
@@ -341,6 +456,29 @@ def run(file, density, *, ponding=False):
             0.5 + (np.exp(-gsi / 15) - np.exp(-20 / 3)) / 6,
         )
 
+    if extended and "seep" in methods:
+        # Integrate archived compression on upward-facing boundary facets.
+        # Ignore suction rather than applying tensile free-water loads.
+        pore = np.maximum(0, pore)
+        edges, first, n = np.unique(
+            np.sort(t[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1),
+            axis=0,
+            return_index=True,
+            return_counts=True,
+        )
+        q = LinearNDInterpolator(np.asarray(seep_nodes)[ids], raw[:, 1])(nodes)
+        wet = np.zeros_like(nodes)
+        for j in np.flatnonzero(n == 1):
+            a, b = edges[j]
+            dx, dz = v[b] - v[a]
+            normal = np.array([dz, -dx])
+            if normal @ (v[t[first[j] // 3]].mean(0) - v[a]) < 0:
+                normal = -normal
+            if normal[1] >= 0:
+                continue
+            ix = [a, b, len(v) + j]
+            wet[ix] += np.outer(np.maximum(q[ix], 0) * [1, 1, 4], normal) / 6
+        force += wet.ravel()[free] / (L * scale)
     if ponding:
         if "piezo" not in methods:
             raise ValueError("External water needs a piezometric line")
@@ -367,7 +505,11 @@ def run(file, density, *, ponding=False):
             sol["multiplier"] = 1 + sol["multiplier"]
         return sol
 
-    res = reduction(check, tol=0.0008 if density >= 42 else 0.01)
+    res = reduction(
+        check,
+        tol=0.0008 if density is not None and density >= 42 else 0.01,
+        expand=extended,
+    )
     fs = (res["lower"] + res["upper"]) / 2
     ref = meta["FS"]
     return [

@@ -1,0 +1,225 @@
+"""RS3 strip load paths. Native mesh vertices and corner connectivity, regenerated midsides."""
+
+import csv
+import sqlite3
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from zipfile import ZipFile
+
+import numpy as np
+
+from fem3d import Mesh, Solid
+
+
+def read(folder, series, label):
+    with ZipFile(
+        Path(folder)
+        / (series + "-Verification" + ("-10" if series == "Stress" else "") + ".zip")
+    ) as z:
+        (name,) = [n for n in z.namelist() if label in n and n.endswith(".rs3v3")]
+        con = sqlite3.connect(":memory:")
+        try:
+            con.deserialize(z.read(name))
+            con.execute("pragma trusted_schema=off")
+            con.execute("pragma query_only=on")
+            doc = ET.fromstring(
+                con.execute(
+                    "select __big_blob__ from __files__ where value='project'"
+                ).fetchone()[0]
+            )
+            d = {
+                k.split("/")[-1]: v
+                for k, v in con.execute(
+                    'select key,value from "__key_value_storage(mesh_data)__"'
+                )
+            }
+        finally:
+            con.close()
+    v = np.frombuffer(d["nodes"], dtype="<f8", offset=4).reshape(-1, 3)
+    e = np.frombuffer(d["elements"], dtype="<i4", offset=4)
+    if e[0] not in (16, 40):
+        raise ValueError("Unsupported mesh")
+    cells = e.reshape(-1, e[0] // 4 + 1)
+    if np.any(cells[:, 0] != e[0]):
+        raise ValueError("Mixed connectivity")
+    ids, t = np.unique(cells[:, 1:5], return_inverse=True)
+    return Mesh(v[ids], t.reshape(-1, 4), 1 if e[0] == 16 else 2), doc
+
+
+def sand(folder, steps):
+    m, _doc = read(folder, "Stress", "steps=" + str(steps) + ".")
+    x, y, z = m.xyz.T
+    fixed = np.c_[
+        np.isclose(x, 0) | np.isclose(x, 1.77),
+        np.isclose(y, 0) | np.isclose(y, 0.1),
+        np.isclose(z, 0),
+    ]
+    foot = (m.points[:, 2] > 1.67) & (m.points[:, 0] < 0.1)
+    top = np.isclose(z, 1.72) & (x <= 0.100001)
+    area = top[m.faces].all(1)
+    unit = m.traction(area, [0, 0, -144])
+    if not np.isclose(unit[:, 2].sum(), -1.44):
+        raise ValueError("Check loaded area")
+    spec = {
+        "model": "duncan",
+        "K": 300,
+        "Kur": 3000,
+        "nu": 0.35,
+        "n": 0.55,
+        "c": 0,
+        "rf": 0.83,
+        "p_ref": 2115.694448,
+        "phi": 35.5,
+        "plastic": False,
+        "elastic_E": np.where(foot, 1.0e10, 0.0),
+    }
+    s = Solid(m, 20000, 0.35, gamma=np.where(foot, 171.8788, 91.0), strength=spec)
+    f = s.gravity()
+    init = (
+        91
+        * (m.points[:, 2, None] - np.where(m.points[:, 0, None] < 0.1, 1.72, 3.33))
+        * np.array([1, 1, 1, 0, 0, 0])
+    )
+    state = s.solve(f, fixed, initial=init, tol=1.0e-6)
+    base = state.displacement[top, 2].mean()
+    # Marker centres, RS3 Stress Verification Fig 10.2 (inches).
+    refs = {
+        1: [
+            0.0077,
+            0.0185,
+            0.0305,
+            0.046,
+            0.0677,
+            0.098,
+            0.1384,
+            0.1878,
+            0.2452,
+            0.308,
+            0.38,
+            0.46,
+        ],
+        10: [
+            0.009,
+            0.0193,
+            0.0305,
+            0.046,
+            0.0677,
+            0.0976,
+            0.1367,
+            0.1851,
+            0.2425,
+            0.3077,
+            0.3802,
+            0.4595,
+        ],
+    }
+    for i in range(15):
+        q = 2.5 * (i + 1)
+        state = s.solve(f + q * unit, fixed, previous=state, steps=steps, tol=1.0e-6)
+        yield (
+            q,
+            12 * (base - state.displacement[top, 2].mean()),
+            refs[steps][i] if i < 12 else None,
+            state.residual,
+        )
+
+
+def ramp(folder, native=True):
+    m, doc = read(folder, "Consolidation", "005 (load rate)")
+    if not native:
+        m = Mesh.box(
+            np.r_[np.linspace(0, 1, 5), np.geomspace(1, 16, 8)[1:]],
+            [0, 1],
+            -np.r_[0, np.geomspace(0.1, 8, 11)][::-1],
+            2,
+        )
+    times = np.array([float(a.text) for a in doc.findall(".//Stages/Stage/Time")])
+    press = np.r_[
+        0, [float(a.text) for a in doc.findall(".//LoadStageFactor/MagnitudeFactor")]
+    ]
+    if times.shape != press.shape or not np.isclose(press[-1], 4.83):
+        raise ValueError("Stage history mismatch")
+    x, y, z = m.xyz.T
+    fixed = np.c_[
+        np.isclose(x, 0) | np.isclose(x, 16),
+        np.isclose(y, 0) | np.isclose(y, 1),
+        np.isclose(z, -8),
+    ]
+    load = m.traction((np.isclose(z, 0) & (x <= 1.00001))[m.faces].all(1), [0, 0, -1])
+    if not np.isclose(load.sum(), -1):
+        raise ValueError("Incorrect ramp area")
+    s = Solid(
+        m, 200, 0.3, strength={"c": 1.0, "phi": 20.0, "dilation": 0.0, "tension": 1.0e6}
+    )
+    # Fig 5-3 filled squares, 100 settlement/B plotted across 401.08 PDF points.
+    refs = dict(
+        zip(
+            [*np.arange(2, 29, 2), 29, 30, 31, 32, 33],
+            (
+                np.array(
+                    [
+                        125.5,
+                        131.9,
+                        138.3,
+                        144.7,
+                        151.1,
+                        157.5,
+                        163.9,
+                        170.3,
+                        176.7,
+                        185.1,
+                        198.3,
+                        217.5,
+                        245.7,
+                        286.5,
+                        312.9,
+                        345.5,
+                        387.3,
+                        442.3,
+                        456.5,
+                    ]
+                )
+                + 3.4
+                - 122.66
+            )
+            * 0.16
+            / 401.08,
+        )
+    )
+    edge = np.isclose(x, 1) & np.isclose(z, 0)
+    for r in s.consolidate(
+        fixed,
+        np.isclose(m.vertices[:, 2], 0),
+        0.01,
+        9.81,
+        times[1:],
+        lambda t: load * np.interp(t, times, press),
+        storage=1e-7,
+        max_cuts=3,
+        reuse_lu=native,
+    ):
+        i = np.argmin(abs(times - r["time"]))
+        if np.isclose(times[i], r["time"]):
+            yield (
+                press[i],
+                -r["displacement"][edge, 2].mean(),
+                refs.get(i),
+                r.get("residual", ""),
+            )
+
+
+if __name__ == "__main__":
+    w = csv.writer(sys.stdout, lineterminator="\n")
+    w.writerow(
+        ["model", "pressure", "settlement", "graph", "difference_pct", "residual"]
+    )
+    for mode in sys.argv[2:]:
+        runs = (
+            ramp(sys.argv[1], mode == "native")
+            if mode in ("native", "box")
+            else sand(sys.argv[1], int(mode))
+        )
+        for q, d, ref, res in runs:
+            w.writerow([mode, q, d, ref, 100 * (d / ref - 1) if ref else "", res])
+            sys.stdout.flush()

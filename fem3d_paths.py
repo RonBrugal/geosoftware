@@ -50,6 +50,18 @@ class DuncanChang:
                 + nu / (1 - 2 * nu) * np.outer([1, 1, 1, 0, 0, 0], [1, 1, 1, 0, 0, 0])
             )
         )
+        # Optional linear inclusions in an otherwise nonlinear elastic specimen.
+        # A zero modulus selects the sand tangent. All zones share nu here.
+        if not p.get("plastic", True):
+            inclusion = np.broadcast_to(p.get("elastic_E", 0.0), E.shape)
+            if np.any(inclusion < 0) or not np.isfinite(inclusion).all():
+                raise ValueError("Invalid inclusion modulus")
+            mask = inclusion > 0
+            self.D[mask] *= (inclusion[mask] / E[mask])[:, None, None]
+            self.law = None
+            return
+        if "elastic_E" in p:
+            raise ValueError("Linear inclusions require nonlinear elastic mode")
         self.law = MohrCoulomb(
             E,
             np.full_like(E, nu),
@@ -62,9 +74,10 @@ class DuncanChang:
     def update(self, stress, de):
         from fem3d import constitutive
 
-        return constitutive(
-            stress + np.einsum("nij,nj->ni", self.D, de), self.D, self.law
-        )
+        trial = stress + np.einsum("nij,nj->ni", self.D, de)
+        if self.law is None:
+            return trial, self.D, np.zeros(len(trial))
+        return constitutive(trial, self.D, self.law)
 
     def commit(self, stress, de):
         self.refresh(self.update(stress, de)[0])
@@ -401,3 +414,222 @@ def miter_sweep(section, triangles, path, origin=0.0, order=1, spans=1):
     if np.any(det(xyz) * det(m.vertices) <= 0):
         raise ValueError("Sweep folds at an inside corner")
     return Mesh(xyz, m.corners, order)
+
+
+def arc_path(
+    solid,
+    fixed,
+    pattern,
+    step,
+    count,
+    *,
+    scale=1.0,
+    previous=None,
+    dead=None,
+    max_cuts=6,
+    max_iter=30,
+    tol=1.0e-8,
+):
+    """Static updated-normal-plane continuation along dead + lambda * pattern.
+
+    Arc coordinates are free displacements and scale times load multiplier. The
+    augmented tangent permits falling loads. History starts at lambda zero and
+    is advanced only at equilibrium. Constant pore pressure, active full mesh.
+    """
+    from fem3d import I, Result, constitutive, factor
+
+    m = solid.mesh
+    fixed = np.asarray(fixed, bool)
+    pattern = np.asarray(pattern, float)
+    dead = np.zeros_like(pattern) if dead is None else np.asarray(dead, float)
+    if (
+        fixed.shape != m.xyz.shape
+        or pattern.shape != fixed.shape
+        or dead.shape != fixed.shape
+        or not np.isfinite([pattern, dead]).all()
+        or not np.linalg.norm(pattern[~fixed])
+        or not 0 < step < np.inf
+        or not 0 < scale < np.inf
+        or not 0 < tol < 1
+        or count < 1
+        or max_cuts < 0
+        or max_iter < 1
+    ):
+        raise ValueError("Check path controls, load and restraints")
+    if solid.advanced is not None or solid.contacts is not None:
+        raise ValueError(
+            "Use elastic, Mohr-Coulomb or rock matrix and discrete members"
+        )
+    state = previous if previous is not None else solid.solve(dead, fixed)
+    if (
+        state.mesh is not m
+        or not state.active.all()
+        or len(state.pile_state) != len(solid.piles)
+    ):
+        raise ValueError("Require matching full mesh and member history")
+    free = np.flatnonzero(~fixed.ravel())
+    direction = pattern[~fixed] / scale
+    lam = 0.0
+    alpha = np.repeat(solid.biot, solid.q)[:, None] * I
+
+    def trial(state, delta, lam):
+        du = np.zeros_like(pattern)
+        du[~fixed] = delta
+        u = state.displacement + du
+        stress = state.effective + np.einsum("nij,nj->ni", solid.D, solid.strain(du))
+        D = solid.D
+        dl = 0
+        if solid.law is not None:
+            stress, D, dl = constitutive(stress, D, solid.law)
+        residual = (
+            solid.internal(stress - state.pressure[:, None] * alpha)
+            + solid.barK @ u.ravel()
+            - (dead + lam * pattern).ravel()
+        )
+        K = solid.stiffness(D)
+        histories = []
+        for member, old in zip(solid.piles, state.pile_state):
+            force, tangent, hist = member.evaluate(u, old)
+            residual += force
+            K += tangent
+            histories.append(hist)
+        return K[free][:, free], residual, u, stress, dl, tuple(histories)
+
+    K, r, *_ = trial(state, np.zeros(len(free)), 0.0)
+    if np.linalg.norm(r[free]) > tol * max(1, np.linalg.norm(dead)):
+        raise ValueError("Start must equilibrate dead load")
+    secant = np.r_[factor(K)(direction), 1.0]
+    radius = step
+    for _ in range(count):
+        normal = secant / np.linalg.norm(secant)
+        for cut in range(max_cuts + 1):
+            inc = radius * normal
+            try:
+                for it in range(max_iter + 1):
+                    target = lam + inc[-1] / scale
+                    K, r, u, stress, dl, hist = trial(state, inc[:-1], target)
+                    error = np.linalg.norm(r[free]) / max(
+                        1.0, np.linalg.norm(dead + target * pattern)
+                    )
+                    gap = normal @ inc - radius
+                    if (
+                        error < tol
+                        and abs(gap) < tol * radius
+                        and np.linalg.norm(inc) <= 2 * radius
+                    ):
+                        break
+                    if it == max_iter or not np.isfinite(error):
+                        raise ArithmeticError("Arc correction failed")
+                    J = sp.bmat(
+                        [
+                            [K, sp.csr_matrix(-direction[:, None])],
+                            [
+                                sp.csr_matrix(normal[None, :-1]),
+                                sp.csr_matrix([[normal[-1]]]),
+                            ],
+                        ],
+                        format="csc",
+                    )
+                    inc -= factor(J)(np.r_[r[free], gap])
+                break
+            except ArithmeticError:
+                if cut == max_cuts:
+                    raise
+                radius /= 2
+        state = Result(
+            m,
+            u,
+            stress,
+            state.pressure.copy(),
+            r.reshape(u.shape),
+            state.plastic + dl,
+            state.active.copy(),
+            error,
+            it,
+            pile_state=hist,
+        )
+        lam = target
+        secant = inc
+        yield lam, state
+        radius = min(step, radius * 1.25)
+
+
+class SofteningMC:
+    """Mohr-Coulomb with a linear decay in equivalent plastic shear displacement.
+
+    The increment is band width times sqrt(2 dev(ep):dev(ep)). A simple shear
+    increment therefore contributes width times absolute engineering shear.
+    Cohesion and tan(phi) soften together. Specify the band width normal to the
+    expected localization plane for elongated elements.
+    """
+
+    def __init__(self, stress, spec, history):
+        self.p = spec
+        n = len(stress)
+        self.history = np.zeros((n, 1)) if history is None else history.copy()
+        if self.history.shape != (n, 1) or np.any(self.history < 0):
+            raise ValueError("Invalid accumulated slip")
+        self.E, self.nu, self.D, self.width = [
+            spec[k] for k in ("_E", "_nu", "_D", "band_width")
+        ]
+        self.G = self.E / (2 * (1 + self.nu))
+        self.end = spec["critical_slip"]
+        if (
+            not 0 < self.end < np.inf
+            or not np.all(np.isfinite(self.width))
+            or np.min(self.width) <= 0
+            or not 0 <= spec["residual_c"] <= spec["c"] < np.inf
+            or not 0 <= spec["residual_phi"] <= spec["phi"] < 90
+        ):
+            raise ValueError("Check peak and residual strengths, slip and band width")
+
+    def response(self, trial, slip):
+        from fem3d import constitutive
+        from mohr_coulomb import MohrCoulomb
+
+        p = self.p
+        t = np.clip(slip / self.end, 0, 1)
+        c = p["c"] * (1 - t) + t * p["residual_c"]
+        a, b = np.tan(np.radians([p["phi"], p["residual_phi"]]))
+        phi = np.degrees(np.arctan((1 - t) * a + t * b))
+        law = MohrCoulomb(
+            self.E, self.nu, phi, c, np.minimum(p["dilation"], phi), p["tension"]
+        )
+        return constitutive(trial.copy(), self.D, law)
+
+    def integrate(self, stress, de, tangent):
+        trial = stress + np.einsum("nij,nj->ni", self.D, de)
+        old = self.history[:, 0]
+        slip = old.copy()
+        for _ in range(50):
+            s, D, dl = self.response(trial, slip)
+            dev = trial - s
+            dev[:, :3] -= dev[:, :3].mean(1, keepdims=True)
+            metric = dev * np.array([1, 1, 1, 2, 2, 2])
+            norm = np.sqrt((metric * dev).sum(1))
+            coeff = self.width / (np.sqrt(2) * self.G)
+            current = old + coeff * norm
+            if np.max(abs(current - slip)) < 1e-9 * self.end:
+                break
+            slip = current
+        else:
+            raise ArithmeticError(
+                "Local softening iteration failed. Check band width and slip scale."
+            )
+        if tangent and np.any((norm > 0) & (slip < self.end)):
+            # Implicit derivative of slip = old + coeff * norm(trial-s(slip)).
+            h = self.end * 1.0e-6
+            ds = (self.response(trial, slip + h)[0] - s) / h
+            v = metric * (coeff / np.maximum(norm, 1e-30))[:, None]
+            den = 1 + (v * ds).sum(1)
+            if np.any(den <= 1.0e-8):
+                raise ArithmeticError("Local snap-back exceeds slip resolution")
+            dw = np.einsum("ni,nij->nj", v, self.D - D) / den[:, None]
+            D = D + ds[:, :, None] * dw[:, None, :]
+        return s, D, dl, current
+
+    def update(self, stress, de):
+        return self.integrate(stress, de, True)[:3]
+
+    def commit(self, stress, de):
+        self.history[:, 0] = self.integrate(stress, de, False)[3]

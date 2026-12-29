@@ -1,6 +1,6 @@
 # Geo Freeware 3D finite elements
 
-[Latest 3D FEM comparison](FEM3D_CHECK.md) · [Prior XSLOPE review](FEM3D_REVIEW.md) · [Previous comparison](FEM3D_UPDATE.md)
+[Latest 3D FEM comparison](FEM3D_REPEAT.md) · [Previous verification](FEM3D_CHECK.md) · [Prior XSLOPE review](FEM3D_REVIEW.md) · [Previous comparison](FEM3D_UPDATE.md)
 
 [Updated 3D verification audit](FEM3D_AUDIT.md) · [Coverage](examples/FEM3D_COVERAGE.csv) · [Measurements](examples/FEM3D_COMPARISON.csv)
 

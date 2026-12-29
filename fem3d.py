@@ -53,9 +53,9 @@ def constitutive(trial, D, law):
     return trial, tangent, dl
 
 
-def factor(K):
+def factor(K, *, ordering="COLAMD"):
     try:
-        lu = splu(K.tocsc())
+        lu = splu(K.tocsc(), permc_spec=ordering)
     except RuntimeError as exc:
         raise ArithmeticError(
             "Singular system. Check connectivity and restraints."
@@ -135,9 +135,17 @@ class Solid(Procedures):
             "ssc",
             "cyclic",
             "duncan",
+            "softening_mc",
             "mcc",
         ):
             self.advanced = dict(strength)
+            if strength["model"] == "softening_mc":
+                width = self.field(
+                    strength.get("band_width", np.cbrt(self.mesh.volume))
+                )
+                self.advanced.update(
+                    _E=e, _nu=v, _D=self.D, band_width=np.repeat(width, self.q)
+                )
             strength = None
         self.law = None
         if strength is not None:
@@ -615,6 +623,8 @@ class Solid(Procedures):
         cyclic=None,
         viscosity=0.0,
         control=None,
+        reuse_lu=False,
+        prescribed=None,
         initial=None,
         max_cuts=0,
         max_iter=35,
@@ -623,14 +633,65 @@ class Solid(Procedures):
         """Taylor-Hood u-p, backward Euler. Zero initial increments, excess pressure, prescribed drains.
         storage in inverse stress. Supply absolute loads including the initial load.
         Optional xyz ground acceleration(t) uses average-acceleration Newmark.
-        cyclic is a ByrnePressure contraction law at Gauss points. Its volumetric
+        prescribed(time) sets absolute displacement on constrained DOFs.
+        reuse_lu uses a previous tangent as a GMRES preconditioner.
+        cyclic is a contraction law at Gauss points. Its volumetric
         contraction enters fluid continuity as a source. Pressure is solved, not
         clipped to the material law's scalar estimate. Initial pressure must be zero.
         viscosity is an optional stiffness-proportional retardation time.
         control=(weights, target(t)) adjusts the multiplier of a constant load
         pattern so weights.ravel() @ displacement.ravel() equals target(t).
         """
-        from scipy.sparse import bmat
+        from scipy.sparse import bmat, diags
+        from scipy.sparse.linalg import LinearOperator, gmres
+
+        # Reuse the last direct factorization as a preconditioner only. Every step
+        # solves the current tangent and still checks both nonlinear residuals.
+        preconditioner = None
+
+        def linear_solver(A):
+            nonlocal preconditioner
+            if not reuse_lu:
+                return factor(A)
+
+            # Balance pressure and displacement units before ordering the mixed
+            # matrix. Prefer diagonal pivots to preserve the sparse graph.
+            def fresh():
+                nonlocal preconditioner
+                diagonal = abs(A.diagonal())
+                scale = 1 / np.sqrt(np.where(diagonal > 0, diagonal, 1.0))
+                D = diags(scale)
+                try:
+                    lu = splu(
+                        (D @ A @ D).tocsc(),
+                        permc_spec="MMD_AT_PLUS_A",
+                        diag_pivot_thresh=0.001,
+                        options={"SymmetricMode": True},
+                    )
+                except RuntimeError as exc:
+                    raise ArithmeticError("Singular coupled system") from exc
+                preconditioner = LinearOperator(
+                    A.shape, matvec=lambda b: scale * lu.solve(b * scale), dtype=A.dtype
+                )
+
+            if preconditioner is None:
+                fresh()
+
+            def apply(rhs):
+                x, info = gmres(
+                    A, rhs, M=preconditioner, rtol=1e-9, atol=0, restart=20, maxiter=2
+                )
+                if info == 0 and np.isfinite(x).all():
+                    return x
+                fresh()
+                x = preconditioner @ rhs
+                if not np.isfinite(x).all() or np.linalg.norm(
+                    A @ x - rhs
+                ) > 1.0e-7 * max(1.0e-12, np.linalg.norm(rhs)):
+                    raise ArithmeticError("Inaccurate mixed system solve")
+                return x
+
+            return apply
 
         m = self.mesh
         t = np.asarray(times, float)
@@ -805,6 +866,17 @@ class Solid(Procedures):
             pn = p.copy()
             pn[drained] = snapshot(boundary_pressure, time)[drained]
             un = u.copy()
+            if prescribed is not None:
+                values = np.asarray(prescribed(time), float)
+                if (
+                    values.shape != fixed.shape
+                    or not np.isfinite(values).all()
+                    or np.any(values[~fixed])
+                ):
+                    raise ValueError(
+                        "Specify finite movements only on fixed components"
+                    )
+                un[fixed.ravel()] = values[fixed]
             try:
                 for it in range(max_iter + 1):
                     de = self.strain((un - u).reshape(-1, 3))
@@ -863,7 +935,7 @@ class Solid(Procedures):
                                 @ P
                             )
                         try:
-                            solve = factor(
+                            solve = linear_solver(
                                 bmat([[Ku, -C], [C.T, M + dt * D]], format="csc")
                             )
                         except ArithmeticError:

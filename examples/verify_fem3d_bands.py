@@ -8,7 +8,11 @@ from examples.verify_fem3d_native import ramp
 if __name__ == "__main__":
     w = None
     for direct in (
-        [True] if "--tresca" in sys.argv or "--isochoric" in sys.argv else [True, False]
+        [False]
+        if "--rapid" in sys.argv
+        else [True]
+        if "--tresca" in sys.argv or "--isochoric" in sys.argv
+        else [True, False]
     ):
         try:
             for r in ramp(
@@ -17,6 +21,12 @@ if __name__ == "__main__":
                 direct=direct,
                 diagnostics=True,
                 graded=True,
+                half_steps="--half" in sys.argv,
+                cubic="--cubic" in sys.argv,
+                alternating="--alternate" in sys.argv,
+                return_steps=2 if "--substep" in sys.argv else 1,
+                reflected="--reflected" in sys.argv,
+                crossed=2 if "--fine" in sys.argv else int("--crossed" in sys.argv),
                 mean_dilatation="--bbar" in sys.argv,
                 tresca="--tresca" in sys.argv,
                 isochoric="--isochoric" in sys.argv,

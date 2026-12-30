@@ -13,7 +13,13 @@ if __name__ == "__main__":
     for n in [2, 8]:
         try:
             for q, y, target, error in sand(
-                sys.argv[1], 10, midpoint=True, increments=n
+                sys.argv[1],
+                10,
+                midpoint=True,
+                increments=n,
+                full_path="--full-path" in sys.argv,
+                state_exponent=0.25 if "--state" in sys.argv else 0.0,
+                corrections=3 if "--iterate" in sys.argv else 1,
             ):
                 w.writerow(
                     [n, q, y, target, error, 100 * (y / target - 1) if target else ""]

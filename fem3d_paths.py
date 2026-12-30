@@ -56,13 +56,23 @@ class DuncanChang:
         if min(strength) <= 0:
             raise ValueError("Positive shear strength required")
         level = np.minimum(1, q / strength)
+        # Stress-state parameter for unloading/reloading. At equal mobilization
+        # rising confinement is primary loading. Zero preserves ratio-only history.
+        exponent = p.get("state_exponent", 0.0)
+        if not 0 <= exponent <= 1:
+            raise ValueError("Confinement exponent must be between zero and one")
+        # Apply the stiffness floor to E independently from the path index.
+        # Beyond peak, clipping the latter too could misidentify continuing
+        # shearing at falling confinement as unloading.
+        path = q / strength if p.get("full_path", False) else level
+        state = path * (minor / a) ** exponent
         K = np.where(
-            level + 1e-8 < self.history[:, 0],
+            state + 1e-8 < self.history[:, 0],
             p.get("Kur", p["K"]),
             p["K"] * (1 - p["rf"] * level) ** 2,
         )
         E = K * a * (minor / a) ** p["n"]
-        self.history[:, 0] = np.maximum(self.history[:, 0], level)
+        self.history[:, 0] = np.maximum(self.history[:, 0], state)
         self.D = (
             E[:, None, None]
             / (1 + nu)
@@ -123,17 +133,27 @@ class DuncanChang:
             (raw < 1) / strength
         )[:, None]
         width = p.get("reversal_band", 0.05)
-        t = np.clip((self.history[:, 0] - level) / width, 0, 1)
+        exponent = p.get("state_exponent", 0.0)
+        factor = (minor / a) ** exponent
+        path = level
+        dpath = dl
+        if p.get("full_path", False):
+            path = raw
+            dpath = (
+                projector(2) - projector(0) - dminor * (raw * k)[:, None]
+            ) / strength[:, None]
+        dstate = factor[:, None] * (dpath + dminor * (path * exponent / minor)[:, None])
+        t = np.clip((self.history[:, 0] - path * factor) / width, 0, 1)
         unload = t * t * (3 - 2 * t)
         load = p["K"] * (1 - p["rf"] * level) ** 2
         reload = p.get("Kur", p["K"])
         K = load + (reload - load) * unload
         dK = (
-            -2 * p["rf"] * p["K"] * (1 - p["rf"] * level) * (1 - unload)
-            - (reload - load) * 6 * t * (1 - t) / width
+            dl * (-2 * p["rf"] * p["K"] * (1 - p["rf"] * level) * (1 - unload))[:, None]
+            - dstate * ((reload - load) * 6 * t * (1 - t) / width)[:, None]
         )
         base = a * (minor / a) ** p["n"]
-        dE = base[:, None] * (dl * dK[:, None] + dminor * (K * p["n"] / minor)[:, None])
+        dE = base[:, None] * (dK + dminor * (K * p["n"] / minor)[:, None])
         E = base * K
         inclusion = np.broadcast_to(p.get("elastic_E", 0), E.shape)
         E = np.where(inclusion > 0, inclusion, E)
@@ -843,7 +863,9 @@ def adaptive_path(
         }
 
 
-def duncan_step(solid, previous, fixed, load, **options):
+def duncan_step(
+    solid, previous, fixed, load, *, corrections=1, relaxation=1.0, **options
+):
     """Globally equilibrated midpoint step for a nonlinear elastic solid.
 
     Use a frozen-modulus prediction to evaluate confined stiffness at
@@ -862,5 +884,59 @@ def duncan_step(solid, previous, fixed, load, **options):
     work = copy(solid)
     work.advanced = dict(solid.advanced, integration="start")
     pred = work.solve(load, fixed, previous=previous, **options)
-    work.advanced.update(integration="predictor", _predicted=pred.effective)
-    return work.solve(load, fixed, previous=previous, **options)
+    if not isinstance(corrections, int) or corrections < 1 or not 0 < relaxation <= 1:
+        raise ValueError("Require positive correction count and relaxation in (0,1]")
+    estimate = pred.effective
+    # Fixed iteration budget. Check step and correction sensitivity separately.
+    for _ in range(corrections):
+        work.advanced.update(integration="predictor", _predicted=estimate)
+        result = work.solve(load, fixed, previous=previous, **options)
+        estimate = (1 - relaxation) * estimate + relaxation * result.effective
+    return result
+
+
+def duncan_controlled(
+    solid,
+    previous,
+    fixed,
+    start_load,
+    end_load,
+    *,
+    rtol=0.01,
+    atol=1e-9,
+    depth=5,
+    **options,
+):
+    """Step doubling with a full-field displacement increment error budget.
+
+    Keep the two-half-step history. Both trials restart at the same
+    committed stress. Fail explicitly if the tolerance cannot be met.
+    """
+    if (
+        not 0 < rtol < 1
+        or not np.isfinite(atol)
+        or atol <= 0
+        or not isinstance(depth, int)
+        or depth < 0
+    ):
+        raise ValueError("Invalid local error controls")
+
+    def advance(state, a, b, level, coarse=None):
+        mid = (a + b) / 2
+        if coarse is None:
+            coarse = duncan_step(solid, state, fixed, b, **options)
+        half = duncan_step(solid, state, fixed, mid, **options)
+        fine = duncan_step(solid, half, fixed, b, **options)
+        err = np.linalg.norm(fine.displacement - coarse.displacement)
+        scale = np.linalg.norm(fine.displacement - state.displacement)
+        if err <= atol + rtol * scale:
+            return fine, 2
+        if not level:
+            raise ArithmeticError("Duncan step doubling exhausted refinement")
+        left, n = advance(state, a, mid, level - 1, half)
+        right, k = advance(left, mid, b, level - 1)
+        return right, n + k
+
+    return advance(
+        previous, np.asarray(start_load, float), np.asarray(end_load, float), depth
+    )

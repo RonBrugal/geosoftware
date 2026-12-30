@@ -9,10 +9,10 @@ from examples.verify_fem3d_orbits import INTACT, cube, material
 from fem3d_interaction import BiaxialMobility
 
 
-def intact():
+def intact(*, dilation_memory=False):
     n, g, r = np.array(INTACT[:-1]).T
     curve = material().curve.fit_stages(g / 100, n, r)
-    return BiaxialMobility(curve, 34, 27, 4)
+    return BiaxialMobility(curve, 34, 27, 4, dilation_memory=dilation_memory)
 
 
 def stress(samples, amplitude):

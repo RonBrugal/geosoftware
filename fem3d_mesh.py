@@ -51,11 +51,12 @@ def axis(x):
 class Mesh:
     """Input is corner coordinates and four indices per cell. Shared midsides are generated."""
 
-    def __init__(self, xyz, cells, order=2):
+    def __init__(self, xyz, cells, order=2, *, cubic_rule=False):
         p = np.asarray(xyz, float)
         c = np.asarray(cells)
         if (
-            order not in (1, 2)
+            (cubic_rule and order != 2)
+            or order not in (1, 2)
             or p.ndim != 2
             or p.shape[1] != 3
             or not np.isfinite(p).all()
@@ -96,6 +97,15 @@ class Mesh:
             self.cells = np.column_stack((c, len(p) + ix.reshape(-1, 6)))
             b = (5 - np.sqrt(5)) / 20
             self.L = np.eye(4) * (1 - 4 * b) + b
+            if cubic_rule:
+                # Two symmetric four-point orbits with equal positive weights.
+                # Averaged t^2 = 1/5 and t^3 = 1/15 integrate all cubics.
+                self.L = np.vstack(
+                    [
+                        0.25 + t * (np.eye(4) - 0.25)
+                        for t in (0.5481728219499559, -0.3154465997208117)
+                    ]
+                )
         self.dofs = (3 * self.cells[:, :, None] + np.arange(3)).reshape(len(c), -1)
         self.ndof = 3 * len(self.xyz)
         self.weights = np.repeat(self.volume / len(self.L), len(self.L))
@@ -159,11 +169,54 @@ class Mesh:
         return mesh
 
     @classmethod
-    def box(cls, x, y, z, order=2):
+    def crossed(cls, x, y, z, order=2):
+        """Sweep a symmetric four-triangle fan per x-z rectangle.
+
+        Removes the single preferred diagonal of a box grid. Keep all load
+        breakpoints in x and layer elevations in z for contact alignment.
+        """
+        x, z = axis(x), axis(z)
+        points = [(a, b) for a in x for b in z]
+        cells = []
+        for i in range(len(x) - 1):
+            for j in range(len(z) - 1):
+                a = i * len(z) + j
+                b = a + len(z)
+                center = len(points)
+                points.append(((x[i] + x[i + 1]) / 2, (z[j] + z[j + 1]) / 2))
+                cells.extend(
+                    [
+                        [a, b, center],
+                        [b, b + 1, center],
+                        [b + 1, a + 1, center],
+                        [a + 1, a, center],
+                    ]
+                )
+        return cls.sweep(points, cells, y, order)
+
+    @classmethod
+    def box(cls, x, y, z, order=2, *, alternating=False):
+        """Sweep a structured section with uniform or checkerboard diagonals."""
         x, z = axis(x), axis(z)
         nodes = np.array([(i, k) for i in x for k in z])
         m = len(z)
         ids = np.arange(len(nodes)).reshape(-1, m)[:-1, :-1].ravel()
+        if alternating:
+            flip = (ids // m + ids % m) % 2 == 1
+            a, b, c, d = ids, ids + m, ids + m + 1, ids + 1
+            left = np.where(flip, b, a)
+            right = np.where(flip, d, c)
+            return cls.sweep(
+                nodes,
+                np.vstack(
+                    (
+                        np.c_[left, np.where(flip, c, b), right],
+                        np.c_[left, np.where(flip, a, d), right],
+                    )
+                ),
+                y,
+                order,
+            )
         return cls.sweep(
             nodes,
             np.vstack(
@@ -245,6 +298,54 @@ class Mesh:
                 ],
             ]
         )
+
+    def water_load(self, mask, level, gamma=9.81):
+        """Inward hydrostatic traction on the submerged part of T4/T10 faces.
+
+        level is an elevation or an elevation at each corner node, interpolated
+        linearly within each face. Integrate pressure times the original shape
+        functions over the clipped polygon using a cubic triangle rule.
+        """
+        mask = np.asarray(mask)
+        head = np.broadcast_to(level, (len(self.vertices),)) - self.vertices[:, 2]
+        if (
+            mask.dtype.kind != "b"
+            or mask.shape != (len(self.faces),)
+            or not np.isfinite(head).all()
+            or not 0 < gamma < np.inf
+        ):
+            raise ValueError("Check boundary mask, level and unit weight")
+        force = np.zeros_like(self.xyz)
+        rule = np.vstack([np.ones(3) / 3, np.eye(3) * 0.4 + 0.2])
+        w = np.array([-27, 25, 25, 25]) / 48
+        for face in np.flatnonzero(mask):
+            ids = self.faces[face]
+            h = head[ids]
+            if h.max() <= 0:
+                continue
+            polygon = []
+            for j, v in enumerate(np.eye(3)):
+                u = np.eye(3)[j - 1]
+                if h[j - 1] * h[j] < 0:
+                    polygon.append(u + (v - u) * h[j - 1] / (h[j - 1] - h[j]))
+                if h[j] >= 0:
+                    polygon.append(v)
+            nodes = self.face_nodes(ids[None])[0]
+            for j in range(2, len(polygon)):
+                sub = np.array([polygon[0], polygon[j - 1], polygon[j]])
+                a, b, c = sub @ self.vertices[ids]
+                normal = np.cross(b - a, c - a) / 2
+                owner = self.vertices[self.corners[self.owner[face]]].mean(0)
+                if normal @ (owner - a) < 0:
+                    normal = -normal
+                L = rule @ sub
+                N = (
+                    L
+                    if self.order == 1
+                    else np.c_[L * (2 * L - 1), 4 * L[:, [0, 0, 1]] * L[:, [1, 2, 2]]]
+                )
+                force[nodes] += gamma * np.outer((w * (L @ h)) @ N, normal)
+        return force
 
     def traction(self, mask, vector, *, projected=False, faces=None):
         """Uniform force per actual face area, or per horizontal projected area."""

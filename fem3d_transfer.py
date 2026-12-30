@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.sparse import diags, kron
+from scipy.sparse import bsr_matrix, diags, kron
 from scipy.sparse.linalg import spsolve
 
 
@@ -27,6 +27,8 @@ class ShaftSoil:
     adhesion: float = 1
     multiplier: float = 1
     reference_cover: float = 1
+    lateral_interaction: bool = False
+    motion_at_slip: float = 1.0  # fraction of head motion just above slip plane
 
     def properties(self, station, axis, shaft):
         if (
@@ -49,6 +51,7 @@ class ShaftSoil:
             or not 0 <= self.phi < 90
             or not 0 <= self.dip < 90
             or not 0 <= self.adhesion <= 1
+            or not 0 <= self.motion_at_slip <= 1
             or not 0 < self.multiplier <= 1
             or min(self.gamma, *self.widths, self.perimeter, self.reference_cover) <= 0
             or self.phi == 0
@@ -71,6 +74,28 @@ class ShaftSoil:
         return self.multiplier * tangent, self.multiplier * cap
 
 
+def _reaction(displacement, k, cap, coupled):
+    """Hyperbolic resistance and consistent local 3 by 3 derivative.
+
+    In coupled mode both transverse components share one elliptical limit.
+    Axial sliding retains its own independent cap.
+    """
+    trial = k * displacement
+    ratio = cap / np.hypot(trial, cap)
+    tangent = np.eye(3) * (k * ratio**3)[..., None]
+    if coupled:
+        t = trial[..., :2]
+        a = k[..., :2]
+        c = cap[..., :2]
+        factor = (1 + np.sum((t / c) ** 2, axis=-1, keepdims=True)) ** (-0.5)
+        ratio[..., :2] = factor
+        tangent[..., :2, :2] = (
+            np.eye(2) * (a * factor)[..., None]
+            - (t * factor**3)[..., None] * (t * a / c**2)[..., None, :]
+        )
+    return trial * ratio, tangent
+
+
 def _nonlinear(K, ground, edge, depth, soil, axis, shaft):
     # Two sets of springs at the slip station. Split before evaluating the
     # nonlinear reaction so opposing slip does not cancel before yielding.
@@ -83,12 +108,12 @@ def _nonlinear(K, ground, edge, depth, soil, axis, shaft):
     k, cap = [x.reshape(2, -1, 3) for x in (k, cap)]
     imposed = np.stack([ground, np.zeros_like(ground)])[:, None, :]
 
+    imposed = imposed * (1 - (1 - soil.motion_at_slip) * station[..., None] / depth)
+
     def response(u):
-        trial = k * (imposed - u)
-        norm = np.hypot(trial, cap)
-        ratio = np.divide(cap, norm, out=np.zeros_like(norm), where=norm > 0)
-        force = trial * ratio * moving[:, :, None]
-        tangent = (k * ratio**3 * moving[:, :, None]).sum(0)
+        stress, jac = _reaction(imposed - u, k, cap, soil.lateral_interaction)
+        force = stress * moving[..., None]
+        tangent = (jac * moving[..., None, None]).sum(0)
         return force, tangent, K @ u.ravel() - force.sum(0).ravel()
 
     u = np.zeros((len(left), 3))
@@ -100,7 +125,7 @@ def _nonlinear(K, ground, edge, depth, soil, axis, shaft):
         # using the distributed reaction tangents (K annihilates translations).
         floor = 10 * np.finfo(float).eps * np.linalg.norm(abs(K) @ abs(u.ravel()))
         if error <= 1e-9 * max(1, np.linalg.norm(force)) + floor:
-            u += force.sum((0, 1)) / tangent.sum(0)
+            u += np.linalg.solve(tangent.sum(0), force.sum((0, 1)))
             force, _, r = response(u)
             if np.linalg.norm(r) <= 1e-8 * max(
                 1, np.linalg.norm(force)
@@ -108,7 +133,10 @@ def _nonlinear(K, ground, edge, depth, soil, axis, shaft):
                 1, np.linalg.norm(force)
             ):
                 return u, force[0].sum(0), force.sum((0, 1))
-        delta = spsolve((K + diags(tangent.ravel())).tocsc(), r).reshape(u.shape)
+        blocks = bsr_matrix(
+            (tangent, np.arange(len(u)), np.arange(len(u) + 1)), shape=K.shape
+        )
+        delta = spsolve((K + blocks).tocsc(), r).reshape(u.shape)
         for j in range(20):
             trial = u - delta * 0.5**j
             if np.linalg.norm(response(trial)[2]) < error:
@@ -137,7 +165,7 @@ def slip_force(
     Coordinates and displacement are global. Depth is along the beam.
     EI gives stiffness for deflection in each transverse direction.
     shaft contains two transverse stiffnesses and one axial stiffness per
-    length. Supply ShaftSoil for depth-dependent hyperbolic springs. The moving mass translates uniformly from the head to depth.
+    length. Supply ShaftSoil for depth-dependent hyperbolic springs. Motion varies linearly from displacement at the head to motion_at_slip times displacement just above the slip plane.
     """
     axis = np.asarray(axis, float)
     transverse = np.asarray(transverse, float)
@@ -191,3 +219,79 @@ def slip_force(
         "balance": balance @ transform,
         "displacement": u @ transform,
     }
+
+
+def elastic_shafts(stiffness, members):
+    """Couple axial shafts to one restrained linear FE host, including group effects.
+
+    Each member is (stations, EA, bond, projection, loads). Projection maps
+    free host DOFs to axial wall motion at stations. Bond stiffness is force
+    per unit shaft length per relative displacement. The load vector acts
+    on the bar nodes, independently of the host. No tip springs or slip cap.
+    """
+    from scipy import sparse as sp
+
+    K = sp.csr_matrix(stiffness)
+    if K.shape[0] != K.shape[1] or not members or not np.isfinite(K.data).all():
+        raise ValueError("Require a square host stiffness and at least one shaft")
+    blocks = [K]
+    rhs = [np.zeros(K.shape[0])]
+    coupling = []
+    for stations, EA, bond, projection, loads in members:
+        P = sp.csr_matrix(projection)
+        x = np.asarray(stations, float)
+        n = len(x)
+        if (
+            x.shape != (n,)
+            or n < 2
+            or np.shape(loads) != (n,)
+            or P.shape != (n, K.shape[0])
+            or not np.isfinite(np.r_[x, EA, bond, P.data, loads]).all()
+            or not (EA > 0 and bond > 0)
+            or np.any(np.diff(x) <= 0)
+        ):
+            raise ValueError(
+                "Check shaft stations, loads, properties and wall projection"
+            )
+        L = np.diff(x)
+        B = sp.diags([-np.ones(n - 1), np.ones(n - 1)], [0, 1], shape=(n - 1, n))
+        blocks.append(B.T @ sp.diags(EA / L) @ B)
+        rhs.append(np.asarray(loads, float))
+        # Consistent integral of linearly interpolated slip energy.
+        C = sp.diags([L, 2 * (np.r_[0, L] + np.r_[L, 0]), L], [-1, 0, 1]) * (bond / 6)
+        coupling.append((P, C, bond))
+    total = sp.block_diag(blocks, format="csr")
+    offset = K.shape[0]
+    operators = []
+    for P, C, bond in coupling:
+        n = P.shape[0]
+        S = sp.hstack(
+            [
+                -P,
+                sp.csr_matrix((n, offset - K.shape[0])),
+                sp.eye(n),
+                sp.csr_matrix((n, total.shape[0] - offset - n)),
+            ],
+            format="csr",
+        )
+        total += S.T @ C @ S
+        operators.append(S)
+        offset += n
+    f = np.concatenate(rhs)
+    u = spsolve(total.tocsc(), f)
+    residual = np.linalg.norm(total @ u - f)
+    if not residual <= 1.0e-8 * max(np.linalg.norm(f), 1.0e-15):
+        raise ArithmeticError("Host and shafts did not equilibrate")
+    responses = []
+    offset = K.shape[0]
+    for S, (P, C, bond) in zip(operators, coupling):
+        slip = S @ u
+        responses.append(
+            {
+                "displacement": u[offset : offset + len(slip)],
+                "transfer": C @ slip,
+                "shear_per_length": bond * slip,
+            }
+        )
+        offset += len(slip)
+    return u[: K.shape[0]], responses, residual

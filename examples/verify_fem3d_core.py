@@ -93,7 +93,7 @@ def duncan(add):
             )
 
 
-def sand(add, *, rigid=False, arc=False):
+def sand(add, *, rigid=False, arc=False, elastic_steps=0):
     m = Mesh.box(
         [0, 0.0508333, 0.1016667, 0.16, 0.25, 0.45, 0.8, 1.2, 1.77],
         [0, 0.1],
@@ -113,6 +113,10 @@ def sand(add, *, rigid=False, arc=False):
         "p_ref": 2116.22,
         "phi": 35.5,
     }
+    if elastic_steps:
+        if arc or elastic_steps < 1 or not isinstance(elastic_steps, int):
+            raise ValueError("Use positive integer elastic steps under load control")
+        spec.update(plastic=False, Kur=3000)
     s = Solid(m, 20000, 0.35, gamma=91, strength=spec)
     f = s.gravity()
     mask = ((z[m.faces] == 3.33) & (x[m.faces] < 0.102)).all(1)
@@ -124,6 +128,20 @@ def sand(add, *, rigid=False, arc=False):
         fixed[footprint, 0] = True
         ties.append(3 * np.flatnonzero(footprint) + 2)
     initial_state = s.solve(f, fixed, initial=initial, steps=12, ties=ties)
+    if elastic_steps:
+        from fem3d_paths import duncan_step
+
+        state = initial_state
+        for j in range(1, 12 * elastic_steps + 1):
+            q = 2.5 * j / elastic_steps
+            state = duncan_step(s, state, fixed, f + q * unit, ties=ties)
+            if j % elastic_steps == 0:
+                # Work-conjugate displacement relative to the gravity state.
+                settlement = np.sum(
+                    unit * (state.displacement - initial_state.displacement)
+                ) / (-unit[:, 2].sum())
+                add(q, "in", 12 * settlement, state.residual)
+        return
     if arc:
         from fem3d_paths import arc_path
 

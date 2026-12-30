@@ -80,6 +80,25 @@ def constitutive(trial, D, law):
     return trial, tangent, dl
 
 
+def substep_return(stress, increment, D, law, count, compliance=None):
+    """Integrate a straight strain path. Chain all local derivatives back to the global increment."""
+    if not isinstance(count, int) or count < 1:
+        raise ValueError("Require at least one constitutive substep")
+    elastic = np.einsum("nij,nj->ni", D, increment / count)
+    if count == 1:
+        return constitutive(stress + elastic, D, law)
+    if compliance is None:
+        compliance = np.linalg.inv(D)
+    total = np.zeros(len(stress))
+    derivative = np.zeros_like(D)
+    for _ in range(count):
+        stress, J, plastic = constitutive(stress + elastic, D, law)
+        # J maps strain to stress, J @ compliance maps trial stress to returned stress.
+        derivative = J / count + J @ (compliance @ derivative)
+        total += plastic
+    return stress, derivative, total
+
+
 def factor(K, *, ordering="COLAMD"):
     try:
         lu = splu(K.tocsc(), permc_spec=ordering)
@@ -248,6 +267,71 @@ class Solid(Procedures):
             dofs = m.dofs[lo:stop]
             K += assemble(k, dofs, dofs, K.shape)
         return K
+
+    def far_field(self, mask, origin):
+        """Static elastic infinite elements on a star-shaped outer boundary.
+
+        Return a stiffness to add to stiffness() for linear static solves.
+        Interior faces and symmetry planes must be excluded. Continue each
+        adjacent elastic material radially and assume u(r)=u(1)/r for r>=1,
+        where r is the scale factor measured from origin. No body forces
+        or prestress in the exterior. Rays must not overlap.
+        """
+        m = self.mesh
+        mask = np.asarray(mask)
+        origin = np.asarray(origin, float)
+        if (
+            mask.dtype.kind != "b"
+            or mask.shape != (len(m.faces),)
+            or not mask.any()
+            or origin.shape != (3,)
+            or not np.isfinite(origin).all()
+        ):
+            raise ValueError("Supply outer faces and a finite radial origin")
+        faces = m.faces[mask]
+        owners = m.owner[mask]
+        nodes = m.face_nodes(faces)
+        xyz = m.vertices[faces] - origin
+        a, b, c = xyz.transpose(1, 0, 2)
+        normal = np.cross(b - a, c - a)
+        inward = m.vertices[m.corners[owners]].mean(1) - origin - a
+        if np.any(np.sum(normal * a, 1) * np.sum(normal * inward, 1) >= 0):
+            raise ValueError("Origin must lie strictly inside each boundary plane")
+        dofs = (3 * nodes[:, :, None] + np.arange(3)).reshape(len(nodes), -1)
+        D = self.D[owners * self.q]
+        k = np.zeros((len(nodes), dofs.shape[1], dofs.shape[1]))
+        dl = np.array([[-1.0, -1.0], [1, 0], [0, 1]])
+        i, j = np.triu_indices(3, 1)
+        # The r^-4 from the two displacement gradients cancels r^2
+        # from the Jacobian leaving integral_1^infinity r^-2 dr = 1.
+        # Six-point rule integrates degree-four angular terms exactly.
+        for x, w in (
+            (0.445948490915965, 0.111690794839005),
+            (0.091576213509771, 0.054975871827661),
+        ):
+            for L in np.eye(3) * (1 - 3 * x) + x:
+                N, dN = L, dl
+                if m.order == 2:
+                    N = np.r_[L * (2 * L - 1), 4 * L[i] * L[j]]
+                    dN = np.vstack(
+                        [
+                            (4 * L[:, None] - 1) * dl,
+                            4 * (L[i, None] * dl[j] + L[j, None] * dl[i]),
+                        ]
+                    )
+                jac = np.stack([b - a, c - a, L @ xyz], axis=2)
+                grad = np.c_[dN, -N] @ np.linalg.inv(jac)
+                strain = np.zeros((len(nodes), 6, dofs.shape[1]))
+                for row, (u, v) in enumerate(zip(A, B)):
+                    strain[:, row, u::3] = grad[:, :, v]
+                    if u != v:
+                        strain[:, row, v::3] = grad[:, :, u]
+                k += (
+                    w
+                    * abs(np.linalg.det(jac))[:, None, None]
+                    * (strain.transpose(0, 2, 1) @ D @ strain)
+                )
+        return assemble(k, dofs, dofs, (m.ndof, m.ndof))
 
     def gravity(self, active=None):
         m = self.mesh
@@ -751,6 +835,7 @@ class Solid(Procedures):
         cyclic=None,
         implicit_pressure=False,
         viscosity=0.0,
+        return_steps=1,
         control=None,
         reuse_lu=False,
         prescribed=None,
@@ -939,6 +1024,15 @@ class Solid(Procedures):
         last = None
         sigma = np.zeros((self.n * self.q, 6))
         plastic = np.zeros(len(sigma))
+        if (
+            not isinstance(return_steps, int)
+            or return_steps < 1
+            or (return_steps > 1 and (self.law is None or cyclic is not None))
+        ):
+            raise ValueError(
+                "Substeps require a plastic skeleton without cyclic overrides"
+            )
+        compliance = np.linalg.inv(self.D) if return_steps > 1 else None
         if not 0 <= viscosity < np.inf or (cyclic is not None and acceleration is None):
             raise ValueError("Check retardation time and dynamic excitation")
         if isinstance(initial, dict):
@@ -1110,7 +1204,13 @@ class Solid(Procedures):
                     tangent = self.D
                     mult = np.zeros(len(trial))
                     if self.law is not None:
-                        trial, tangent, mult = constitutive(trial, self.D, self.law)
+                        trial, tangent, mult = (
+                            substep_return(
+                                sigma, de, self.D, self.law, return_steps, compliance
+                            )
+                            if return_steps > 1
+                            else constitutive(trial, self.D, self.law)
+                        )
                     if mobility:
                         g = shear_map @ (un - origin)
                         confinement = pn if implicit_pressure else p
@@ -1289,7 +1389,18 @@ class Solid(Procedures):
                                     - Wfree @ (vol_test - source)
                                 )
                             else:
-                                sig = constitutive(sig, self.D, self.law)[0]
+                                sig = (
+                                    substep_return(
+                                        sigma,
+                                        de,
+                                        self.D,
+                                        self.law,
+                                        return_steps,
+                                        compliance,
+                                    )[0]
+                                    if return_steps > 1
+                                    else constitutive(sig, self.D, self.law)[0]
+                                )
                                 flow = (1 - alpha) * fluid_error
                             test = P.T @ (
                                 self.internal(sig)
@@ -1434,17 +1545,70 @@ class Solid(Procedures):
         initial=None,
         absorbing=None,
         springs=None,
+        consistent_boundary=False,
+        iterative_tol=None,
+        projection=None,
     ):
-        """Newmark average acceleration. Force snapshots include time zero, initially at rest."""
+        """Newmark average acceleration. Loads include time zero, initially at rest.
+
+        Supply iterative_tol for diagonally preconditioned conjugate gradients
+        on large elastic meshes. Each step requires a converged acceleration.
+        Optional sparse projection maps reduced amplitudes to full nodal
+        translations, with zero rows at supports. Start projected runs at rest.
+        """
         free, K, M = self._dynamic(fixed, g, springs)
         a, b = rayleigh
         if not 0 < dt < np.inf or not (0 <= a < np.inf and 0 <= b < np.inf):
             raise ValueError("Invalid time step or damping.")
         C = a * M + b * K
         if absorbing is not None:
-            C += self.absorbing(absorbing, g)[free][:, free]
-        solve = factor(M + 0.5 * dt * C + 0.25 * dt**2 * K)
-        u = v = np.zeros(len(free))
+            C += self.absorbing(absorbing, g, consistent=consistent_boundary)[free][
+                :, free
+            ]
+
+        if projection is not None:
+            P = csr_matrix(projection, dtype=float)
+            P.eliminate_zeros()
+            if (
+                P.shape[0] != self.mesh.ndof
+                or not 0 < P.shape[1] <= len(free)
+                or P[np.asarray(fixed, bool).ravel()].nnz
+                or not np.isfinite(P.data).all()
+                or initial is not None
+            ):
+                raise ValueError("Invalid dynamics projection or initial conditions")
+            P = P[free]
+            M, K, C = [(P.T @ v @ P).tocsr() for v in (M, K, C)]
+
+        def linear_solver(matrix):
+            if iterative_tol is None:
+                return factor(matrix)
+            from inspect import signature
+
+            from scipy.sparse.linalg import LinearOperator, cg
+
+            tolerances = {
+                "rtol" if "rtol" in signature(cg).parameters else "tol": iterative_tol
+            }
+            if not 0 < iterative_tol < 1:
+                raise ValueError("Invalid wave solver tolerance")
+            matrix = matrix.tocsr()
+            matrix.eliminate_zeros()
+            inv = 1 / matrix.diagonal()
+            pre = LinearOperator(matrix.shape, matvec=lambda x: inv * x, dtype=float)
+
+            def apply(rhs):
+                solution, info = cg(
+                    matrix, rhs, M=pre, atol=0, maxiter=500, **tolerances
+                )
+                if info or not np.isfinite(solution).all():
+                    raise ArithmeticError("Wave acceleration did not converge")
+                return solution
+
+            return apply
+
+        solve = linear_solver(M + 0.5 * dt * C + 0.25 * dt**2 * K)
+        u = v = np.zeros(M.shape[0])
         if initial is not None:
             initial = np.asarray(initial, float)
             if (
@@ -1458,14 +1622,21 @@ class Solid(Procedures):
             f = np.asarray(f, float)
             if f.shape != self.mesh.xyz.shape or not np.isfinite(f).all():
                 raise ValueError("Invalid dynamic load.")
+            q = f.ravel()[free]
+            if projection is not None:
+                q = P.T @ q
             if not i:
-                acc = factor(M)(f.ravel()[free] - K @ u)
+                acc = linear_solver(M)(q - K @ u)
             else:
                 up = u + dt * v + 0.25 * dt**2 * acc
                 vp = v + 0.5 * dt * acc
-                acc = solve(f.ravel()[free] - K @ up - C @ vp)
+                acc = solve(q - K @ up - C @ vp)
                 u = up + 0.25 * dt**2 * acc
                 v = vp + 0.5 * dt * acc
             out = np.zeros((3, self.mesh.ndof))
-            out[:, free] = [u, v, acc]
+            out[:, free] = (
+                [u, v, acc]
+                if projection is None
+                else (P @ np.column_stack([u, v, acc])).T
+            )
             yield i * dt, out.reshape(3, -1, 3)

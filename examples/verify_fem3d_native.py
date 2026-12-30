@@ -47,7 +47,18 @@ def read(folder, series, label):
     return Mesh(v[ids], t.reshape(-1, 4), 1 if e[0] == 16 else 2), doc
 
 
-def sand(folder, steps, *, integration=None, midpoint=False, increments=None):
+def sand(
+    folder,
+    steps,
+    *,
+    integration=None,
+    midpoint=False,
+    increments=None,
+    corrections=1,
+    state_exponent=0.0,
+    full_path=False,
+    control=None,
+):
     m, _doc = read(folder, "Stress", "steps=" + str(steps) + ".")
     x, y, z = m.xyz.T
     fixed = np.c_[
@@ -65,6 +76,8 @@ def sand(folder, steps, *, integration=None, midpoint=False, increments=None):
         "model": "duncan",
         "K": 300,
         "Kur": 3000,
+        "state_exponent": state_exponent,
+        "full_path": full_path,
         "nu": 0.35,
         "n": 0.55,
         "c": 0,
@@ -142,11 +155,41 @@ def sand(folder, steps, *, integration=None, midpoint=False, increments=None):
         return
     for i in range(15):
         q = 2.5 * (i + 1)
+        if control is not None:
+            from fem3d_paths import duncan_controlled
+
+            state, n = duncan_controlled(
+                s,
+                state,
+                fixed,
+                f + (q - 2.5) * unit,
+                f + q * unit,
+                rtol=control,
+                tol=1e-6,
+                corrections=corrections,
+                relaxation=0.6,
+            )
+            yield (
+                q,
+                12 * (base - state.displacement[top, 2].mean()),
+                refs[steps][i] if i < 12 else None,
+                state.residual,
+                n,
+            )
+            continue
         if midpoint:
             from fem3d_paths import duncan_step
 
             for pressure in np.linspace(q - 2.5, q, (increments or steps) + 1)[1:]:
-                state = duncan_step(s, state, fixed, f + pressure * unit, tol=1.0e-6)
+                state = duncan_step(
+                    s,
+                    state,
+                    fixed,
+                    f + pressure * unit,
+                    tol=1.0e-6,
+                    corrections=corrections,
+                    relaxation=0.6,
+                )
         else:
             state = s.solve(
                 f + q * unit, fixed, previous=state, steps=steps, tol=1.0e-6
@@ -169,6 +212,12 @@ def ramp(
     mean_dilatation=False,
     tresca=False,
     isochoric=False,
+    crossed=0,
+    return_steps=1,
+    reflected=False,
+    alternating=False,
+    cubic=False,
+    half_steps=False,
 ):
     m, doc = read(
         folder,
@@ -182,12 +231,32 @@ def ramp(
             -np.r_[0, np.geomspace(0.1, 8, 11)][::-1],
             2,
         )
+    if crossed and (not graded or crossed not in (1, 2)):
+        raise ValueError("Use a graded strip at crossed resolution 1 or 2")
     if graded:
         if native:
             raise ValueError("Select a structured grid for graded refinement")
         xgrid = np.r_[np.linspace(0, 1, 8), 1 + np.geomspace(0.08, 15, 11)]
         zgrid = -np.r_[0, np.geomspace(0.06, 8, 15)][::-1]
-        m = Mesh.box(xgrid, [0, 1], zgrid, 2)
+        if crossed:
+            # Refine both sides of the pressure discontinuity. No change
+            # to the edge gauge, external drainage or pressure history.
+            n = 4 + 2 * crossed
+            h = 0.4 / n
+            xgrid = np.r_[
+                1 - np.geomspace(h, 1, n)[::-1], 1, 1 + np.geomspace(h, 15, n + 4)
+            ]
+            zgrid = -np.r_[0, np.geomspace(h, 8, n + 5)][::-1]
+            m = Mesh.crossed(xgrid, [0, 1], zgrid, 2)
+        else:
+            m = Mesh.box(xgrid, [0, 1], zgrid, 2, alternating=alternating)
+    if reflected:
+        if not graded or crossed:
+            raise ValueError("Reflection requires the graded box")
+        m = Mesh.box(-xgrid[::-1], [0, 1], zgrid, 2)
+        m = Mesh(m.vertices * [-1, 1, 1], m.corners, 2)
+    if cubic:
+        m = Mesh(m.vertices, m.corners, 2, cubic_rule=True)
     times = np.array([float(a.text) for a in doc.findall(".//Stages/Stage/Time")])
     press = np.r_[
         0, [float(a.text) for a in doc.findall(".//LoadStageFactor/MagnitudeFactor")]
@@ -318,11 +387,14 @@ def ramp(
             else np.isclose(m.vertices[:, 2], 0),
             None if direct else 0.01,
             9.81,
-            times[1:],
+            np.sort(np.r_[times[1:], (times[:-1] + times[1:]) / 2])
+            if half_steps
+            else times[1:],
             loading,
             storage=0 if direct else 1e-7,
-            max_cuts=7 if graded else 3,
+            max_cuts=10 if half_steps else 7 if graded else 3,
             reuse_lu=native,
+            return_steps=return_steps,
             **extra,
         )
     for r in results:

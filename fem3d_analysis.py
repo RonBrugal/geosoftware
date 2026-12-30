@@ -132,8 +132,12 @@ class Contacts:
 
 
 class Procedures:
-    def absorbing(self, faces, g):
-        """Lysmer-Kuhlemeyer dashpots with positive tributary weights on exterior faces."""
+    def absorbing(self, faces, g, *, consistent=False):
+        """Normal and tangential Lysmer-Kuhlemeyer impedance on exterior faces.
+
+        Choose tributary nodal weights or exact integration of N_i N_j for
+        the boundary power of linear and quadratic velocity fields.
+        """
         m = self.mesh
         mask = np.asarray(faces, bool)
         if (
@@ -157,6 +161,25 @@ class Procedures:
             + (zp - zs)[:, None, None] * n[:, :, None] * n[:, None, :]
         )
         nodes = m.face_nodes(m.faces[mask])
+        if consistent:
+            # Symmetric six-point quadrature exact through degree four.
+            H = np.zeros((nodes.shape[1],) * 2)
+            for x, w in (
+                (0.445948490915965, 0.22338158967801),
+                (0.091576213509771, 0.109951743655322),
+            ):
+                L = np.eye(3) * (1 - 3 * x) + x
+                N = (
+                    L
+                    if m.order == 1
+                    else np.c_[L * (2 * L - 1), 4 * L[:, [0, 0, 1]] * L[:, [1, 2, 2]]]
+                )
+                H += w * (N.T @ N)
+            ids = (3 * nodes[:, :, None] + np.arange(3)).reshape(len(nodes), -1)
+            local = np.einsum("ij,nab,n->niajb", H, Z, area).reshape(
+                len(nodes), ids.shape[1], -1
+            )
+            return assemble(local, ids, ids, (m.ndof, m.ndof))
         ids = 3 * nodes.ravel()[:, None] + np.arange(3)
         return assemble(
             np.repeat(

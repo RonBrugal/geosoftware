@@ -1,0 +1,59 @@
+case,measurement,value,unit,residual,status
+Joint 13,"9 iterations, 1703/2364 sliding, maximum gap",0.00015284227252284287,m,2.3273522369287813e-14,equilibrated
+Joint 14,"4 iterations, 180/354 sliding, maximum gap",9.679695228092189e-08,m,1.9542449529888252e-11,equilibrated
+Joint 15,"7 iterations, 598/738 sliding, maximum gap",2.5211922545992603e-08,m,6.897676995998186e-15,equilibrated
+Joint 16,"5 iterations, 84/186 sliding, maximum gap",0.0,m,2.9543792717660003e-13,equilibrated
+3D 6,"175 triangles, 0.606640625 to 0.6111328125",0.60888671875,FS,3.188093358863011e-07,approximate section
+3D 6,"344 triangles, 0.4224609375 to 0.426953125",0.42470703125,FS,1.6342823650328883e-07,approximate section
+Consolidation 5,ramp 0.15 kPa edge,0.0010301994922310726,m,,completed step
+Consolidation 5,ramp 0.3 kPa edge,0.0020631288571083197,m,,completed step
+Consolidation 5,ramp 0.45 kPa edge,0.003098489441890067,m,,completed step
+Consolidation 5,ramp 0.6 kPa edge,0.004136069767352306,m,,completed step
+Consolidation 5,ramp 0.75 kPa edge,0.005175706080345017,m,,completed step
+Consolidation 5,ramp 0.9 kPa edge,0.006217265120662205,m,,completed step
+Consolidation 5,ramp 1.05 kPa edge,0.007260635160604428,m,,completed step
+Consolidation 5,ramp 1.2 kPa edge,0.008305720623327224,m,,completed step
+Consolidation 5,ramp 1.35 kPa edge,0.009352438514886078,m,,completed step
+Consolidation 5,ramp 1.5 kPa edge,0.010400715906054138,m,,completed step
+Consolidation 5,ramp 1.65 kPa edge,0.011450488080620791,m,,completed step
+Consolidation 5,ramp 1.8 kPa edge,0.012501697132835006,m,,completed step
+Consolidation 5,ramp 1.95 kPa edge,0.013554290880021122,m,,completed step
+Consolidation 5,ramp 2.1 kPa edge,0.014608222003148874,m,,completed step
+Consolidation 5,ramp 2.25 kPa edge,0.01566344735648932,m,,completed step
+Consolidation 5,ramp 2.4 kPa edge,0.016719927405449645,m,,completed step
+Consolidation 5,ramp 2.55 kPa edge,0.01777762576338311,m,,completed step
+Consolidation 5,ramp 2.7 kPa edge,0.018836508806131542,m,,completed step
+Consolidation 5,ramp 2.85 kPa edge,0.019898897799002613,m,,completed step
+Consolidation 5,ramp 3 kPa edge,0.020993355146016874,m,,completed step
+Consolidation 5,ramp 3.15 kPa edge,0.022141902224534354,m,,completed step
+Consolidation 5,ramp 3.3 kPa edge,0.02336771964852379,m,,completed step
+Consolidation 5,ramp 3.45 kPa edge,0.02472625209597665,m,,completed step
+Consolidation 5,ramp 3.6 kPa edge,0.02618989668931031,m,,completed step
+Consolidation 5,ramp 3.75 kPa edge,0.027544991860791804,m,,completed step
+Consolidation 5,ramp 3.9 kPa edge,0.028858378960744654,m,,completed step
+Consolidation 5,ramp 4.05 kPa edge,0.0302962601227497,m,,completed step
+Consolidation 5,ramp 4.2 kPa edge,0.032031852542148846,m,,completed step
+Consolidation 5,ramp 4.35 kPa edge,0.03451522424708201,m,,completed step
+Consolidation 5,ramp 4.5 kPa edge,0.037777178801439,m,,completed step
+Consolidation 5,ramp 4.65 kPa edge,0.04171202335908868,m,,completed step
+Consolidation 5,ramp 4.8 kPa edge,0.04632064480607581,m,,completed step
+Consolidation 5,ramp 4.83 kPa edge,0.04735634809418604,m,,completed step
+Stress 10 flexible,average movement at 0.1 psi,0.0013671193494260963,in,,completed step
+Stress 10 flexible,average movement at 0.5 psi,0.009870686743247425,in,,completed step
+Stress 10 flexible,average movement at 1 psi,0.0373742986474853,in,,completed step
+Stress 10 flexible,average movement at 2.5 psi,0.21221742471262448,in,,completed step
+Stress 10 flexible,average movement at 5 psi,0.9652261851754749,in,,completed step
+Stress 10 flexible,,,,,"Equilibrium failed at step 1, residual 3.02e-05. Check load and strength."
+Stress 10 rigid,average movement at 0.1 psi,0.0012875545298313444,in,,completed step
+Stress 10 rigid,average movement at 0.5 psi,0.009479643155059113,in,,completed step
+Stress 10 rigid,average movement at 1 psi,0.033465357482360125,in,,completed step
+Stress 10 rigid,average movement at 2.5 psi,0.1631211195339339,in,,completed step
+Stress 10 rigid,average movement at 3.125 psi,0.23345420967969577,in,,completed step
+Stress 10 rigid,average movement at 3.4375 psi,0.27063291686073226,in,,completed step
+Stress 10 rigid,average movement at 3.75 psi,0.30659431584245556,in,,completed step
+Stress 10 rigid,average movement at 4.0625 psi,0.3444927486899486,in,,completed step
+Stress 10 rigid,average movement at 4.375 psi,0.3811942063252908,in,,completed step
+Stress 10 rigid,average movement at 5 psi,0.4862334456236942,in,,completed step
+Stress 10 rigid,average movement at 5.3125 psi,0.5668180519825485,in,,completed step
+Stress 10 rigid,average movement at 5.46875 psi,0.6202131445901539,in,,completed step
+Stress 10 rigid,,,,,"Equilibrium failed at step 1, residual 7.13e-06. Check load and strength."

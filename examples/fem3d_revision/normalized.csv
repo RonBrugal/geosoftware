@@ -1,0 +1,13 @@
+case,measurement,unit,geo,reference,difference_pct
+RS3 Consolidation 3,top drain=True normalized time 0.001,ratio,0.057401042048356686,0.1,-42.598957951643314
+RS3 Consolidation 3,top drain=True normalized time 0.01,ratio,0.18437308005512892,0.28,-34.15247140888253
+RS3 Consolidation 3,top drain=True normalized time 0.1,ratio,0.5141380328836793,0.61,-15.715076576446007
+RS3 Consolidation 3,top drain=True normalized time 0.5,ratio,0.8414810301697906,0.87,-3.27804250921947
+RS3 Consolidation 3,top drain=True normalized time 1,ratio,0.94907374956277,0.96,-1.1381510872114475
+RS3 Consolidation 3,top drain=True normalized time 10,ratio,0.9999992774495144,1.0,-7.22550485554585e-05
+RS3 Stress 9,top drain=True normalized time 0.1,ratio,0.3504759895257578,0.335,4.61969836589784
+RS3 Stress 9,top drain=True normalized time 1,ratio,0.9022692196962188,0.88,2.5305931472975773
+RS3 Stress 9,top drain=True normalized time 4,ratio,1.3133194678025837,1.28,2.603083422076846
+RS3 Stress 9,top drain=False normalized time 0.1,ratio,0.061205174955009656,0.06,2.0086249250161003
+RS3 Stress 9,top drain=False normalized time 1,ratio,0.4131860259244577,0.4,3.296506481114414
+RS3 Stress 9,top drain=False normalized time 10,ratio,1.052184823661725,1.04,1.1716176597812433

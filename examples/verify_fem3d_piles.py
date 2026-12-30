@@ -9,7 +9,7 @@ import numpy as np
 from fem3d_transfer import ShaftSoil, slip_force
 
 
-def run(r, n, *, nonlinear=False):
+def run(r, n, *, nonlinear=False, coupled=False, fraction=1.0):
     trend, plunge = np.radians([r["trend"], r["plunge"]])
     ax = [
         np.sin(trend) * np.cos(plunge),
@@ -30,7 +30,15 @@ def run(r, n, *, nonlinear=False):
         [5000, 5000, 10000],
         divisions=n,
         soil=ShaftSoil(
-            20, 18, 20, (1.0, 0.5), 3, dip=r["dip"], direction=r["direction"]
+            20,
+            18,
+            20,
+            (1.0, 0.5),
+            3,
+            dip=r["dip"],
+            direction=r["direction"],
+            lateral_interaction=coupled,
+            motion_at_slip=fraction,
         )
         if nonlinear
         else None,
@@ -68,5 +76,7 @@ if __name__ == "__main__":
                         {k: float(v) for k, v in row.items()},
                         n,
                         nonlinear="--nonlinear" in sys.argv,
+                        coupled="--coupled" in sys.argv,
+                        fraction=0.5 if "--taper" in sys.argv else 1.0,
                     )
                 )

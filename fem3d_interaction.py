@@ -742,9 +742,128 @@ class BiaxialMobility(CyclicMobility):
     components as independent specimens. Confinement is lagged one step.
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, dilation_memory=False, degradation=0.0, **kwargs):
+        if not 0 <= degradation < np.inf:
+            raise ValueError("Degradation exponent must be finite and nonnegative")
+        self.degradation = degradation
+        self.dilation_memory = dilation_memory
         super().__init__(*args, **kwargs)
         self.component = np.array([5, 4])
+
+    def stiffness_ratio(self, damage):
+        """Lag irreversible stiffness loss using the contraction backbone.
+
+        Exponent zero retains pressure-only confinement dependence.
+        """
+        return (1 + self.curve.A * damage**self.curve.m) ** (-self.degradation)
+
+    def stress_record(self, time, shear, G, *, substeps=1, cutbacks=8):
+        """Piecewise linear stress control with rollback at failed steps.
+
+        Yield time, shear strain, pressure and maximum residual per input interval.
+        Record starts at rest. A failed interval never advances the history.
+        """
+        t, q = np.asarray(time, float), np.asarray(shear, float)
+        if (
+            t.ndim != 1
+            or q.shape != t.shape
+            or len(t) < 2
+            or not np.isfinite([t, q]).all()
+            or np.any(np.diff(t) <= 0)
+            or q[0] != 0
+            or not isinstance(substeps, int)
+            or substeps < 1
+            or not isinstance(cutbacks, int)
+            or not 0 <= cutbacks <= 20
+            or not 0 < G < np.inf
+        ):
+            raise ValueError("Invalid stress record or stepping parameters")
+
+        def advance(a, b, h, n):
+            try:
+                e, p, new, r, _ = self.undrained_stress(b, G, h)
+                return e, p, new, r
+            except ArithmeticError:
+                if not n:
+                    raise
+            mid = (a + b) / 2
+            _, _, half, r1 = advance(a, mid, h, n - 1)
+            e, p, new, r2 = advance(mid, b, half, n - 1)
+            return e, p, new, max(r1, r2)
+
+        history = None
+        yield t[0], 0.0, 0.0, 0.0
+        for j in range(1, len(q)):
+            error = 0.0
+            for a, b in zip(
+                *[np.linspace(q[j - 1], q[j], substeps + 1)[k:] for k in (0, 1)]
+            ):
+                e, p, history, r = advance(a, b, history, cutbacks)
+                error = max(error, r)
+            yield t[j], e, p, error
+
+    def stress_cycles(
+        self,
+        amplitude,
+        G,
+        *,
+        cycles=5,
+        samples=32,
+        limit=0.0375,
+        cutbacks=10,
+        ru_limit=None,
+    ):
+        """Yield accepted sinusoidal stress steps up to first absolute strain limit.
+
+        Optional ru_limit stops at the first pore-pressure threshold, even
+        if strain is below limit. Inspect both at the terminal step.
+        Sample all reversals. Retry failed increments from committed history,
+        bisect threshold crossings and subdivide jumps over a quarter limit.
+        Time is measured in cycles. Failure to equilibrate is not triggering.
+        """
+        if (
+            not all(isinstance(v, int) for v in (cycles, samples, cutbacks))
+            or min(cycles, samples) < 1
+            or (ru_limit is not None and not 0 < ru_limit <= 1)
+            or samples % 4
+            or not 0 <= cutbacks <= 20
+            or not np.isfinite([amplitude, G, limit]).all()
+            or min(amplitude, G, limit) <= 0
+        ):
+            raise ValueError(
+                "Use positive inputs, full quarter cycles and 0 to 20 cutbacks"
+            )
+        state = None
+        previous = 0.0
+        stopped = False
+
+        def advance(a, b, remaining):
+            nonlocal state, previous, stopped
+            try:
+                eps, p, new, error, slide = self.undrained_stress(
+                    amplitude * np.sin(2 * np.pi * b), G, state
+                )
+            except ArithmeticError:
+                if not remaining:
+                    raise
+            else:
+                hit = abs(eps) >= limit or (
+                    ru_limit is not None and p >= ru_limit * self.sigma
+                )
+                if not remaining or (not hit and abs(eps - previous) <= limit / 4):
+                    stopped = hit
+                    state, previous = new, eps
+                    yield b, eps, p, error, slide
+                    return
+            mid = (a + b) / 2
+            yield from advance(a, mid, remaining - 1)
+            if not stopped:
+                yield from advance(mid, b, remaining - 1)
+
+        for j in range(cycles * samples):
+            yield from advance(j / samples, (j + 1) / samples, cutbacks)
+            if stopped:
+                return
 
     def undrained_stress(self, shear, G, history=None):
         """One uniaxial stress-controlled laboratory increment from rest.
@@ -767,6 +886,8 @@ class BiaxialMobility(CyclicMobility):
             pressure = history[-1][0] / self.storage
             prev = history[2][0, :, 0]
 
+        modulus = G if history is None else G * self.stiffness_ratio(history[1][0])
+
         def evaluate(v):
             return self.response([[v[0] * 0.001, 0]], v[1] * self.sigma, G, history)
 
@@ -784,12 +905,41 @@ class BiaxialMobility(CyclicMobility):
 
         x = root(residual, [strain * 1000, pressure / self.sigma]).x
         sliding = False
+        if self.dilation_memory and not np.linalg.norm(residual(x)) <= 1.0e-8:
+            # When confinement is almost exhausted, Newton may stop at a
+            # slider kink. Invert the piecewise-linear backbone at fixed
+            # pressure, then solve the scalar fluid balance on this branch.
+            bound = 1 - abs(shear) / (self.sigma * self.friction)
+            upper = 1.0 if bound >= 1 - self.floor else bound
+
+            def inverse(ratio):
+                eff = self.sigma * max(self.floor, 1 - ratio)
+                k = modulus * np.sqrt(eff / self.sigma) / len(prev)
+                caps = self.friction * eff * self.weights
+                lo = np.min((-caps - prev) / k)
+                hi = np.max((caps - prev) / k)
+
+                def mismatch(delta):
+                    return np.clip(prev + k * delta, -caps, caps).sum() - shear
+
+                if abs(shear) >= caps.sum() * (1 - 1e-13):
+                    d = hi if shear >= 0 else lo
+                else:
+                    d = brentq(mismatch, lo, hi, xtol=1e-15)
+                return [(strain + d) * 1000, ratio]
+
+            def fluid(ratio):
+                return residual(inverse(ratio))[1]
+
+            low = min(-1.0, upper - 1, pressure / self.sigma - 1.0)
+            if fluid(low) <= 0 <= fluid(upper):
+                x = inverse(brentq(fluid, low, upper, xtol=1.0e-14))
         if np.linalg.norm(residual(x)) > 1.0e-8:
             eff = abs(shear) / self.friction
             if eff <= self.sigma * self.floor or self.dilation == 0:
                 raise ArithmeticError("No resolved stress-controlled increment")
             sign = np.sign(shear)
-            k = G * np.sqrt(eff / self.sigma) / len(prev)
+            k = modulus * np.sqrt(eff / self.sigma) / len(prev)
             start = max((abs(shear) * self.weights - sign * prev) / k)
 
             def path(delta):
@@ -818,7 +968,12 @@ class BiaxialMobility(CyclicMobility):
             (np.zeros_like(g), 0, 0, 0, 0) if history is None else history
         )
         eff = np.maximum(self.sigma * self.floor, self.sigma - p)
-        k = mod * np.sqrt(eff / self.sigma) / len(self.weights)
+        k = (
+            mod
+            * self.stiffness_ratio(damage)
+            * np.sqrt(eff / self.sigma)
+            / len(self.weights)
+        )
         trial = prev + k[:, None, None] * (g - old)[:, None, :]
         length = np.linalg.norm(trial, axis=-1)
         limits = (self.friction * eff)[:, None] * self.weights
@@ -844,7 +999,11 @@ class BiaxialMobility(CyclicMobility):
                 / (np.maximum(shear, 1.0e-30) * eff * (self.friction - self.phase))
             )[:, None]
         )
-        dil = mob * (swell + self.dilation * slip)
+        # Track potential dilation through the mobilized excursion. Storing
+        # only its mobilized part would repeatedly attenuate it on a hold.
+        potential = swell + self.dilation * slip
+        dil = mob * potential
+        memory = np.where(mob > 0, potential, 0.0) if self.dilation_memory else dil
         ddil = (
             dmob * (swell + self.dilation * slip)[:, None]
             + (mob * self.dilation)[:, None] * dslip
@@ -874,4 +1033,10 @@ class BiaxialMobility(CyclicMobility):
             ]
             - ddil
         )
-        return tau, J, total - before, derivative, (g.copy(), d, branches, dil, total)
+        return (
+            tau,
+            J,
+            total - before,
+            derivative,
+            (g.copy(), d, branches, memory, total),
+        )

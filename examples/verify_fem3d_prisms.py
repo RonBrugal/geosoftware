@@ -39,7 +39,7 @@ RS3 = {
 GLE = {2: 1.137, 3: 1.773, 4: 2.493, 20: 1.165, 22: 1.301, 45: 0.795, 46: 1.718}
 
 
-def prism(i, reverse=False, order=2):
+def prism(i, reverse=False, order=2, *, adaptive=False):
     row, o = model(i)
     span = row[3]
     x, z = np.array(o["surface"]).T
@@ -60,30 +60,42 @@ def prism(i, reverse=False, order=2):
         reverse=reverse,
     )
     c, phi, gamma = np.array(o["materials"][::-1])[ids].T
-    a, b, g = mesh.xyz.T
-    fixed = np.c_[
-        np.isclose(a, 0) | np.isclose(a, x[-1]),
-        np.isclose(b, 0) | np.isclose(b, span),
-        g == 0,
-    ]
-    fixed[g == 0] = True
-    load = Solid(mesh, 5e4, 0.3, gamma=gamma).gravity()
-    load[:, 0] = -o["kh"] * load[:, 2]
-    gx, _, gz = mesh.points.T
-    depth = np.interp(gx, x, z) - gz
-    p = o["ru"] * np.repeat(gamma, len(mesh.L)) * depth
-    if o["water"]:
-        p = o["gw"] * np.maximum(0, np.interp(gx, *np.array(o["water"]).T) - gz)
-    return mesh, {
-        "fixed": fixed,
-        "c": c,
-        "phi": phi,
-        "load": load,
-        "pressure": p.reshape(len(ids), -1).mean(1),
-        "rock": o["rock"],
-        "margin": True,
-        "tol": 0.022,
-    }
+
+    def build(mesh, parent):
+        a, b, g = mesh.xyz.T
+        fixed = np.c_[
+            np.isclose(a, 0) | np.isclose(a, x[-1]),
+            np.isclose(b, 0) | np.isclose(b, span),
+            g == 0,
+        ]
+        fixed[g == 0] = True
+        load = Solid(mesh, 5e4, 0.3, gamma=gamma[parent]).gravity()
+        load[:, 0] = -o["kh"] * load[:, 2]
+        gx, _, gz = mesh.points.T
+        depth = np.interp(gx, x, z) - gz
+        p = o["ru"] * np.repeat(gamma[parent], len(mesh.L)) * depth
+        if o["water"]:
+            p = o["gw"] * np.maximum(0, np.interp(gx, *np.array(o["water"]).T) - gz)
+        opts = {
+            "fixed": fixed,
+            "c": c[parent],
+            "phi": phi[parent],
+            "load": load,
+            "rock": o["rock"],
+            "margin": True,
+            "tol": 0.022,
+        }
+        if adaptive:
+            opts.update(
+                point_pressure=p,
+                dilation=0 if o["rock"] is None else None,
+                retry_scaling=True,
+            )
+        else:
+            opts["pressure"] = p.reshape(len(parent), -1).mean(1)
+        return opts
+
+    return mesh, build if adaptive else build(mesh, np.arange(len(ids)))
 
 
 if __name__ == "__main__":

@@ -803,13 +803,16 @@ def strength_reduction(
     cables=(),
     *,
     nodal_pressure=None,
+    point_pressure=None,
+    dilation=None,
     retry_scaling=False,
 ):
     """Reduce matrix and plane strengths together. Scale pore and applied forces
     proportionally in each capacity solve so that unity tests the specified state.
+    Optional dilation applies the Davis approximation to the MC matrix at each trial.
     Supply either constant pressure per cell or a continuous nodal_pressure
     field at mesh corners. The latter integrates pressure against the strain
-    matrix at each Gauss point. Apply external reservoir tractions separately.
+    matrix at each Gauss point. Alternatively supply point_pressure in mesh.points order. Apply external reservoir tractions separately.
     """
     if (
         np.any(np.asarray(phi) < 0)
@@ -819,7 +822,19 @@ def strength_reduction(
         )
     ):
         raise ValueError("Invalid friction")
-    if nodal_pressure is not None:
+    if point_pressure is not None:
+        p = np.asarray(point_pressure, float)
+        if (
+            nodal_pressure is not None
+            or np.any(pressure)
+            or p.shape != (len(mesh.points),)
+            or not np.isfinite(p).all()
+        ):
+            raise ValueError(
+                "Supply one finite pore pressure per integration point only"
+            )
+        p = p.reshape(-1, len(mesh.L))
+    elif nodal_pressure is not None:
         h = np.asarray(nodal_pressure, float)
         if (
             np.any(pressure)
@@ -834,10 +849,10 @@ def strength_reduction(
         p = np.broadcast_to(pressure, mesh.volume.shape)
     forces = np.array(load, dtype=float, order="C")
     local = np.einsum(
-        "eqij,e->ej" if nodal_pressure is None else "eqij,eq->ej",
+        "eqij,e->ej" if p.ndim == 1 else "eqij,eq->ej",
         mesh.B.reshape(len(p), len(mesh.L), 6, -1)[:, :, :3, :],
         p * mesh.volume / len(mesh.L)
-        if nodal_pressure is None
+        if p.ndim == 1
         else p * mesh.volume[:, None] / len(mesh.L),
     )
     np.add.at(forces.reshape(-1), mesh.dofs, local)
@@ -846,12 +861,17 @@ def strength_reduction(
         def angle(a):
             return np.degrees(np.arctan(np.tan(np.radians(a)) / F))
 
+        strength, friction = np.asarray(c) / F, angle(phi)
+        if dilation is not None:
+            if rock is not None:
+                raise ValueError("Davis approximation requires Mohr-Coulomb matrix")
+            strength, friction = equivalent_associated(c, phi, dilation, F)
         joints = [(n, np.asarray(s) / F, angle(a)) for n, s, a in planes]
         return limit3d(
             mesh,
             fixed,
-            np.asarray(c) / F,
-            angle(phi),
+            strength,
+            friction,
             np.zeros_like(forces),
             forces,
             planes=joints,
@@ -942,3 +962,34 @@ def equivalent_associated(cohesion, friction, dilation, factor=1.0):
     flow = np.minimum(np.deg2rad(psi), reduced)
     beta = np.cos(reduced) * np.cos(flow) / (1 - np.sin(reduced) * np.sin(flow))
     return beta * c / f, np.rad2deg(np.arctan(beta * np.tan(reduced)))
+
+
+def localized_reduction(mesh, build, *, levels=2, fraction=0.12):
+    """Refine zones of high integrated deviatoric strain rate in a collapse mode.
+
+    build(mesh, original_cell_ids) must rebuild loads and supports on each mesh.
+    Participation is effective shearing volume divided by domain volume.
+    """
+    if not isinstance(levels, int) or levels < 1 or not 0 < fraction <= 1:
+        raise ValueError("Check refinement levels and marked fraction")
+    parent = np.arange(len(mesh.volume))
+    for level in range(levels):
+        result = strength_reduction(mesh, **build(mesh, parent))
+        e = result["unstable"]["strain"].reshape(len(parent), -1, 6).copy()
+        e[:, :, :3] -= e[:, :, :3].mean(2, keepdims=True)
+        rate = np.sqrt(
+            (e[:, :, :3] ** 2).sum(2) + 0.5 * (e[:, :, 3:] ** 2).sum(2)
+        ).mean(1)
+        indicator = mesh.volume * rate
+        if not np.isfinite(indicator).all() or indicator.sum() <= 0:
+            raise ArithmeticError("No finite shear mechanism")
+        result.update(
+            cells=len(parent),
+            participation=indicator.sum() ** 2
+            / (mesh.volume.sum() * (indicator @ rate)),
+            centroid=indicator @ mesh.vertices[mesh.corners].mean(1) / indicator.sum(),
+        )
+        yield result
+        if level + 1 < levels:
+            mesh, ids = refine_tetrahedra(mesh, indicator, fraction)
+            parent = parent[ids]

@@ -417,8 +417,8 @@ class StageDialog(W.QDialog):
         self.refresh(self.stop.currentData())
         return True
 
-    def calculate(self, only_flow, safety=False):
-        if not self.apply():
+    def calculate(self, only_flow, safety=False, *, apply_inputs=True):
+        if apply_inputs and not self.apply():
             return
         end = self.stop.currentData()
         if cad.stage_index(self.ed.site) != end:

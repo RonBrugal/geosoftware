@@ -32,7 +32,8 @@ class PileCapacityPanel(BoringPanel):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.results.setMaximumHeight(250)
-        self.findChild(QtWidgets.QSplitter).setSizes([400, 650])
+        if not hasattr(self, "pages"):
+            self.findChild(QtWidgets.QSplitter).setSizes([400, 650])
         self.measured = []
         for key in ("source", "water", "shape", "stage", "method"):
             self.form.on_choice_changed(key, self._refresh)

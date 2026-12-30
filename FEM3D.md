@@ -6,14 +6,14 @@
 
 [Updated 3D verification audit](FEM3D_AUDIT.md) · [Coverage](examples/FEM3D_COVERAGE.csv) · [Measurements](examples/FEM3D_COMPARISON.csv)
 
-For a standalone staged 3D model, jump to the [independent editor](#independent-3d-editor).
+The desktop uses the [shared model workspace](SITE_MODEL.md).
 
 ## Try a footing
 
-1. Run `main.py` in PyCharm. Edit the site section, materials, water line and current stage. Open **3D FEM** and click **Apply site** to refresh the panel after edits.
+1. Run `main.py` in PyCharm. Edit the site section, materials, water line and current stage. Open **FEM 3D** and click **Apply site** to refresh the panel after edits.
 2. Check the transverse model width, center and loaded dimensions. The panel uses one enabled footing at grade or converts a strip into a finite patch. Enter the pressure manually if needed. The load acts vertically per horizontal projected area. The section repeats along Y. The sides restrain normal movement and the base is fixed.
 3. Start with **Elastic load increment** and quadratic elements. Compare **Flexible pressure** with **Rigid • no rotation** on level grade. The rigid option ties vertical motion across the patch, including under uplift. It allows horizontal motion and cannot model separation.
-4. Click **Run**. Drag to rotate the mesh. Select a different contour or the section at the patch center and run again. Deformation scale affects only the plot. **View on model** marks the peak on the site section. Save the analysis inputs separately for reproduction. Project saving does not preserve a complete 3D mesh, input overrides or solver history.
+4. Click **Calculate**. Drag to rotate the mesh. Select a different contour or the section at the patch center and run again. Deformation scale affects only the plot. **View on model** marks the peak on the site section. Save the analysis inputs separately for reproduction. Project saving does not preserve a complete 3D mesh, input overrides or solver history.
 5. Check reaction balance, double the mesh density where possible, and expand the side and bottom distances independently. Repeat until the engineering quantity of interest stabilizes. The desktop panel caps quadratic meshes at 2,900 tetrahedra and linear meshes at 18,000. Sparse direct factorization may still consume substantial memory.
 
 For the bundled Terrace study the default 10 ft square at 350 psf gives 35.000 kip applied, 35.000 kip reaction and 0.11104 in peak settlement at X = 72 ft and Y = 0 ft on 2,304 quadratic tetrahedra. This is a workflow check on a coarse mesh.
@@ -82,7 +82,7 @@ RS3 Groundwater 3 uses a 40 m by 10 m foundation swept over a unit width with 0.
 
 ## Independent 3D editor
 
-In **3D FEM**, choose **Open 3D blocks and construction stages…**. This opens a separate model, initially the example from `examples/3d-stages.json`. It does not modify the 2D site. Use **Save as…** inside the dialog to keep the model in JSON. The file stores the inputs. Reopen and rerun to regenerate contours.
+The earlier independent block editor is retained in `gui/volume_dialog.py` for legacy models and tests. The main workspace now uses the active site section exclusively. The following instructions describe the legacy dialog only.
 
 1. **Blocks** defines adjoining, axis-aligned volumes in XYZ. Material inputs are in ksf for E, pcf for total unit weight and psf for cohesion. Use separate blocks for different unit weights. Split a volume into adjoining pieces before assigning a local excavation.
 2. **Stages** lists the complete set of active blocks in each phase. Reorder rows with the arrows. Omitted blocks are removed. Added or reactivated elements start stress-free. Enter an absolute gravity multiplier, water elevation and number of increments. The water line sets internal hydrostatic pore pressure. External water tractions must be addressed separately. The bottom is fixed and the outer sides have normal rollers.

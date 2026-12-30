@@ -417,3 +417,64 @@ def test_volume_stage_editor(window, app):
     dialog.preview()
     assert dialog.prepared[-1][-1]['load'][:, 2].sum() == pytest.approx(-1084800)
     dialog.close()
+
+
+def test_one_workspace_roundtrip(window, app, tmp_path, monkeypatch):
+    from gui.qt import QtWidgets
+    from gui.site_project import read_project
+
+    def fail(*args):
+        pytest.fail(str(args[2]))
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", fail)
+    w = window
+    ed = w.editor
+    before = deepcopy(ed.site)
+    canvas = ed.canvas
+    w.mesh_btn.click()
+    assert len(canvas.preview_mesh.cells) > 0
+    w.solve_btn.click()
+    assert ed.results.currentData() == "analysis.settlement"
+    assert canvas.preview_mesh is None
+    for key, result in [("3D", "SolidPanel"), ("LEM", "SlopePanel")]:
+        w.modes[key].click()
+        app.processEvents()
+        assert w.stack.currentWidget().run_btn.isEnabled()
+        assert ed.viewport.currentWidget() is (ed.preview if key == "3D" else canvas)
+        w.solve_btn.click()
+        app.processEvents()
+        assert ed.results.currentData() == result
+        assert w.stack.currentWidget().results.toPlainText()
+        assert ed.site == before and ed.canvas is canvas
+    assert "slip" in canvas.result
+    path = tmp_path / "shared.geo.json"
+    w.save_to(path)
+    w.replace(read_project(path), path)
+    for mode in ("3D", "LEM", "2D"):
+        w.modes[mode].click()
+        assert {"SlopePanel", "SolidPanel", "analysis.settlement"} <= ed.overlays.keys()
+    assert ed.results.currentData() == "analysis.settlement"
+    w.mesh_btn.click()
+    ed.edit_layer("name", "Edited fill")
+    assert canvas.preview_mesh is None and not ed.overlays
+
+
+def test_contextual_checks_and_stage_switch(window, app):
+    w = window
+    ed = w.editor
+    w.modes["LEM"].click()
+    assert w.mesh_btn.isHidden() and w.fem_task.isHidden()
+    assert "Piles" not in [a.text() for a in w.check_menu.actions()]
+    w.modes["2D"].click()
+    piles = next(a.menu() for a in w.check_menu.actions() if a.text() == "Piles")
+    piles.actions()[0].trigger()
+    assert w.solve_btn.text() == "Run check"
+    assert not w.stack.currentWidget().run_btn.isEnabled()
+    w.model_btn.click()
+    ed.new_stage()
+    w.modes["3D"].click()
+    ed.change_stage(0)
+    app.processEvents()
+    assert ed.viewport.currentWidget() is ed.canvas
+    assert w.stack.currentWidget().site["ground"] == ed.site["ground"]
+    assert w.mode == "3D"

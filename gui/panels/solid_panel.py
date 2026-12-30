@@ -37,7 +37,7 @@ def inputs(site):
     )
 
 
-def run_volume(site, v):
+def volume_mesh(site, v):
     x, w, y, l, span = [v[k] for k in ("cx", "width3", "cy", "length3", "extent")]
     left, right = x - w / 2, x + w / 2
     front, back = y - l / 2, y + l / 2
@@ -46,12 +46,6 @@ def run_volume(site, v):
         and -span / 2 <= front < back <= span / 2
     ):
         raise ValueError("Keep the pressure patch inside the section and model width.")
-    if v["mode3"] == "elastic" and v.get("component3") == "p":
-        raise ValueError("Select gravity or consolidation for pore pressure.")
-    if v["mode3"] == "biot" and v["order3"] != 2:
-        raise ValueError("Select 10-node elements for coupled consolidation.")
-    if v["mode3"] != "gravity" and v["q3"] == 0:
-        raise ValueError("Specify a nonzero pressure or choose self-weight.")
     sec, _, _ = section_mesh(site, v["density3"], stations=[left, x, right])
     ys = np.unique(
         np.r_[np.linspace(-span / 2, span / 2, v["rows3"] + 1), front, y, back]
@@ -63,6 +57,18 @@ def run_volume(site, v):
             "Reduce section or transverse divisions for the desktop solver."
         )
     mesh = Mesh.sweep(sec.xy, sec.cells, ys, v["order3"])
+    return mesh, sec, ys, (left, right, front, back)
+
+
+def run_volume(site, v):
+    mesh, sec, ys, (left, right, front, back) = volume_mesh(site, v)
+    w, l = v["width3"], v["length3"]
+    if v["mode3"] == "elastic" and v.get("component3") == "p":
+        raise ValueError("Select gravity or consolidation for pore pressure.")
+    if v["mode3"] == "biot" and v["order3"] != 2:
+        raise ValueError("Select 10-node elements for coupled consolidation.")
+    if v["mode3"] != "gravity" and v["q3"] == 0:
+        raise ValueError("Specify a nonzero pressure or choose self-weight.")
     mats = cad.palette(site)
 
     def prop(name):
@@ -206,16 +212,41 @@ class SolidPanel(BasePanel):
     title = "3D FEM · Solid deformation"
     site = None
 
-    def extra_left_widgets(self):
-        from gui.qt import QtWidgets
-        from gui.volume_dialog import VolumeDialog
+    def preview(self, canvas):
+        from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
-        button = QtWidgets.QPushButton("Open 3D blocks and construction stages…")
-        button.setToolTip(
-            "Edit and save an independent 3D block model with multiple loads and stages."
+        from gui.site_model import COLORS
+
+        mesh, sec, _, bounds = volume_mesh(self.site, self.form.values())
+        fig = canvas.figure
+        fig.clear()
+        ax = fig.add_subplot(111, projection="3d")
+        xyz = mesh.vertices[mesh.faces]
+        palette = cad.palette(self.site)
+        colors = np.array([COLORS[p["color"]] for p in palette])[
+            sec.tags[mesh.parent[mesh.owner]]
+        ]
+        left, right, front, back = bounds
+        x, y, _ = xyz.mean(axis=1).T
+        top = np.isclose(
+            mesh.vertices[:, 2],
+            np.interp(mesh.vertices[:, 0], self.site["x"], self.site["ground"]),
         )
-        button.clicked.connect(lambda: VolumeDialog(self).exec())
-        return [button]
+        patch = (
+            top[mesh.faces].all(1) & (x > left) & (x < right) & (y > front) & (y < back)
+        )
+        colors[patch] = "#dd6439"
+        ax.add_collection3d(
+            Poly3DCollection(
+                xyz, facecolors=colors, edgecolors="#263e5270", linewidths=0.4
+            )
+        )
+        ax.auto_scale_xyz(*mesh.vertices.T)
+        ax.set_box_aspect(np.ptp(mesh.vertices, axis=0))
+        ax.set(xlabel="Station (ft)", ylabel="Y (ft)", zlabel="Elevation (ft)")
+        ax.view_init(24, -62)
+        canvas.refresh()
+        return len(mesh.cells)
 
     def fields(self):
         return [

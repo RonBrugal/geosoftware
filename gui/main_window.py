@@ -18,7 +18,7 @@ from gui.panels.solid_panel import SolidPanel
 from gui.panels.spt_panel import SPTPanel
 from gui.panels.tieback_panel import TiebackPanel
 from gui.panels.wall_panel import WallPanel
-from gui.qt import Qt, QtCore, QtGui, QtWidgets
+from gui.qt import Qt, QtGui, QtWidgets
 from gui.site_editor import SiteEditor, button, row
 from gui.site_model import initial_site
 from gui.site_project import (
@@ -29,9 +29,10 @@ from gui.site_project import (
     write_project,
 )
 from gui.theme import STYLE
+from gui.workspace import Inspector, Workspace
 
 
-class MainWindow(QtWidgets.QMainWindow):
+class MainWindow(Workspace, QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("geo freeware")
@@ -70,17 +71,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.editor = SiteEditor(initial_site())
         self.editor.changed.connect(self.site_changed)
         self.editor.results_changed.connect(self.new_results)
-        self.nav = QtWidgets.QListWidget()
-        self.nav.setObjectName("navigation")
-        self.nav.setToolTip("Choose a calculator or return to the shared site model.")
-        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.stack = QtWidgets.QStackedWidget()
-        self.nav.addItem("Site model")
-        self.nav.item(0).setToolTip("Draw the section and manage soils, structures and stages.")
+        self.stack = Inspector()
+        self.nav = self.stack
+        self.stack.requested.connect(self.navigate)
         self.stack.addWidget(self.editor)
-        for label, factory in self.panel_specs:
-            self.nav.addItem(label)
-            self.nav.item(self.nav.count() - 1).setToolTip(factory.title)
+        self.editor.layout().removeWidget(self.editor.view)
         self.create_panels()
         self.spt.link_site(self.editor.site)
         self.spt.on_profiles_changed = self.profiles_changed
@@ -89,45 +84,17 @@ class MainWindow(QtWidgets.QMainWindow):
         central = QtWidgets.QWidget()
         central.setObjectName("workspace")
         self.setCentralWidget(central)
-        layout = QtWidgets.QHBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        bar = QtWidgets.QFrame()
-        bar.setObjectName("sidebar")
-        bar.setFixedWidth(224)
-        sidebar = QtWidgets.QVBoxLayout(bar)
-        sidebar.setContentsMargins(10, 19, 10, 12)
+        content = QtWidgets.QVBoxLayout(central)
+        content.setContentsMargins(10, 8, 10, 8)
+        content.setSpacing(7)
+        header = QtWidgets.QFrame()
+        header.setObjectName("project")
+        head = QtWidgets.QHBoxLayout(header)
+        head.setContentsMargins(14, 6, 10, 6)
         word = QtWidgets.QLabel("geo freeware")
         word.setObjectName("brand")
-        logo = QtWidgets.QLabel()
-        mark = QtGui.QPixmap(34, 34)
-        mark.fill(Qt.GlobalColor.transparent)
-        pen = QtGui.QPainter(mark)
-        pen.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        for i, color in enumerate(["#F1C36D", "#7BD7C1", "#62A9C2"]):
-            pen.setPen(QtGui.QPen(QtGui.QColor(color), 4))
-            pen.drawPolyline(
-                QtGui.QPolygon(
-                    [
-                        QtCore.QPoint(x, y + i * 9)
-                        for x, y in [(2, 11), (11, 11), (22, 4), (32, 4)]
-                    ]
-                )
-            )
-        pen.end()
-        logo.setPixmap(mark)
-        sidebar.addLayout(row(logo, word, None))
-        for text in ("MODEL   /   ANALYSES", "US   ·   ft    pcf    psf"):
-            label = QtWidgets.QLabel(text)
-            label.setObjectName("sideTitle")
-            sidebar.addWidget(label)
-            if text.startswith("MODEL"):
-                sidebar.addWidget(self.nav, 1)
-        layout.addWidget(bar)
-        content = QtWidgets.QVBoxLayout()
-        content.setContentsMargins(16, 14, 16, 14)
-        content.setSpacing(12)
-        layout.addLayout(content, 1)
+        head.addWidget(word)
+        content.addWidget(header)
         self.name = QtWidgets.QLineEdit()
         self.name.setMaxLength(60)
         self.name.setObjectName("siteName")
@@ -141,17 +108,17 @@ class MainWindow(QtWidgets.QMainWindow):
             "Save the model, construction sequence, samples and results.",
         )
         save.setObjectName("primary")
-        content.addLayout(
+        head.addWidget(self.name, 1)
+        head.addWidget(self.state)
+        head.addLayout(
             row(
-                self.name,
-                self.state,
-                None,
                 button("New", self.new),
                 button("Open…", self.open),
                 button("Save as…", self.save_as),
                 save,
             )
         )
+        self.build_workflow(content)
         self.banner = QtWidgets.QFrame()
         self.banner.setObjectName("transfer")
         self.info = QtWidgets.QLabel()
@@ -178,9 +145,15 @@ class MainWindow(QtWidgets.QMainWindow):
         model.rowsRemoved.connect(self.update_overlay_button)
         model.modelReset.connect(self.update_overlay_button)
         content.addWidget(self.banner)
-        content.addWidget(self.stack, 1)
-        self.nav.currentRowChanged.connect(self.navigate)
-        self.nav.setCurrentRow(0)
+        body = QtWidgets.QHBoxLayout()
+        body.addWidget(self.editor.view, 1)
+        body.addWidget(self.stack)
+        content.addLayout(body, 1)
+        self.editor.results.activated.connect(lambda *_: self.section_view())
+        self.editor.canvas.picked.connect(lambda *_: self.edit_model())
+        self.editor.canvas.objectPicked.connect(lambda *_: self.edit_model())
+        self.editor.canvas.drafting.connect(lambda *_: self.edit_model())
+        self.navigate(0)
         self.loading = False
         self.update_title()
         for seq, fn in [
@@ -196,6 +169,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def create_panels(self):
         while self.stack.count() > 1:
             panel = self.stack.widget(1)
+            if hasattr(panel, "pages"):
+                self.editor.viewport.removeWidget(panel.canvas)
+                panel.canvas.deleteLater()
             self.stack.removeWidget(panel)
             panel.deleteLater()
         for label, factory in self.panel_specs:
@@ -204,11 +180,11 @@ class MainWindow(QtWidgets.QMainWindow):
             if isinstance(panel, SPTPanel):
                 self.spt = panel
             else:
-                panel.run_btn.setObjectName("primary")
+                panel.run_btn.hide()
                 panel.form.layout().setRowWrapPolicy(
                     QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows
                 )
-                panel.findChild(QtWidgets.QSplitter).setSizes([420, 690])
+                self.editor.viewport.addWidget(panel.canvas)
                 panel.input_changed = lambda *args, p=panel: self.local_change(p)
                 panel.form.connect_changed(panel.input_changed)
                 if hasattr(panel, "boring_combo"):
@@ -317,11 +293,12 @@ class MainWindow(QtWidgets.QMainWindow):
             }
             self.new_results()
             self.statusBar().showMessage(
-                "Overlay ready in Site model. Review calculator warnings before use.",
+                "Result added to this stage. Review the report before use.",
                 5000,
             )
 
     def invalidate(self):
+        self.section_view()
         self.sync_archive()
         self.revision += 1
         self.dirty = True
@@ -329,6 +306,12 @@ class MainWindow(QtWidgets.QMainWindow):
         for p in self.applied:
             self.clear_result(p)
             p.run_btn.setEnabled(False)
+        if self.stack.currentIndex() > 1:
+            p = self.stack.currentWidget()
+            if p in self.overrides:
+                self.show_note(p)
+            else:
+                self.apply_site()
 
     def local_change(self, p):
         if not self.loading and p in self.applied:
@@ -336,27 +319,51 @@ class MainWindow(QtWidgets.QMainWindow):
             self.overrides.add(p)
             self.clear_result(p)
             if self.stack.currentWidget() is p:
+                self.section_view()
                 self.show_note(p)
 
     def show_note(self, p):
         stale = self.applied.get(p) != self.revision
         if stale:
             text = (
-                "Site changed or unavailable. Apply the site again or review the current fields as manual inputs. "
-                + self.notes.get(p, "")
-            )
+                "The model changed. Apply the current stage before calculating. "
+                if p in self.overrides
+                else "Check model inputs. "
+            ) + self.notes.get(p, "")
         else:
             prefix = "Local edits · " if p in self.overrides else "Site inputs · "
             text = prefix + self.notes[p]
         self.info.setText(text)
         self.info.setStyleSheet("color:#954313" if stale else "")
-        self.manual_button.setVisible(stale)
+        self.manual_button.setVisible(
+            stale and not isinstance(p, (SlopePanel, SolidPanel))
+        )
         p.run_btn.setEnabled(not stale)
 
     def navigate(self, index):
         if index < 0:
             return
+        self.section_view()
+        self.editor.view.setVisible(index != 1)
+        self.fem_task.setVisible(self.mode == "2D" and index == 0)
+        self.solve_btn.setVisible(index != 1)
+        check = index > 1 and not isinstance(
+            self.stack.widget(index), (SolidPanel, SlopePanel)
+        )
+        self.solve_btn.setText("Run check" if check else "Calculate")
+        self.solve_btn.setToolTip(
+            "Run this supplementary method using the current inputs."
+            if check
+            else "Run the active analysis on the current stage. Review solver warnings before interpreting results."
+        )
+        self.stack.setMaximumWidth(
+            16777215 if index == 1 else 324 if index == 0 else 395
+        )
+        self.stack.setMinimumWidth(0 if index == 1 else 315 if index == 0 else 355)
         self.stack.setCurrentIndex(index)
+        if index > 1:
+            self.stack.currentWidget().pages.setCurrentIndex(0)
+
         self.update_overlay_button()
         self.banner.setVisible(index > 0)
         if index == 0:
@@ -365,7 +372,7 @@ class MainWindow(QtWidgets.QMainWindow):
             b.setVisible(index > 1)
         if index == 1:
             self.info.setText(
-                "Boring measurements are saved with the site. Edit water, soil weights and boring positions in Site model."
+                "Boring measurements are saved with the site. Edit water, soil weights and boring positions under Model."
             )
             self.info.setStyleSheet("")
             return
@@ -384,7 +391,7 @@ class MainWindow(QtWidgets.QMainWindow):
             and QtWidgets.QMessageBox.question(
                 self,
                 "Apply site inputs",
-                "Replace the model fields, including any edited slope profile or pile layers? Other calculator settings will remain.",
+                "Replace the model fields, including any edited slope profile or pile layers? Other analysis settings will remain.",
             )
             != QtWidgets.QMessageBox.StandardButton.Yes
         ):
@@ -394,10 +401,17 @@ class MainWindow(QtWidgets.QMainWindow):
     def apply_site(self):
         p = self.stack.currentWidget()
         self.loading = True
-        self.editor.drop_result(type(p).__name__)
+        self.section_view()
         self.clear_result(p)
         try:
             self.notes[p] = transfer(p, self.editor.site)
+            entry = self.editor.archive[cad.stage_index(self.editor.site)]
+            report = entry["panels"].get(type(p).__name__)
+            if report is not None:
+                p.results.setPlainText(
+                    "Saved stage result · Recalculate after input changes.\n"
+                    + report["text"]
+                )
             self.applied[p] = self.revision
             self.overrides.discard(p)
             self.manual_panels.discard(p)
@@ -476,7 +490,7 @@ class MainWindow(QtWidgets.QMainWindow):
             answer = box.question(
                 self,
                 "Unsaved site",
-                "Save changes to the site, samples and results? Local calculator forms are temporary.",
+                "Save changes to the site, samples and results? Local input changes are temporary.",
                 choices.Save | choices.Discard | choices.Cancel,
                 choices.Save,
             )
@@ -486,7 +500,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 box.question(
                     self,
                     "Leave site",
-                    "Local calculator edits are temporary. Discard them?",
+                    "Local analysis edits are temporary. Discard them?",
                 )
                 == choices.Yes
             )
@@ -499,6 +513,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.applied.clear()
         self.notes.clear()
         self.overrides.clear()
+        self.section_view()
         self.editor.reset(deepcopy(d["site"]))
         self.create_panels()
         self.spt.on_profiles_changed = self.profiles_changed

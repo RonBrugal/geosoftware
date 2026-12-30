@@ -123,7 +123,8 @@ class LateralPilePanel(BoringPanel):
 
     def __init__(self, window=None, parent=None):
         super().__init__(window, parent)
-        self.findChild(W.QSplitter).setSizes([415, 785])
+        if not hasattr(self, "pages"):
+            self.findChild(W.QSplitter).setSizes([415, 785])
 
     def extra_left_widgets(self):
         self.editor = ProfileEditor(self)

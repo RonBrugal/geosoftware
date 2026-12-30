@@ -13,7 +13,8 @@ class WallPanel(BasePanel):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.results.setMaximumHeight(265)
-        self.findChild(QtWidgets.QSplitter).setSizes([394, 560])
+        if not hasattr(self, "pages"):
+            self.findChild(QtWidgets.QSplitter).setSizes([394, 560])
         self.form.on_choice_changed("units", self._convert)
         self.form.on_choice_changed("water", self._visibility)
         self.form.on_choice_changed("bearing", self._visibility)

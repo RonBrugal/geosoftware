@@ -63,3 +63,16 @@ QDialog#stageDialog QHeaderView::section {background:#e2edf0;color:#294756;font-
 QDialog#stageDialog QComboBox, QDialog#stageDialog QSpinBox,QDialog#stageDialog QDoubleSpinBox {border:1px solid #d7e4ea;border-radius:3px;}
 QDialog#stageDialog QComboBox:focus,QDialog#stageDialog QSpinBox:focus,QDialog#stageDialog QDoubleSpinBox:focus {border:1px solid #08796f;}
 """
+
+STYLE += """
+QFrame#project { background:#122f40; border-radius:6px; }
+QFrame#project QLabel#caption { color:#b8d6df; padding:0 10px; }
+QFrame#project QLineEdit#siteName { color:white; font-size:15px; padding-left:16px; border-left:1px solid #547382; }
+QFrame#project QLineEdit#siteName:focus { background:#204958; }
+QFrame#workflow { background:white; border:1px solid #cbdce2; border-radius:6px; }
+QPushButton#mode { background:#eaf1f4; border:1px solid #d5e3e8; color:#26485a; padding:8px 14px; font-weight:bold; }
+QPushButton#mode:hover { background:#d6e9ec; }
+QPushButton#mode:checked { background:#126b68; color:white; border-color:#126b68; }
+QMenu {padding:5px;border:1px solid #c9d8df;}
+QMenu::item {padding:6px 26px 6px 14px;}
+"""

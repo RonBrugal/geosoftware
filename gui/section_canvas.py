@@ -67,7 +67,8 @@ class SectionCanvas(W.QWidget):
         self.result = None
         self.targets = []
         self.bore_depths = {}
-        self.setMinimumSize(380, 320)
+        self.preview_mesh = None
+        self.setMinimumSize(380, 300)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.fit()
@@ -218,6 +219,13 @@ class SectionCanvas(W.QWidget):
                 )
         if self.result and "flow" in self.result:
             self.flow_map(p)
+        if self.preview_mesh is not None:
+            mesh=self.preview_mesh
+            pts=[self.pt(*v) for v in mesh.xy]
+            pen("#80173248",.7)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for cell in mesh.cells:
+                p.drawPolygon(G.QPolygonF([pts[i] for i in cell[:3]]))
         pen(INK, 2.5)
         p.drawPolyline(G.QPolygonF(points(ground)))
         all_lines = lines(s)

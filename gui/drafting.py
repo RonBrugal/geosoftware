@@ -141,7 +141,7 @@ class Drafting:
         self.overlays = {}
         self.results.clear()
         self.results.addItem("Model only")
-        self.results.setToolTip("Run a calculator or solve flow to add an overlay.")
+        self.results.setToolTip("Calculate a stage or run a check to add an overlay.")
 
     def drop_result(self, key):
         i = self.results.findData(key)
@@ -224,7 +224,7 @@ class Drafting:
         self.density.setCurrentIndex(1)
         v.addLayout(row(self.density, button("Solve flow", self.solve_flow)))
         hint = W.QLabel(
-            "Head and recharge apply to grade. Other edges are sealed. Set k under Soils. Use Stage analysis for transient and unsaturated flow."
+            "Head and recharge apply to grade. Other edges are sealed. Set k under Soils. Use FEM 2D → Phases for transient and unsaturated flow."
         )
         hint.setWordWrap(True)
         hint.setObjectName("small")

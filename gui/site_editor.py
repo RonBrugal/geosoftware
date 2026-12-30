@@ -3,9 +3,10 @@
 from copy import deepcopy
 
 from gui import cad
-from gui.descriptions import OBJECT, SOIL as SOIL_HELP
-from gui.hover_help import action_button, column_help, describe, input_cell
+from gui.descriptions import OBJECT
+from gui.descriptions import SOIL as SOIL_HELP
 from gui.drafting import Drafting
+from gui.hover_help import action_button, column_help, describe, input_cell
 from gui.qt import Qt, Signal
 from gui.qt import QtGui as G
 from gui.qt import QtWidgets as W
@@ -63,7 +64,7 @@ class SiteEditor(Drafting, W.QWidget):
         outer = W.QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(12)
-        view = W.QFrame()
+        self.view = view = W.QFrame()
         view.setObjectName("card")
         v = W.QVBoxLayout(view)
         v.setSpacing(9)
@@ -80,19 +81,19 @@ class SiteEditor(Drafting, W.QWidget):
         describe(self.show_objects, "Show or hide structures, loads and borings without changing the analysis.")
         self.show_objects.setChecked(True)
         self.show_objects.toggled.connect(self.toggle_objects)
+        self.fit_button=button("Fit", c.fit, "Restore full section")
+        self.export_button=button("Export…", self.export, "Save the current view as a PNG")
+        self.back_button=button("Section",lambda:self.viewport.setCurrentWidget(c),"Return to the editable section in the same stage.")
+        self.back_button.hide()
         v.addLayout(
             row(
                 self.title,
                 None,
-                button(
-                    "Stage analysis…",
-                    self.stage_dialog,
-                    "Flow, deformation, construction sequence and saved results",
-                ),
                 self.undo,
                 self.redo,
-                button("Fit", c.fit, "Restore full section"),
-                button("Export…", self.export, "Save the current view as a PNG"),
+                self.fit_button,
+                self.export_button,
+                self.back_button,
             )
         )
         self.build_sequence(v, button, row, caption)
@@ -112,8 +113,14 @@ class SiteEditor(Drafting, W.QWidget):
         self.bc_button = tools[3]
         self.move = tools[0]
         self.move.setChecked(True)
+        self.drawing_tools=tools+[self.show_objects,self.snap]
         v.addLayout(row(*tools, None, self.show_objects, self.snap))
-        v.addWidget(c, 1)
+        from gui.plot_canvas import PlotCanvas
+        self.viewport=W.QStackedWidget()
+        self.viewport.addWidget(c)
+        self.preview=PlotCanvas()
+        self.viewport.addWidget(self.preview)
+        v.addWidget(self.viewport,1)
         self.coords = W.QLabel("X  —    EL  — ft")
         self.coords.setObjectName("caption")
         self.legend = W.QLabel(
@@ -125,6 +132,7 @@ class SiteEditor(Drafting, W.QWidget):
         self.hint.setObjectName("hint")
         self.hint.setWordWrap(True)
         v.addWidget(self.hint)
+        self.viewport.currentChanged.connect(self.viewport_changed)
         outer.addWidget(view, 1)
         self.tabs = W.QTabWidget()
         self.tabs.setMinimumWidth(288)
@@ -145,6 +153,17 @@ class SiteEditor(Drafting, W.QWidget):
         c.drafting.connect(self.show_draw)
         self.tabs.currentChanged.connect(self.change_tab)
         self.refresh()
+
+    def viewport_changed(self,index):
+        editing=index==0
+        for widget in [*self.drawing_tools,self.undo,self.redo,self.fit_button,self.export_button,self.coords,self.legend]:
+            widget.setVisible(editing)
+        self.back_button.setVisible(not editing)
+        if editing:
+            self.title.setText("Cross-section")
+            self.help()
+        else:
+            self.hint.setText("Use the plot toolbar to navigate or save the view. Select Section to return to the model.")
 
     def export(self):
         dialog = W.QFileDialog(self, "Save section view")
@@ -195,7 +214,7 @@ class SiteEditor(Drafting, W.QWidget):
                     self.warn(" ".join(warnings))
                 else:
                     self.hint.setText(
-                        "Hover for field values. Review stage settings and mesh convergence in Stage analysis. Displacements are in the original section coordinates."
+                        "Hover for field values. Review stage settings and mesh convergence under FEM 2D → Phases. Displacements are in the original section coordinates."
                     )
                 return
         self.hint.setText(
@@ -492,7 +511,7 @@ class SiteEditor(Drafting, W.QWidget):
             "footing": "Bearing, mat, sand and clay settlement. Net q deducts total excavated soil weight. Model slope loads separately with strips or surface loads.",
             "pile": "Axial and lateral pile checks at this station. Both use the interpolated soil column from grade.",
             "wall": "Pressure and wall checks use local grade as crest, with separate front cover. The wall does not excavate the section.",
-            "anchor": "Bond zone shown from wall. Choose code 1 NC sand, 2 saturated sand, 3 OC sand, 4 gravelly sand, 5 clayey sand or 6 silt. Stage analysis uses EA and spacing for an axial bar.",
+            "anchor": "Bond zone shown from wall. Choose code 1 NC sand, 2 saturated sand, 3 OC sand, 4 gravelly sand, 5 clayey sand or 6 silt. FEM 2D uses EA and spacing for an axial bar.",
             "strip": "Surface load for slope and deformation analyses. Set pressure to zero to remove it.",
         }
         note = desc.get(

@@ -10,11 +10,12 @@ the right, and a Run button. Subclasses implement three hooks:
 The base class wires them together: read form -> compute -> show results ->
 clear canvas -> draw -> refresh, with errors surfaced in the results box.
 """
+
 import traceback
 
-from gui.qt import QtWidgets, Qt
-from gui.widgets import FormBuilder
 from gui.plot_canvas import PlotCanvas
+from gui.qt import Qt, QtWidgets
+from gui.widgets import FormBuilder
 
 
 class BasePanel(QtWidgets.QWidget):
@@ -33,7 +34,9 @@ class BasePanel(QtWidgets.QWidget):
 
         self.run_btn = QtWidgets.QPushButton("Run")
         self.run_btn.setDefault(True)
-        self.run_btn.setToolTip("Calculate results from the current inputs and refresh the plot.")
+        self.run_btn.setToolTip(
+            "Calculate results from the current inputs and refresh the plot."
+        )
         self.run_btn.clicked.connect(self.on_run)
 
         title_lbl = QtWidgets.QLabel(self.title)
@@ -54,6 +57,36 @@ class BasePanel(QtWidgets.QWidget):
         self.results.setReadOnly(True)
         self.results.setMaximumHeight(150)
         self.results.setStyleSheet("font-family: monospace;")
+
+        if hasattr(window, "panel_finished"):
+            from gui.site_editor import button
+
+            self.pages = QtWidgets.QTabWidget()
+            self.pages.addTab(left, "Inputs")
+            report = QtWidgets.QWidget()
+            layout = QtWidgets.QVBoxLayout(report)
+            self.results.setMaximumHeight(16777215)
+            layout.addWidget(self.results)
+            layout.addWidget(
+                button(
+                    "Show plot",
+                    lambda: window.show_plot(self),
+                    "Display the computed plot in the model viewport.",
+                )
+            )
+            layout.addWidget(
+                button(
+                    "Return to section",
+                    window.section_view,
+                    "Return to this stage and its active result overlay.",
+                )
+            )
+            self.pages.addTab(report, "Report")
+            outer = QtWidgets.QVBoxLayout(self)
+            outer.setContentsMargins(0, 0, 0, 0)
+            outer.addWidget(self.pages)
+            self.run_btn.clicked.connect(lambda: window.panel_finished(self))
+            return
 
         right = QtWidgets.QWidget()
         right_v = QtWidgets.QVBoxLayout(right)
@@ -101,7 +134,13 @@ class BasePanel(QtWidgets.QWidget):
             if linked:
                 try:
                     self.window_ref.model_result(self, plot_ctx)
-                except (ArithmeticError, KeyError, IndexError, TypeError, ValueError) as err:
+                except (
+                    ArithmeticError,
+                    KeyError,
+                    IndexError,
+                    TypeError,
+                    ValueError,
+                ) as err:
                     self.results.appendPlainText(f"Overlay unavailable. {err}")
         except (TypeError, ValueError, ArithmeticError) as exc:
             self.canvas.clear()

@@ -1,0 +1,15 @@
+| Check | Unit | Reference | geo freeware | Absolute difference |
+|---|---|---:|---:|---:|
+| Plane strain, 3 nodes | in | 0.5 | 0.5 | 7.77e-15 |
+| Plane strain, 6 nodes | in | 0.5 | 0.5 | 1.02e-14 |
+| Plane strain, 15 nodes | in | 0.5 | 0.5 | 4.06e-14 |
+| Axisymmetric, 3 nodes | in | 0.5 | 0.5 | 7.11e-15 |
+| Axisymmetric, 6 nodes | in | 0.5 | 0.5 | 3.33e-16 |
+| Axisymmetric, 15 nodes | in | 0.5 | 0.5 | 6.44e-14 |
+| Finite elasticity, nominal load | in | 12 | 12 | 7.11e-15 |
+| Linear thermal gradient, confined uplift | in | 0.02 | 0.02 | 3.09e-16 |
+| Kelvin creep at one retardation time | in | 0.57901507 | 0.57901507 | 0 |
+| Sealed Richards–Biot column | ft | 25.4320988 | 25.4320988 | 4.4e-11 |
+| Shear column, first mode | Hz | 3.66139773 | 3.66140146 | 3.73e-06 |
+| Undamped oscillator, acceleration step | g | 2 | 2 | 8.55e-10 |
+| Vertex study, maximum settlement | in | 1.2 | 1.2 | 1.49e-14 |

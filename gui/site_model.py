@@ -38,6 +38,7 @@ ADVANCED_SOIL = [
     ("p_ref", 2088.54, "Reference pressure · psf", 1.0, 10000000.0),
     ("m_power", 0.5, "Stiffness exponent m", 0.0, 1),
     ("rf", 0.9, "Failure ratio Rf", 0.5, 0.999),
+    ("hs_emax", 0, "HS max void ratio · 0 disables cutoff", 0.0, 10.0),
     ("G_0", 750, "Small-strain G₀ ref · ksf", 0.01, 10000000.0),
     ("gamma07", 0.0001, "Threshold γ₀.₇", 1e-06, 0.1),
     ("k_nc", 0, "K₀nc · 0 for Jaky", 0.0, 0.999),
@@ -339,6 +340,8 @@ def _validate_section(s):
             raise ValueError("Check material fields.")
         title(lay["name"])
         fields(lay, SOIL)
+        if 0 < lay["hs_emax"] < lay["e0"]:
+            raise ValueError("Set HS maximum void ratio to at least e₀, or use zero to disable the cutoff.")
         if not any(
             type(lay["law"]) is type(v) and lay["law"] == v for _, v in cad.LAWS
         ):

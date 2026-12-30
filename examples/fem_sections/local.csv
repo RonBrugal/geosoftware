@@ -1,0 +1,4 @@
+case,density,elements,iterations,lower,upper,geo,xslope,plaxis,rs2,elastic_residual,n_uncertain,status
+rs2_62c,12+local,1136,2000,0.78125,0.8125,0.796875,0.76875,0.82,0.81,3.594519439809208e-13,0,resolved
+rs2_62b,12+local,1284,2000,0.8125,0.84375,0.828125,0.76875,0.85,0.89,1.7693541727132538e-13,0,resolved
+rs2_62a,12+local,1097,2000,0.84375,0.875,0.859375,0.78125,0.86,0.88,1.1445090457785348e-13,0,resolved

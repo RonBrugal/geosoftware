@@ -120,3 +120,176 @@ def search(body, stress, force, law, options, check=None):
             factor = (lo + hi) / 2
     result = {"factor": factor, "lower": lo, "upper": hi, "trials": log}
     return result, shear, movement
+
+
+def triangular_search(
+    vertices,
+    triangles,
+    *,
+    E,
+    nu,
+    gamma,
+    c,
+    phi,
+    tension=0.0,
+    dilation=0.0,
+    water=None,
+    water_weight=9.81,
+    nodal_pressure=None,
+    phi_b=0.0,
+    suction_cap=None,
+    loads=(),
+    kh=0.0,
+    kv=0.0,
+    fixed=None,
+    iterations=2000,
+    tolerance=0.025,
+    check=None,
+):
+    """Displacement SSR for an arbitrary conforming plane-strain MC section.
+
+    Parameters are scalars or one value per linear parent triangle in consistent
+    units. Add midside nodes in sorted edge order. Use a flat fixed base and side
+    rollers unless a boolean (n_T6_nodes,2) restraint mask is provided. gamma is
+    total weight. Loads are (start, end, direction) as in SectionBoundary.
+    Use water to apply both hydrostatic pressure and exterior ponding, or
+    nodal_pressure for a signed T6 seepage field with separate exterior loads.
+    Only the latter enables cohesion from suction via phi_b and suction_cap.
+    Returns the equilibrium/flow evidence, including the elastic seed residual.
+    """
+    from fem_mesh import high_order, split
+    from fem_tractions import SectionBoundary
+    from mohr_coulomb import MohrCoulomb
+    from section_fem import Body
+    from slope_water import DarcyMesh
+
+    v = np.asarray(vertices, float)
+    tri = np.asarray(triangles)
+    if (
+        v.ndim != 2
+        or v.shape[1] != 2
+        or tri.ndim != 2
+        or tri.shape[1] != 3
+        or not len(tri)
+        or tri.dtype.kind not in "iu"
+        or not np.isfinite(v).all()
+        or not np.array_equal(np.unique(tri), np.arange(len(v)))
+    ):
+        raise ValueError("Require a finite triangular section without unused nodes")
+    if not isinstance(iterations, int) or iterations < 16 or not 0 < tolerance < 0.5:
+        raise ValueError("Check iteration budget and bracket tolerance")
+
+    def field(values):
+        a = np.broadcast_to(values, (len(tri),))
+        if not np.isfinite(a).all():
+            raise ValueError("Require finite material data")
+        return np.repeat(a, 4).astype(float)
+
+    if (
+        np.any(field(E) <= 0)
+        or np.any(abs(field(nu)) >= 0.5)
+        or np.any(field(gamma) < 0)
+        or not np.isfinite([kh, kv]).all()
+    ):
+        raise ValueError(
+            "Invalid elastic stiffness, body weight or seismic coefficients"
+        )
+    xy, cells, parent = split(v, tri)
+    mesh = DarcyMesh(xy, cells, np.ones(len(cells)))
+    mesh.order = 2
+    high_order(mesh, parent, 2)
+    effective = field(c)
+    if nodal_pressure is not None:
+        p = np.asarray(nodal_pressure, float)
+        if water is not None or p.shape != (len(xy),) or not np.isfinite(p).all():
+            raise ValueError("Supply a single pressure field on all quadratic nodes")
+        signed = np.einsum("ei,ei->e", mesh.shape, p[mesh.mechanical])
+        effective, u = unsaturated_strength(
+            effective,
+            signed,
+            field(phi_b),
+            None if suction_cap is None else field(suction_cap),
+        )
+    elif np.any(field(phi_b)) or suction_cap is not None:
+        raise ValueError("Suction parameters require signed nodal pressure")
+    law = MohrCoulomb(
+        field(E), field(nu), field(phi), effective, field(dilation), field(tension)
+    )
+    if fixed is None:
+        x, z = xy.T
+        base = np.isclose(z, z.min(), rtol=0, atol=1e-9)
+        side = np.isclose(x, x.min(), rtol=0, atol=1e-9) | np.isclose(
+            x, x.max(), rtol=0, atol=1e-9
+        )
+        fixed = np.c_[base | side, base]
+    fixed = np.asarray(fixed)
+    if fixed.shape != xy.shape or fixed.dtype.kind != "b" or fixed.all():
+        raise ValueError("Check quadratic restraint mask")
+    zero = np.zeros(len(cells))
+    body = Body(mesh, law, fixed, np.ones(len(xy), bool), zero, zero)
+    gravity = np.bincount(
+        mesh.mechanical.ravel(),
+        ((body.weights * field(gamma))[:, None] * mesh.shape).ravel(),
+        minlength=len(xy),
+    )
+    boundary = SectionBoundary(v, tri)
+    force = np.c_[kh * gravity, -(1 + kv) * gravity] + boundary.distributed(loads)
+    if water is not None:
+        force += boundary.hydrostatic(water, water_weight)
+        x, z = mesh.qpoints.T
+        u = water_weight * np.maximum(0, np.interp(x, *np.asarray(water).T) - z)
+    if water is not None or nodal_pressure is not None:
+        force += body.internal(u[:, None] * law.I).reshape(-1, 2)
+    rows = body.free
+    force = force.ravel()
+    if not np.linalg.norm(force[rows]):
+        raise ValueError("No driving load on free degrees of freedom")
+    displacement = np.zeros_like(force)
+    K = body.stiffness(law.D)
+    displacement[rows] = splu(K[rows][:, rows].tocsc()).solve(force[rows])
+    de = np.einsum("eij,ej->ei", body.B, displacement[body.dofs])
+    seed = np.einsum("eij,ej->ei", law.D, de)
+    error = np.linalg.norm((body.internal(seed) - force)[rows]) / np.linalg.norm(
+        force[rows]
+    )
+    if not np.isfinite(error) or error > 1e-7:
+        raise ArithmeticError("Elastic seed did not equilibrate")
+    result, shear, movement = search(
+        body,
+        seed,
+        force,
+        law,
+        {"iterations": iterations, "tolerance": tolerance},
+        check,
+    )
+    return dict(
+        result,
+        elastic_residual=error,
+        effective_cohesion=effective.reshape(-1, 4),
+        nodes=xy,
+        shear=shear.reshape(-1, 4),
+        movement=movement / 12,
+    )
+
+
+def unsaturated_strength(cohesion, pressure, phi_b, suction_cap=None):
+    """Fredlund shear-strength intercept and compressive pore pressure.
+
+    Constant pore-air pressure is the zero datum. Matric suction increases
+    strength by s tan(phi_b). Do not apply suction again as Terzaghi pressure.
+    """
+    c, u, angle = np.broadcast_arrays(cohesion, pressure, phi_b)
+    if (
+        not np.isfinite([c, u, angle]).all()
+        or (c < 0).any()
+        or (angle < 0).any()
+        or (angle >= 90).any()
+    ):
+        raise ValueError("Check suction angle, cohesion and pressure")
+    suction = np.maximum(-u, 0)
+    if suction_cap is not None:
+        cap = np.asarray(suction_cap)
+        if np.any(cap < 0) or not np.isfinite(cap).all():
+            raise ValueError("Require nonnegative suction limit")
+        suction = np.minimum(suction, cap)
+    return c + suction * np.tan(np.radians(angle)), np.maximum(u, 0)

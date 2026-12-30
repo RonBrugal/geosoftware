@@ -1,0 +1,3 @@
+series,listed_problems,numerical_problems,primary_fs_problems,primary_fs_pairs,within_5,median_abs_pct,mean_abs_pct,max_abs_pct,warnings
+Slide2,111,110,98,306,257,0.8958620229568586,2.6656591309786952,45.81305555555557,154
+SLOPE/W,47,47,35,96,75,0.998386823288052,3.3848370652838082,52.373584905660394,48

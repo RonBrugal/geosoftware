@@ -88,3 +88,66 @@ def section_links(nodes, cables, joints, ties, factor):
         raise ValueError("No interaction elements")
     G, C, b = zip(*maps)
     return sp.hstack(G, format="csr"), sp.block_diag(C), np.concatenate(b)
+
+
+def developed_cables(
+    nodes,
+    spans,
+    start,
+    end,
+    strength,
+    *,
+    spacing=1.0,
+    development=(0.0, 0.0),
+    anchor=(0.0, 0.0),
+):
+    """Bonded tension-only segments per unit width in a section or solid.
+
+    Interpolate available tension at segment midpoints, limiting by rupture
+    and the development length and mechanical anchorage at both ends.
+    Zero development length means that end can develop the full force.
+    No pullout is counted here for an independently modelled slip interface.
+    """
+    pts = np.asarray(nodes, float)
+    a, b = np.asarray(start, float), np.asarray(end, float)
+    pairs = np.asarray(spans)
+    dev, cap = np.asarray(development, float), np.asarray(anchor, float)
+    if (
+        pts.ndim != 2
+        or a.shape != b.shape
+        or a.shape != (pts.shape[1],)
+        or pairs.ndim != 2
+        or pairs.shape[1] != 2
+        or not len(pairs)
+        or pairs.dtype.kind not in "iu"
+        or pairs.min() < 0
+        or pairs.max() >= len(pts)
+        or dev.shape != (2,)
+        or cap.shape != (2,)
+        or not np.isfinite(np.r_[a, b, dev, cap, spacing, strength]).all()
+        or not np.isfinite(pts[pairs]).all()
+        or min(spacing, strength) <= 0
+        or min(*dev, *cap) < 0
+        or np.array_equal(a, b)
+    ):
+        raise ValueError("Check reinforcement geometry, spacing and development")
+    length = np.linalg.norm(b - a)
+    axis = (b - a) / length
+    station = (pts[pairs] - a) @ axis
+    if (
+        np.max(np.linalg.norm(pts[pairs] - a - station[:, :, None] * axis, axis=2))
+        > 1.0e-6 * length
+    ):
+        raise ValueError("Reinforcement nodes must lie along the shaft")
+    ordered = np.sort(station, axis=1)
+    left, right = ordered[np.argsort(ordered[:, 0])].T
+    if not np.allclose(
+        np.r_[0, right], np.r_[left, length], rtol=0, atol=1.0e-6 * length
+    ) or np.any(left >= right):
+        raise ValueError("Reinforcement must cover the entire shaft exactly once")
+    x = station.mean(1)
+    available = np.full(len(x), float(strength))
+    for d, L, t in zip((x, length - x), dev, cap):
+        if L > 0:
+            available = np.minimum(available, t + strength * d / L)
+    return [(i, j, f / spacing) for (i, j), f in zip(pairs, available)]

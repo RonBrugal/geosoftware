@@ -159,26 +159,34 @@ class CapLaw(HistoryLaw):
             self.history[self.new, PC], self.equiv(x)[self.new]
         )
 
-    def limit(self, sig):
+    def limit(self, sig, fraction=None):
+        failure = self.failure
+        if fraction is not None and np.any(fraction < 1):
+            # Restrict final perfect-plastic flow as well as pre-failure shear.
+            # A line search must leave the base material definition untouched.
+            from copy import copy
+
+            failure = copy(failure)
+            failure.flow = self.failure.flow * fraction
         if self.width == 6:
             x, V = principal(sig)
             vals = -x[:, ::-1]
-            a, b, k = self.failure.envelope(vals[:, 0], slice(None))
+            a, b, k = failure.envelope(vals[:, 0], slice(None))
             ids = np.flatnonzero(
                 (a * vals[:, 0] - b * vals[:, 2] > k + 1e-8)
-                | (vals[:, 0] > self.failure.cut + 1e-8)
+                | (vals[:, 0] > failure.cut + 1e-8)
             )
             mult = np.zeros(len(sig))
             if len(ids):
-                y, _, mult[ids] = self.failure._principal(vals[ids], ids, True)
+                y, _, mult[ids] = failure._principal(vals[ids], ids, True)
                 sig[ids] = packed(-y[:, ::-1], V[ids], 6)
             return sig, mult
-        result, _, mult = self.failure.update(sig, np.zeros_like(sig), False)
+        result, _, mult = failure.update(sig, np.zeros_like(sig), False)
         return result, mult
 
 
 class HardeningSoil(CapLaw):
-    """Split shear/cap integration. See Material Models §§6 and 7."""
+    """Shear and compression hardening. See Material Models §§6 and 7."""
 
     def __init__(self, stress, params, state=None, small=False, cohesion=None):
         m = params
@@ -186,6 +194,14 @@ class HardeningSoil(CapLaw):
             stress, m["nu"], m, state, 1, m["c"] if cohesion is None else cohesion
         )
         self.small = small
+        # START is unused by the HS family. Store accumulated logarithmic
+        # volume change so that cap compaction can reactivate dilatancy.
+        self.dilation_limit = None
+        emax = m.get("hs_emax", 0.0)
+        if emax != 0:
+            if not np.isfinite(emax) or not 0 <= m["e0"] <= emax:
+                raise ValueError("HS dilatancy cutoff requires 0 ≤ e₀ ≤ emax.")
+            self.dilation_limit = np.log((1 + emax) / (1 + m["e0"]))
         self.ref = m["p_ref"]
         self.ur = m["E_ur"] * 1000
         self.ei = 2000 * m["E_50"] / (2 - m["rf"])
@@ -281,18 +297,13 @@ class HardeningSoil(CapLaw):
         )
         return 1 + portion * (ratio - 1)
 
-    def shear_return(self, x, h, scale, old):
+    def shear_flow(self, scale, old, fraction):
         # In 3D HSsmall, only mobilise the primary plastic shear branch as
         # the overlay degrades. Otherwise infinitesimal virgin shear is
         # immediately limited by E50, even at zero deviatoric stress.
         weight = 1.0
         if self.small and self.width == 6 and self.g_ratio > 1:
             weight = np.clip((self.g_ratio - scale) / (self.g_ratio - 1), 0.0, 1.0)
-        start = h[:, SHEAR]
-        active = weight * (self.demand(x) - start) > 1e-13
-        if not active.any():
-            return x
-        q = x[:, 0] - x[:, 2]
         mobilized = np.clip(
             (old[:, 0] - old[:, 2])
             / np.maximum(1e-9, old[:, 0] + old[:, 2] + 2 * self.shift),
@@ -304,13 +315,22 @@ class HardeningSoil(CapLaw):
             0.0,
             np.maximum(0.0, (mobilized - self.cv) / (1 - mobilized * self.cv)),
         )
+        dilation *= fraction
         # Plastic compression positive, sum(n) = -sin(psi_m).
         n = np.column_stack(
-            ((1 - dilation) * 0.5, np.zeros(len(x)), -0.5 * (1 + dilation))
+            ((1 - dilation) * 0.5, np.zeros(len(old)), -0.5 * (1 + dilation))
         )
         direction = scale[:, None] * (
             2 * self.G[:, None] * n - ((self.K - 2 * self.G / 3) * dilation)[:, None]
         )
+        return direction, weight
+
+    def shear_return(self, x, h, scale, direction, weight):
+        start = h[:, SHEAR]
+        active = weight * (self.demand(x) - start) > 1e-13
+        if not active.any():
+            return x
+        q = x[:, 0] - x[:, 2]
         lo = np.zeros(len(x))
         hi = np.where(active, 2 * q / (self.G * scale), 0.0)
         for _ in range(38):
@@ -321,27 +341,93 @@ class HardeningSoil(CapLaw):
         h[:, SHEAR] += hi
         return project_order(x - hi[:, None] * direction)
 
+    def harden(self, pc, t):
+        ref = self.ref + self.shift
+        base = (pc + self.shift) / ref
+        power = 1 - self.power
+        z = t * self.Kref / (self.ratio - 1) / ref
+        return (
+            ref
+            * (
+                base * np.exp(z)
+                if abs(power) < 1e-9
+                else (base**power + power * z) ** (1 / power)
+            )
+            - self.shift
+        )
+
+    def intersection(self, trial, h, scale, direction, weight, active):
+        """Simultaneous return when cap projection changes shear demand.
+
+        Complementarity in plastic shear and plastic volume. The two equations
+        are scaled in strain units. A vanishing multiplier releases that surface.
+        Flow direction is frozen at the beginning of the increment, as for
+        shear alone. Never write trial history back to the committed state.
+        """
+        pc = self.history[:, PC]
+        start = self.history[:, SHEAR]
+        bulk = self.history[:, BULK]
+        K, G = self.K * scale, self.G * scale
+
+        def residual(d, t):
+            z = project_order(trial - d[:, None] * direction)
+            p = z.mean(1) - K * t
+            fac = 2 * G * t / (self.M**2 * np.maximum(p, 1e-9))
+            y = cap_direction(z, self.alpha, fac) - (K * t)[:, None]
+            shear = weight * (self.demand(y) - start)
+            cap = (self.equiv(y) - self.harden(pc, t)) / K
+            return np.c_[d - np.maximum(0.0, shear), np.minimum(t, -cap)], y
+
+        amounts = np.c_[h[:, SHEAR] - start, h[:, BULK] - bulk]
+        for _ in range(18):
+            r, y = residual(*amounts.T)
+            norm = np.max(abs(r), axis=1)
+            pending = active & (norm > 2e-11)
+            if not pending.any():
+                if not np.isfinite(r[active]).all():
+                    raise ArithmeticError("Invalid shear/cap return")
+                d, t = amounts.T
+                h[active, SHEAR] = (start + d)[active]
+                h[active, BULK] = (bulk + t)[active]
+                h[active, PC] = self.harden(pc, t)[active]
+                return y[active]
+            # Independent 2 by 2 Newton systems at the active points.
+            jac = np.empty((len(r), 2, 2))
+            for k in range(2):
+                shifted = amounts.copy()
+                dx = 1e-9 + 1e-6 * shifted[:, k]
+                shifted[:, k] += dx
+                jac[:, :, k] = (residual(*shifted.T)[0] - r) / dx[:, None]
+            step = np.zeros_like(amounts)
+            try:
+                step[pending] = np.linalg.solve(jac[pending], r[pending, :, None])[
+                    :, :, 0
+                ]
+            except np.linalg.LinAlgError as exc:
+                raise ArithmeticError(
+                    "Singular shear/cap return. Reduce the increment."
+                ) from exc
+            for _ in range(12):
+                candidate = np.maximum(amounts - step, 0.0)
+                err, _ = residual(*candidate.T)
+                improved = pending & (np.max(abs(err), axis=1) < norm)
+                amounts[improved] = candidate[improved]
+                pending &= ~improved
+                if not pending.any():
+                    break
+                step[pending] *= 0.5
+            if pending.any():
+                break
+        raise ArithmeticError(
+            "Shear/cap return did not converge. Reduce the increment."
+        )
+
     def cap(self, x, h, scale):
         p = x.mean(1)
         pc = h[:, PC]
         active = self.equiv(x) > pc * (1 + 1e-11)
         if not active.any():
             return x
-        ref = self.ref + self.shift
-        base = (pc + self.shift) / ref
-        power = 1 - self.power
-
-        def harden(t):
-            z = t * self.Kref / (self.ratio - 1) / ref
-            return (
-                ref
-                * (
-                    base * np.exp(z)
-                    if abs(power) < 1e-9
-                    else (base**power + power * z) ** (1 / power)
-                )
-                - self.shift
-            )
 
         def normal(t):
             mean = p - self.K * scale * t
@@ -352,10 +438,10 @@ class HardeningSoil(CapLaw):
         hi = np.where(active, np.maximum(p, 0) / (self.K * scale), 0.0)
         for _ in range(38):
             mid = (lo + hi) / 2
-            more = self.equiv(normal(mid)) > harden(mid)
+            more = self.equiv(normal(mid)) > self.harden(pc, mid)
             lo, hi = np.where(more, mid, lo), np.where(more, hi, mid)
         y = normal(hi)
-        h[:, PC] = harden(hi)
+        h[:, PC] = self.harden(pc, hi)
         h[:, BULK] += hi
         return y
 
@@ -364,9 +450,33 @@ class HardeningSoil(CapLaw):
         scale = self.overlay(de, h)
         trial = stress + scale[:, None] * np.einsum("eij,ej->ei", self.D, de)
         x, V = principal(trial)
-        x = self.shear_return(x, h, scale, principal(stress)[0])
+        change = de[:, :3].sum(1)
+        fraction = 1.0
+        if self.dilation_limit is not None:
+            remaining = self.dilation_limit - h[:, START]
+            # Fraction of a linear strain step spent below the limiting void ratio.
+            cross = np.divide(
+                remaining, change, out=np.zeros_like(change), where=change != 0
+            )
+            fraction = np.where(
+                change == 0, remaining > 0, np.where(change > 0, cross, 1 - cross)
+            )
+            fraction = np.clip(fraction, 0.0, 1.0)
+        h[:, START] += change
+        direction, weight = self.shear_flow(scale, principal(stress)[0], fraction)
+        predictor = x
+        x = self.shear_return(x, h, scale, direction, weight)
         x = self.cap(x, h, scale)
-        sig, mult = self.limit(packed(x, V, self.width))
+        if self.params.get("hs_coupled", True):
+            active = (h[:, BULK] > self.history[:, BULK]) & (
+                (h[:, SHEAR] > self.history[:, SHEAR])
+                | (self.demand(x) > h[:, SHEAR] + 1e-12)
+            )
+            if active.any():
+                x[active] = self.intersection(
+                    predictor, h, scale, direction, weight, active
+                )
+        sig, mult = self.limit(packed(x, V, self.width), fraction)
         mult += (
             h[:, SHEAR] - self.history[:, SHEAR] + h[:, BULK] - self.history[:, BULK]
         )

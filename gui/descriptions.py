@@ -230,6 +230,7 @@ SOIL = {
     "m_power": "Exponent controlling how stiffness grows with confinement.",
     "rf": "Ratio of failure stress to the asymptote of the hyperbolic stress curve.",
     "G_0": "Reference shear modulus at very small strains.",
+    "hs_emax": "Maximum void ratio for Hardening Soil. Dilation stops here and can resume after compression. Enter 0 to disable the cutoff.",
     "gamma07": "Shear strain at which the secant shear modulus falls to about 70% of its initial value.",
     "k_nc": "At-rest horizontal to vertical effective stress ratio for normally consolidated soil.",
     "ocr": "Ratio of past maximum to current effective vertical stress.",

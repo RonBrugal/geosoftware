@@ -1,0 +1,36 @@
+series,case,geo,reference,difference_pct,geo_above_one,decision,detail
+PLAXIS Pruska,56-4,1.0390625,0.99,4.955808080808081,True,User accepted 56-4,"30 divisions, T6, 2000 iterations, user accepted"
+XSLOPE section screens,RS2-30-split,1.03515625,0.9765625,6.0,True,Review,"rs2_30_split.xslz, prior crossing study, mesh 30"
+XSLOPE section screens,RS2-14,1.03515625,0.9343750000000001,10.785953177257516,True,Review,"vp018.xslz, original connectivity, mesh original"
+XSLOPE section screens,RS2-16,1.01171875,0.978125,3.434504792332266,True,"Below 5%, cause still requires review","vp020.xslz, original connectivity, mesh original"
+XSLOPE section screens,RS2-31c,1.00390625,0.97265625,3.21285140562249,True,"Below 5%, cause still requires review","vp044a.xslz, prior crossing study, mesh 30"
+XSLOPE section screens,RS2-31b,1.01953125,0.96875,5.241935483870968,True,Review,"vp044c.xslz, original connectivity, mesh original"
+XSLOPE section screens,RS2-24b-m2.0,1.00390625,0.951171875,5.544147843942505,True,Review,"vp032c_fem.xslz, published elastic materials, mesh original"
+XSLOPE section screens,RS2-50,1.08203125,0.998046875,8.414872798434443,True,Review,"vp089_fem.xslz, split interfaces, mesh original"
+RS2 archive references,RS2-1,1.00390625,0.99,1.404671717171718,True,"Below 5%, cause still requires review","xslope_acads_simple.xslz, RS2 via XSLOPE"
+RS2 archive references,RS2-14,1.03515625,0.98,5.628188775510206,True,Review,"vp018.xslz, RS2 via XSLOPE"
+RS2 archive references,RS2-24b-m2.0,1.00390625,0.95,5.674342105263163,True,Review,"vp032c_fem.xslz, RS2 via XSLOPE, Coarser XSLOPE reconstruction"
+RS2 archive references,RS2-30-split,1.03515625,0.97,6.717139175257735,True,Review,"rs2_30_split.xslz, RS2 via XSLOPE, Exclusion"
+RS2 archive references,RS2-31b,1.01953125,0.98,4.033801020408165,True,"Below 5%, cause still requires review","vp044c.xslz, RS2 via XSLOPE, Local linear"
+RS2 archive references,RS2-50,1.08203125,0.93,16.347446236559133,True,Review,"vp089_fem.xslz, RS2 via XSLOPE, Wall"
+RS2 archive references,RS2-54,1.00390625,0.92,9.120244565217387,True,Review,"vp093_fem.xslz, RS2 via XSLOPE, 10 kN/m sheets with jointed facing"
+RS2 archive references,RS2-P4-VP60,1.01171875,0.98,3.2366071428571446,True,"Below 5%, cause still requires review","vp060.xslz, RS2 via XSLOPE, Bonded nails without explicit crack"
+RS2 sheet strength,RS2-54 · 11.6 kN/m,1.09765625,0.92,19.310461956521735,True,Review,"Jointed facing, unchanged soil tensile limit, strength sensitivity only"
+RS2 sheet strength,RS2-54 · 10.0 kN/m,1.00390625,0.92,9.120244565217387,True,Review,"Jointed facing, unchanged soil tensile limit, strength sensitivity only"
+XSLOPE RS2 archives,RS2-1,1.00390625,0.9859374999999999,1.822503961965144,True,"Below 5%, cause still requires review","xslope_acads_simple.xslz, density original"
+Slide2,S9,1.049854,0.72,45.81305555555557,True,Review,Morgenstern-Price · local path
+Slide2,S20,0.994433,1.01,-1.541287128712871,False,Review,Spencer · local path
+Slide2,S40,1.0160736986586671,0.944,7.634925705367288,True,Review,Janbu corrected
+Slide2,S48,0.9818661418668161,1.043,-5.86134785553057,False,Review,Janbu 50 degrees
+Slide2,S52,0.838162,1.036,-19.09633204633205,False,Review,Ordinary · constrained grid
+Slide2,S63,1.001027,0.991,1.0118062563067505,True,"Below 5%, cause still requires review",Spencer · local path
+Slide2,S87,0.9838812547651026,1.04,-5.396033195663217,False,Review,bishop active
+Slide2,S90,0.9539679133724841,1.002,-4.793621419911767,False,Review,spencer active
+Slide2,S92,0.9880955547658834,1.037,-4.715954217368999,False,Review,bishop active
+Slide2,S94,0.9876041898283433,1.04,-5.038058670351608,False,Review,bishop active
+Slide2,S97,1.0466040779972032,0.823,27.16938979309882,True,Review,Bishop second
+Slide2,S98,1.0504620229082418,0.931,12.831581407974404,True,Review,Bishop second
+Slide2,S98,0.996258871389136,1.039,-4.11367936581943,False,Review,Bishop third
+SLOPE/W,W9,1.049854,0.689,52.3735849056604,True,Review,Morgenstern-Price · local path
+SLOPE/W,W14,0.994433,1.054,-5.651518026565467,False,Review,Spencer · local path
+SLOPE/W,W28,0.9818661418668161,1.051,-6.577912286696846,False,Review,Janbu 50 degrees

@@ -10,6 +10,7 @@ from zipfile import ZipFile
 import numpy as np
 from openpyxl import load_workbook
 
+from examples.verify_fem3d_xslope import elastic_partition
 from fem3d_capacity import section_links
 from fem3d_limit import reduction, section, solve_cones
 
@@ -18,7 +19,16 @@ def rows(w, k):
     return {r[0]: r for r in w[k].values if isinstance(r[0], int) and r[2] is not None}
 
 
-def solve(file):
+def solve(file, *, elastic_names=(), reduce_tension=True, sheet_strength=None):
+    """Optional sheet limit in force per sheet, prior to spacing adjustment.
+
+    Preserve independent end tie capacities, with tension also limited by the
+    sheet itself. The joint strengths and facing construction remain unchanged.
+    """
+    if sheet_strength is not None and (
+        not np.isfinite(sheet_strength) or sheet_strength <= 0
+    ):
+        raise ValueError("Positive sheet strength required")
     with ZipFile(file) as z:
         m = json.loads(z.read(file.stem + "_mesh.json"))
         meta = json.loads(z.read(file.stem + "_fem_meta.json"))
@@ -43,7 +53,7 @@ def solve(file):
     gamma, c, phi, cut = np.repeat(
         np.array([[r[j] or 0 for j in (2, 5, 6, 11)] for r in mat], float).T, 3, axis=1
     )
-    elastic = np.repeat([r[4] == "elastic" for r in mat], 3)
+    elastic = elastic_partition(mat, elastic_names)
     pore = np.zeros(len(wt))
     if any(r[14] == "piezo" for r in mat):
         w["piezo"].reset_dimensions()
@@ -78,15 +88,19 @@ def solve(file):
         if i > len(bars):
             continue
         r = bars[i]
-        cap = r[9] / (r[16] or 1.0)
+        strength = r[9] if sheet_strength is None else sheet_strength
+        cap = strength / (r[16] or 1.0)
         if r[6] != "Geosynthetic":
             raise ValueError("Check reinforcement type")
         cables.extend([(a, k, cap), (k, b, cap)])
         axes[i] = (nodes[b] - nodes[a]) / np.linalg.norm(nodes[b] - nodes[a])
-    ties = [
-        (r["bar_node"], r["soil_node"], axes[r["line"]], r["capacity"])
-        for r in m["ties"]
-    ]
+    ties = []
+    for r in m["ties"]:
+        line = r["line"]
+        capacity = r["capacity"]
+        if sheet_strength is not None:
+            capacity = min(capacity, sheet_strength / (bars[line][16] or 1.0))
+        ties.append((r["bar_node"], r["soil_node"], axes[line], capacity))
     joints = []
     for conn, i, side in zip(
         m["elements_joint"], m["element_materials_joint"], m["element_side_joint"]
@@ -166,7 +180,7 @@ def solve(file):
             0 * load,
             load / 100,
             pressure=pore / 100,
-            tension=cut / (100 * F),
+            tension=cut / (100 * (F if reduce_tension else 1.0)),
             elastic=elastic if elastic.any() else None,
             reserve=True,
             interaction=(G[free], C, b / 100),

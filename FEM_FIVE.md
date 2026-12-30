@@ -1,5 +1,7 @@
 # Geo Freeware verification update
 
+See the [subsequent 2D FEM and slope comparison](FEM_SECTIONS.md) for the updated calculations.
+
 **The 3D valley and pile results improved. Settlement, triggering time and the simplified sand-footing paths still have large errors.** The refined 2D slopes reproduced the previous calculations. For engineering review, prioritize cases where predicted and reference factors of safety fall on opposite sides of unity.
 
 [Detailed FEM values](examples/fem_five/comparison.csv) · [SLOPE/W and Slide2 methods](examples/fem_five/slope.csv) · [Limit-equilibrium coverage](examples/fem_five/slope_inventory.csv) · [Solver failures](examples/fem_five/solver.log)

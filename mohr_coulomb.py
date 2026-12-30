@@ -61,7 +61,7 @@ class MohrCoulomb(SoilLaw):
 
     def _principal(self, x, ids, tangent):
         y = x.copy()
-        jac = np.zeros((len(x), 3, 3))
+        jac = np.zeros((len(x), 3, 3)) if tangent else None
         dl = np.zeros(len(x))
         todo = np.arange(len(x))
         # Number of coincident largest/smallest stresses and active cutoff.
@@ -168,6 +168,26 @@ class MohrCoulomb(SoilLaw):
         mult = np.zeros(len(tr))
         if not len(ids):
             return tr, self.D, mult
+        if not tangent:
+            # The third axis is principal in a section. Reuse the two in-plane
+            # eigenvalues and restore the tensor without a batched 3x3 eigensolve
+            # at every strength-reduction iteration. Keep the same corner return.
+            p, q = mid[ids] + rad[ids], mid[ids] - rad[ids]
+            out = tr[ids, 2]
+            middle = np.clip(out, q, p)
+            x = np.column_stack((hi[ids], middle, lo[ids]))
+            y, _, mult[ids] = self._principal(x, ids, False)
+            high = np.where(out > p, y[:, 1], y[:, 0])
+            low = np.where(out < q, y[:, 1], y[:, 2])
+            mean = 0.5 * (high + low)
+            ratio = np.divide(
+                high - low, 2 * rad[ids], out=np.zeros_like(mean), where=rad[ids] > 0
+            )
+            dev = 0.5 * (tr[ids, 0] - tr[ids, 1]) * ratio
+            tr[ids, 0], tr[ids, 1] = mean + dev, mean - dev
+            tr[ids, 2] = np.where(out > p, y[:, 0], np.where(out < q, y[:, 2], y[:, 1]))
+            tr[ids, 3] *= ratio
+            return tr, None, mult
         T = np.zeros((len(ids), 3, 3))
         T[:, range(3), range(3)] = tr[ids, :3]
         T[:, 0, 1] = T[:, 1, 0] = tr[ids, 3]
@@ -180,8 +200,6 @@ class MohrCoulomb(SoilLaw):
 
         VT = V.transpose(0, 2, 1)
         tr[ids] = pack((V * y[:, None, :]) @ VT)
-        if not tangent:
-            return tr, None, mult
         # Spectral derivative, including rotation of principal axes.
         dx = x[:, :, None] - x[:, None, :]
         dy = y[:, :, None] - y[:, None, :]

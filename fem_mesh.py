@@ -199,3 +199,50 @@ def mark(mesh, values):
         return order[:0]
     n = np.searchsorted(np.cumsum(score[order]), 0.6 * score.sum()) + 1
     return order[: min(n, max(1, len(order) // 4))]
+
+
+def refine_window(xy, cells, bounds, size, passes=4):
+    """Conformingly refine triangles intersecting an axis-aligned window.
+
+    bounds are (xmin, ymin, xmax, ymax). Use overlapping bounding boxes to
+    include thin layers. Return the original parent of every output triangle
+    so that discontinuous material fields are inherited without interpolation.
+    The target is the maximum edge inside the window, subject to the pass cap.
+    """
+    xy, cells = np.asarray(xy, float), np.asarray(cells)
+    if (
+        xy.ndim != 2
+        or xy.shape[1] != 2
+        or not np.isfinite(xy).all()
+        or cells.ndim != 2
+        or cells.shape[1] != 3
+        or cells.dtype.kind not in "iu"
+        or not len(cells)
+        or cells.min() < 0
+        or cells.max() >= len(xy)
+    ):
+        raise ValueError("Check coordinates and triangular connectivity")
+    box = np.asarray(bounds, float)
+    if (
+        box.shape != (4,)
+        or not np.isfinite(box).all()
+        or np.any(box[:2] >= box[2:])
+        or not np.isfinite(size)
+        or size <= 0
+        or not isinstance(passes, int)
+        or passes < 0
+    ):
+        raise ValueError("Invalid local refinement bounds, size or pass count")
+    parent = np.arange(len(cells))
+    for _ in range(passes):
+        p = xy[cells]
+        keep = ((p.max(1) >= box[:2]) & (p.min(1) <= box[2:])).all(1)
+        length = np.linalg.norm(p - np.roll(p, 1, axis=1), axis=2)
+        marked = keep & (length.max(1) > size)
+        if not marked.any():
+            break
+        xy, cells, mids = split(xy, cells, marked)
+        # split produces one more child per bisected edge, including
+        # partially refined neighbors, in original triangle order.
+        parent = np.repeat(parent, 1 + (mids[:, 3:] >= 0).sum(1))
+    return xy, cells, parent

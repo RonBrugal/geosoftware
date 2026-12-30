@@ -1,0 +1,6 @@
+archive,density,case,geo,reference,difference_pct,lower,upper,triangles,mode,side,segments,elastic_points,held_points,qx,qz,wx,wz,status
+vp018.xslz,30,RS2-14,1.03515625,0.9343750000000001,10.785953177257523,1.03125,1.0390625,891,auto,roller,0,0,0,0.0,0.0,0.0,0.0,section diagnostic
+vp020.xslz,30,RS2-16,1.01953125,0.978125,4.233226837060711,1.015625,1.0234375,1736,auto,roller,0,0,0,0.0,0.0,0.0,0.0,section diagnostic
+vp044c.xslz,30,RS2-31b,1.04296875,0.96875,7.6612903225806495,1.0390625,1.046875,866,auto,roller,0,0,0,0.0,0.0,0.0,0.0,section diagnostic
+vp044a.xslz,30,RS2-31c,1.00390625,0.97265625,3.2128514056224855,1.0,1.0078125,866,auto,roller,0,0,0,0.0,0.0,0.0,0.0,section diagnostic
+rs2_30_split.xslz,30,RS2-30-split,1.03515625,0.9765625,6.000000000000005,1.03125,1.0390625,907,auto,roller,0,1407,0,0.0,0.0,0.0,0.0,section diagnostic

@@ -723,29 +723,13 @@ def section_ssr(
                 @ ((pore * w)[:, None] * np.array([1, 1, 0] + [1] * int(axis))).ravel()
             ).reshape(-1, 2)
         if water is not None or load is not None:
-            edges, cnt = np.unique(
-                np.sort(t[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)),
-                axis=0,
-                return_counts=True,
-            )
-            for j, (a, b) in enumerate(edges):
-                if cnt[j] != 1:
-                    continue
-                dx, dz = v[b] - v[a]
-                mid = (v[a] + v[b]) / 2
-                if mid[1] == base or mid[0] in (left, right):
-                    continue
-                if dx < 0:
-                    dx, dz = -dx, -dz
-                if dx == 0 and surface[0, 1] > surface[-1, 1]:
-                    dz = -dz
-                q = 0 if load is None or not load[0] <= mid[0] <= load[1] else load[2]
-                u = 0 if water is None else gw * max(0, interp(water, mid[0]) - mid[1])
-                force[[a, b, len(v) + j]] += (
-                    np.outer([1, 1, 4], [u * dz, -dx * (u + q)])
-                    / 6
-                    * (2 * np.pi * mid[0] if axis else 1.0)
-                )
+            from fem_tractions import SectionBoundary
+
+            boundary = SectionBoundary(v, t, axis)
+            if water is not None:
+                force += boundary.hydrostatic(water, gw)
+            if load is not None:
+                force += boundary.surcharge(*load)
         if plate is None:
             G = B[:, free]
             pattern = force.ravel()[free]

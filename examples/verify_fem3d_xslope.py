@@ -43,7 +43,7 @@ CASES = [
 ]
 
 
-def coarsen(m, density):
+def coarsen(m, density, *, guides=None):
     # Keep interfaces and outside edges. Collapse collinear degree-two stations.
     pts = np.array(m["nodes"])
     t = np.asarray(m["elements"])[:, :3]
@@ -74,8 +74,29 @@ def coarsen(m, density):
     if len(np.unique(pts[ids], axis=0)) != len(ids):
         raise ValueError("Split interface nodes require explicit joint connectivity")
     area = (np.ptp(pts[:, 0]) / density) ** 2 / 2
+    vertex = pts[ids]
+    if guides is not None and len(guides):
+        # Retain some original stations inside a narrow reduction corridor.
+        # Avoid placing near-duplicates beside the existing constrained banks.
+        from scipy.spatial import cKDTree
+
+        spacing = np.sqrt(2 * area) / 5
+        _, pick = np.unique(
+            np.round((guides - pts.min(0)) / spacing), axis=0, return_index=True
+        )
+        extra = guides[pick]
+        extra = extra[cKDTree(vertex).query(extra)[0] > spacing * 0.25]
+        # Source edge coordinates can miss a collapsed collinear segment by
+        # roundoff. A near-coincident guide creates arbitrarily thin triangles.
+        for a, b in vertex[seg.reshape(-1, 2)]:
+            d = b - a
+            q = np.clip((extra - a) @ d / (d @ d), 0, 1)
+            extra = extra[
+                np.linalg.norm(extra - a - q[:, None] * d, axis=1) > spacing * 0.05
+            ]
+        vertex = np.vstack((vertex, extra))
     geo = triangle.triangulate(
-        {"vertices": pts[ids], "segments": seg.reshape(-1, 2)}, f"pq24a{area:.10f}Q"
+        {"vertices": vertex, "segments": seg.reshape(-1, 2)}, f"pq24a{area:.10f}Q"
     )
     v, f = geo["vertices"], geo["triangles"]
     a, b, c = pts[t].transpose(1, 0, 2)
@@ -191,7 +212,175 @@ def water_at(lines, x):
     return head
 
 
-def run(file, density, *, ponding=False, extended=False, external=None):
+def read_zones(w):
+    if "polygon" not in w:
+        return []
+    sheet = w["polygon"]
+    sheet.reset_dimensions()
+    grid = list(sheet.iter_rows(values_only=True))
+    zones = []
+    for col in range(0, len(grid[4]) - 1, 3):
+        kind = str(grid[4][col + 1]).lower().strip()
+        if kind not in ("ssr reduce", "ssr elastic", "ssr hold"):
+            continue
+        pts = [
+            r[col : col + 2]
+            for r in grid[9:]
+            if len(r) > col + 1
+            and all(isinstance(q, (int, float)) for q in r[col : col + 2])
+        ]
+        zones.append((kind, pts))
+    return zones
+
+
+def zone_masks(zones, points):
+    """Separate strength held fixed from unlimited elastic strength."""
+    from matplotlib.path import Path as Polygon
+
+    active = np.zeros(len(points), bool)
+    hold = active.copy()
+    elastic = active.copy()
+    restricted = False
+    for kind, pts in zones:
+        if (
+            len(pts) < 3
+            or not np.isfinite(pts).all()
+            or np.linalg.matrix_rank(np.asarray(pts) - pts[0]) < 2
+        ):
+            raise ValueError("Invalid SSR polygon")
+        mask = Polygon(pts).contains_points(points)
+        if kind == "ssr reduce":
+            active |= mask
+            restricted = True
+        elif kind == "ssr elastic":
+            elastic |= mask
+        elif kind == "ssr hold":
+            hold |= mask
+        else:
+            raise ValueError("Unknown strength reduction zone")
+    if restricted:
+        hold |= ~active
+    return hold | elastic, elastic
+
+
+def workbook_controls(w):
+    """Decode the XSLOPE main sheet. v28 inserted vertical seismic load at D14."""
+    main = w["main"]
+    version = int(main["D5"].value or 0)
+    if version < 22:
+        raise ValueError("Require XSLOPE template v22 or newer")
+    offset = int(version >= 25) + int(version >= 28)
+    mode = str(main[f"D{23 + offset}"].value or "manual").strip().lower()
+    side = str(main[f"D{22 + offset}"].value or "roller").strip().lower()
+    if mode not in ("auto", "manual") or side not in ("fixed", "roller"):
+        raise ValueError("Unsupported side restraint or water mode")
+    kv = (main["D14"].value or 0) if version >= 28 else 0
+    return float(kv), side, mode
+
+
+def workbook_loads(w):
+    """Read stage-one blocks, with independent force directions per block."""
+    if "dloads" not in w:
+        return []
+    sheet = w["dloads"]
+    sheet.reset_dimensions()
+    rows = list(sheet.iter_rows(values_only=True))
+    blocks = []
+    for col in range(1, max(map(len, rows), default=0), 4):
+        line = []
+        for row in rows[6:]:
+            values = row[col : col + 3]
+            if not any(v is not None for v in values):
+                continue
+            if len(values) != 3 or not all(isinstance(v, (int, float)) for v in values):
+                raise ValueError("Incomplete distributed load point")
+            line.append(values)
+        if line:
+            if len(line) < 2:
+                raise ValueError("Incomplete distributed load block")
+            word = rows[4][col + 2] if len(rows[4]) > col + 2 else None
+            direction = str(word or "normal").strip().lower()
+            blocks.extend((a, b, direction) for a, b in itertools.pairwise(line))
+    return blocks
+
+
+def bonded_nails(m, w, nodes):
+    """Build two axial segments on each original quadratic nail element."""
+    from scipy.spatial import cKDTree
+
+    from fem3d_capacity import cables_map, developed_cables
+
+    rows = {
+        r[0]: r
+        for r in w["reinforce"].iter_rows(min_row=3, values_only=True)
+        if isinstance(r[0], int) and r[2] is not None
+    }
+    bars = np.array(m["elements_1d"])[:, :3]
+    tag = np.array(m["element_materials_1d"])
+    dist, idx = cKDTree(nodes).query(np.array(m["nodes"])[bars])
+    if dist.max() > 1e-6 or set(rows) != set(tag):
+        raise ValueError("Reinforcement does not conform to the section")
+    cables = []
+    for key, row in rows.items():
+        if (
+            row[6] != "Nail"
+            or row[7] != "Axial"
+            or row[8] != "Passive"
+            or any(row[12:14])
+        ):
+            raise ValueError(
+                "Require passive bonded axial nails with development lengths"
+            )
+        spans = idx[tag == key][:, [0, 2, 2, 1]].reshape(-1, 2)
+        cables.extend(
+            developed_cables(
+                nodes,
+                spans,
+                row[2:4],
+                row[4:6],
+                row[9],
+                spacing=row[16] or 1.0,
+                development=row[10:12],
+                anchor=row[14:16],
+            )
+        )
+    return cables_map(nodes, cables)
+
+
+def elastic_partition(rows, names=()):
+    """Apply exact, case-specific material assignments, including elastic skins."""
+    names = set(names)
+    missing = names - {row[1] for row in rows}
+    if missing:
+        raise ValueError(f"Unknown elastic materials {sorted(missing)}")
+    mask = np.array([row[4] == "elastic" or row[1] in names for row in rows])
+    if mask.all():
+        raise ValueError("No yielding materials remain")
+    return np.repeat(mask, 3)
+
+
+def run(
+    file,
+    density,
+    *,
+    ponding=False,
+    extended=False,
+    external=None,
+    source=False,
+    audit=None,
+    elastic_names=(),
+    reduce_tension=True,
+    refinement=None,
+):
+    """source=True uses declared loading, water, zoning and restraint options.
+    The legacy path remains available for paired comparisons with earlier screens.
+    """
+    if source:
+        from fem_tractions import SectionBoundary
+
+        extended = True
+        if ponding:
+            raise ValueError("Automatic and explicit ponding cannot be combined")
     with ZipFile(file) as z:
 
         def data(end):
@@ -250,6 +439,17 @@ def run(file, density, *, ponding=False, extended=False, external=None):
             seep_nodes = json.loads(base.read("vp072a_mesh.json"))["nodes"]
     else:
         seep_nodes = m["nodes"]
+    nails = source and bool(m.get("elements_1d"))
+    if nails:
+        density = None
+        if audit is not None:
+            audit["density"] = "original"
+    zones = read_zones(w) if extended else []
+    guides = None
+    if source and any(k == "ssr reduce" for k, _ in zones) and density is not None:
+        original = np.asarray(m["nodes"])
+        held, _ = zone_masks(zones, original)
+        guides = original[~held]
     if density is None:
         ids, triangles = np.unique(np.array(m["elements"])[:, :3], return_inverse=True)
         v, t, tags = (
@@ -258,7 +458,14 @@ def run(file, density, *, ponding=False, extended=False, external=None):
             np.array(m["element_materials"]),
         )
     else:
-        v, t, tags = coarsen(m, density)
+        v, t, tags = coarsen(m, density, guides=guides)
+    if refinement is not None:
+        from fem_mesh import refine_window
+
+        if nails:
+            raise ValueError("Refinement requires remapping line elements")
+        v, t, source_ids = refine_window(v, t, **refinement)
+        tags = tags[source_ids]
     mat = {
         row[0]: row
         for row in w["mat"].iter_rows(min_row=11, max_row=50, values_only=True)
@@ -273,41 +480,35 @@ def run(file, density, *, ponding=False, extended=False, external=None):
     gamma, c, phi, cut, E, nu = np.array(
         [[mat[j][k] or 0 for k in (2, 5, 6, 11, 12, 13)] for j in tags], float
     ).T
-    elastic = np.repeat([mat[j][4] == "elastic" for j in tags], 3)
+    elastic = elastic_partition([mat[j] for j in tags], elastic_names)
     for idx, j in enumerate(tags):
         if mat[j][4] == "cp":
             c[idx] += mat[j][7] * max(0, mat[j][8] - v[t[idx], 1].mean())
             phi[idx] = 0
     kh, kv = w["main"]["D13"].value or 0, w["main"]["D14"].value or 0
-    nodes, _pts, B, _, weights = section(v, t)
-    if extended and "polygon" in w:
-        from matplotlib.path import Path as Polygon
-
-        sheet = w["polygon"]
-        sheet.reset_dimensions()
-        grid = list(sheet.iter_rows(values_only=True))
-        include = np.zeros(len(weights), bool)
-        restricted = False
-        for col in range(0, len(grid[4]) - 1, 3):
-            kind = grid[4][col + 1]
-            if kind not in ("ssr elastic", "ssr reduce"):
-                continue
-            pts = [
-                row[col : col + 2]
-                for row in grid[9:]
-                if len(row) > col + 1
-                and all(isinstance(q, (float, int)) for q in row[col : col + 2])
-            ]
-            if len(pts) < 3:
-                raise ValueError("Invalid SSR polygon")
-            zone = Polygon(pts).contains_points(_pts)
-            if kind == "ssr elastic":
-                elastic |= zone
-            else:
-                include |= zone
-                restricted = True
-        if restricted:
-            elastic |= ~include
+    nodes, _pts, B, shape, weights = section(v, t)
+    if source:
+        kv, side, mode = workbook_controls(w)
+        boundary = SectionBoundary(v, t)
+        blocks = workbook_loads(w)
+        if audit is not None:
+            audit.update(mode=mode, side=side, segments=len(blocks), triangles=len(t))
+    hold = np.zeros(len(weights), bool)
+    if zones:
+        if source:
+            excluded, rigid = zone_masks(zones, v[t].mean(1))
+            hold = np.repeat(excluded, 3)
+            elastic |= np.repeat(rigid, 3)
+            if hold.all():
+                raise ValueError("No reduced elements in search area")
+            if ("pow" in models or "hb" in models) and (hold & ~elastic).any():
+                raise ValueError("Held nonlinear strength needs separate envelopes")
+        else:
+            elastic |= zone_masks(zones, _pts)[0]
+    if source and audit is not None:
+        audit.update(
+            elastic_points=int(elastic.sum()), held_points=int((hold & ~elastic).sum())
+        )
     pore = np.zeros(len(weights))
     methods = np.repeat([mat[j][14] for j in tags], 3)
     if set(methods) - {"none", "piezo", "ru", "seep"}:
@@ -396,6 +597,8 @@ def run(file, density, *, ponding=False, extended=False, external=None):
     if extended:
         bot[lower_edges(v, t)] = True
     free = np.c_[~(bot | np.isclose(x, x.min()) | np.isclose(x, x.max())), ~bot].ravel()
+    if source and side == "fixed":
+        free[1::2] &= ~(np.isclose(x, x.min()) | np.isclose(x, x.max()))
     rows = np.arange(mesh.ndof).reshape(-1, 3)[:, [0, 2]].ravel()
     P = csr_matrix(
         (np.ones(len(rows)), (rows, (2 * index[:, None] + [0, 1]).ravel())),
@@ -407,7 +610,9 @@ def run(file, density, *, ponding=False, extended=False, external=None):
     # During collapse integration, three triangle points replace twelve tetrahedral points.
     L = np.ptp(x)
     segments = []
-    if file.stem in {"vp025", "vp026", "vp027_fem"}:
+    if source:
+        segments = [(a, b) for a, b, _ in blocks]
+    elif file.stem in {"vp025", "vp026", "vp027_fem"}:
         sheet = w["dloads"]
         sheet.reset_dimensions()
         lines_load = list(sheet.iter_rows(values_only=True))
@@ -427,7 +632,41 @@ def run(file, density, *, ponding=False, extended=False, external=None):
     )
     force = P.T @ load.ravel() / (L * scale)
 
-    if segments:
+    if source:
+        # Use the section quadrature for both the dry and the wet body weights.
+        # A missing saturated weight means no density jump at the water table.
+        wet_gamma = np.repeat([mat[j][3] or mat[j][2] for j in tags], 3)
+        unit_weight = np.where(
+            (pore > 0) & np.isin(methods, ["piezo", "seep"]),
+            wet_gamma,
+            np.repeat(gamma, 3),
+        )
+        gravity = shape.T @ (weights * unit_weight)
+        load2 = np.c_[kh * gravity, -(1 + kv) * gravity]
+        surcharge = boundary.distributed(blocks, tolerance=0.001)
+        wet = np.zeros_like(load2)
+        if "seep" in methods:
+            if "piezo" in methods and mode == "auto":
+                raise ValueError("Mixed water fields need explicit exterior regions")
+            if mode == "auto":
+                q = LinearNDInterpolator(np.asarray(seep_nodes)[ids], raw[:, 1])(nodes)
+                wet = boundary.ponded(q)
+            pore = np.maximum(0, pore)
+        if mode == "auto" and "piezo" in methods:
+            gw = float(w["main"]["D10"].value)
+            if np.all(np.diff(lines[:, 0]) > 0):
+                wet = boundary.hydrostatic(lines, gw)
+            else:
+                wet = boundary.ponded(gw * (water_at(lines, x) - z))
+        if audit is not None:
+            audit.update(
+                qx=surcharge[:, 0].sum(),
+                qz=surcharge[:, 1].sum(),
+                wx=wet[:, 0].sum(),
+                wz=wet[:, 1].sum(),
+            )
+        force = (load2 + surcharge + wet).ravel()[free] / (L * scale)
+    elif segments:
         force += surface_loads(v, t, segments).ravel()[free] / (L * scale)
     curves = []
     rock = None
@@ -456,7 +695,7 @@ def run(file, density, *, ponding=False, extended=False, external=None):
             0.5 + (np.exp(-gsi / 15) - np.exp(-20 / 3)) / 6,
         )
 
-    if extended and "seep" in methods:
+    if extended and not source and "seep" in methods:
         # Integrate archived compression on upward-facing boundary facets.
         # Ignore suction rather than applying tensile free-water loads.
         pore = np.maximum(0, pore)
@@ -486,20 +725,28 @@ def run(file, density, *, ponding=False, extended=False, external=None):
             free
         ] / (L * scale)
 
+    interaction = None
+    if nails:
+        G, C, cap = bonded_nails(m, w, nodes)
+        interaction = (G[free], C, cap / (scale * L))
+
     def check(F):
+        factor = np.where(hold, 1.0, F)
         sol = solve_cones(
             B[:, free],
             weights / L,
-            np.repeat(c, 3) / (F * scale),
-            np.repeat(np.degrees(np.arctan(np.tan(np.radians(phi)) / F)), 3),
+            np.repeat(c, 3) / (factor * scale),
+            np.degrees(np.arctan(np.repeat(np.tan(np.radians(phi)), 3) / factor)),
             force * 0,
             force,
             pressure=pore / scale,
             reserve=rock is None,
+            retry_scaling=source,
+            interaction=interaction,
             rock=None if rock is None else (*rock, F),
             elastic=elastic if elastic.any() else None,
             tangents=[(intercept / F, slope / F) for intercept, slope in curves[1:]],
-            tension=np.repeat(cut, 3) / (F * scale),
+            tension=np.repeat(cut, 3) / ((factor if reduce_tension else 1.0) * scale),
         )
         if rock is None:
             sol["multiplier"] = 1 + sol["multiplier"]

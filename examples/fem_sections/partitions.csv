@@ -1,0 +1,7 @@
+archive,density,case,geo,reference,difference_pct,lower,upper,triangles,mode,side,segments,elastic_points,held_points,qx,qz,wx,wz,status,elastic_materials,reduce_tension
+rs2_64l_split.xslz,12,RS2-64l-split,1.24609375,1.109375,12.323943661971825,1.2421875,1.25,3806,auto,roller,0,4380,0,0.0,0.0,-1.209731961412545e-15,-4.525838042757274e-15,section diagnostic,rock2a;rock2b,True
+rs2_64l_split_noseis.xslz,12,RS2-64l-split-noseis,1.37109375,1.2218749999999998,12.212276214833784,1.3671875,1.375,3806,auto,roller,0,4380,0,0.0,0.0,-1.209731961412545e-15,-4.525838042757274e-15,section diagnostic,rock2a;rock2b,True
+rs2_9.xslz,12,RS2-9,1.44140625,1.3195312499999998,9.23623445825934,1.4375,1.4453125,113,auto,roller,0,24,0,0.0,0.0,0.0,0.0,section diagnostic,Embankment (elastic face skin),False
+vp029_split.xslz,12,RS2-23,1.15234375,1.11171875,3.6542515811665455,1.1484375,1.15625,184,auto,roller,0,273,0,0.0,0.0,49919.999999999935,-1428435.84000008,section diagnostic,Bay Mud (elastic outer 1);Bay Mud (elastic outer 2),False
+vp032a_fem.xslz,original,RS2-24a,1.16015625,1.115234375,4.028021015761829,1.15625,1.1640625,2942,,,,,,,,,,split joints,Upper embankment (elastic face);Lower embankment (elastic face),False
+vp032c_fem.xslz,original,RS2-24b-m2.0,1.00390625,0.951171875,5.544147843942504,1.0,1.0078125,1735,,,,,,,,,,split joints,Upper embankment (elastic face);Lower embankment (elastic face),False

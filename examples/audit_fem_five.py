@@ -30,7 +30,7 @@ def finest(rows, n, key):
     return {k: max(v, key=lambda r: int(r[key])) for k, v in groups.items()}
 
 
-def comparisons(folder):
+def comparisons(folder, *, archive_reader=None):
     def load(name):
         return read(folder / (name + ".csv"))
 
@@ -149,6 +149,8 @@ def comparisons(folder):
             scope = "Plane strain, level " + r["level"]
         add("XSLOPE SSRM", key, x, ref, scope=scope, lower=r["lower"], upper=r["upper"])
     dedicated = finest(load("xslope"), 21, "density")
+    if archive_reader is not None:
+        archive_reader(folder, add, dedicated)
     for key, r in dedicated.items():
         add(
             "XSLOPE RS2 archives",
@@ -159,6 +161,8 @@ def comparisons(folder):
             lower=r["lower"],
             upper=r["upper"],
         )
+    if archive_reader is not None:
+        return data
     archive = unique(load("archive"), "archive", 111)
     if len(set(archive) | {r["archive"] for r in dedicated.values()}) != 132:
         raise ValueError("Overlapping archive inventory")

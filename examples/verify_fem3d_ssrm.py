@@ -103,7 +103,10 @@ if __name__ == "__main__":
         ]
     )
     for j, (name, ref, kw) in enumerate(cases(Path(sys.argv[1]))):
-        if len(sys.argv) > 2 and j % 3 != int(sys.argv[2]):
+        if "--wet" in sys.argv:
+            if kw.get("water") is None:
+                continue
+        elif len(sys.argv) > 2 and j % 3 != int(sys.argv[2]):
             continue
         for offset, density in ((0, 13), (2, 28)):
             try:

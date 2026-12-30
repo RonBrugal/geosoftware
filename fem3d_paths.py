@@ -505,6 +505,7 @@ def arc_path(
     count,
     *,
     scale=1.0,
+    ties=(),
     previous=None,
     dead=None,
     max_cuts=6,
@@ -517,7 +518,7 @@ def arc_path(
     augmented tangent permits falling loads. History starts at lambda zero and
     is advanced only at equilibrium. Constant pore pressure, active full mesh.
     """
-    from fem3d import I, Result, constitutive, factor
+    from fem3d import I, Result, constitutive, factor, material, tie_projection
 
     m = solid.mesh
     fixed = np.asarray(fixed, bool)
@@ -537,11 +538,19 @@ def arc_path(
         or max_iter < 1
     ):
         raise ValueError("Check path controls, load and restraints")
-    if solid.advanced is not None or solid.contacts is not None:
-        raise ValueError(
-            "Use elastic, Mohr-Coulomb or rock matrix and discrete members"
+    duncan = solid.advanced is not None
+    if (
+        duncan
+        and (
+            solid.advanced["model"] != "duncan"
+            or solid.advanced.get("integration") == "predictor"
         )
-    state = previous if previous is not None else solid.solve(dead, fixed)
+    ) or solid.contacts is not None:
+        raise ValueError(
+            "Use elastic, Mohr-Coulomb, Duncan-Chang or rock matrix and discrete members"
+        )
+    ties = tuple(ties)
+    state = previous if previous is not None else solid.solve(dead, fixed, ties=ties)
     if (
         state.mesh is not m
         or not state.active.all()
@@ -550,22 +559,30 @@ def arc_path(
         or not all(state.member_active)
     ):
         raise ValueError("Require matching full mesh and member history")
-    free = np.flatnonzero(~fixed.ravel())
-    direction = pattern[~fixed] / scale
+    projection = tie_projection(fixed, ties)
+    direction = (projection.T @ pattern.ravel()) / scale
+    if not np.linalg.norm(direction):
+        raise ValueError("No work on independent degrees of freedom")
+    law = (
+        material(solid.advanced, state.effective, state.history, 0.0)
+        if duncan
+        else None
+    )
     lam = 0.0
     alpha = np.repeat(solid.biot, solid.q)[:, None] * I
 
     def trial(state, delta, lam):
-        du = np.zeros_like(pattern)
-        du[~fixed] = delta
+        du = (projection @ delta).reshape(pattern.shape)
         u = state.displacement + du
         stress = state.effective + np.einsum("nij,nj->ni", solid.D, solid.strain(du))
         D = solid.D
         dl = 0
-        if solid.law is not None:
+        if duncan:
+            stress, D, dl = law.update(state.effective, solid.strain(du))
+        elif solid.law is not None:
             stress, D, dl = constitutive(stress, D, solid.law)
         residual = (
-            solid.internal(stress - state.pressure[:, None] * alpha)
+            solid._total_force(stress, state.pressure, alpha)
             + solid.barK @ u.ravel()
             - (dead + lam * pattern).ravel()
         )
@@ -578,10 +595,10 @@ def arc_path(
             residual += force
             K += tangent
             histories.append(hist)
-        return K[free][:, free], residual, u, stress, dl, tuple(histories)
+        return projection.T @ K @ projection, residual, u, stress, dl, tuple(histories)
 
-    K, r, *_ = trial(state, np.zeros(len(free)), 0.0)
-    if np.linalg.norm(r[free]) > tol * max(1, np.linalg.norm(dead)):
+    K, r, *_ = trial(state, np.zeros(len(direction)), 0.0)
+    if np.linalg.norm(projection.T @ r) > tol * max(1, np.linalg.norm(dead)):
         raise ValueError("Start must equilibrate dead load")
     secant = np.r_[factor(K)(direction), 1.0]
     radius = step
@@ -593,7 +610,7 @@ def arc_path(
                 for it in range(max_iter + 1):
                     target = lam + inc[-1] / scale
                     K, r, u, stress, dl, hist = trial(state, inc[:-1], target)
-                    error = np.linalg.norm(r[free]) / max(
+                    error = np.linalg.norm(projection.T @ r) / max(
                         1.0, np.linalg.norm(dead + target * pattern)
                     )
                     gap = normal @ inc - radius
@@ -615,12 +632,16 @@ def arc_path(
                         ],
                         format="csc",
                     )
-                    inc -= factor(J)(np.r_[r[free], gap])
+                    inc -= factor(J)(np.r_[projection.T @ r, gap])
                 break
             except ArithmeticError:
                 if cut == max_cuts:
                     raise
                 radius /= 2
+        # All rejected correctors used committed moduli. Update history
+        # once, after both equilibrium and the arc constraint are satisfied.
+        if duncan:
+            law.commit(state.effective, solid.strain(u - state.displacement))
         state = Result(
             m,
             u,
@@ -631,6 +652,7 @@ def arc_path(
             state.active.copy(),
             error,
             it,
+            history=law.history.copy() if duncan else None,
             pile_state=hist,
             member_active=state.member_active,
             member_reference=state.member_reference,

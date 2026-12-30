@@ -11,7 +11,7 @@ from fem3d_interaction import BondedBeam, ByrnePressure, JointNetwork, beam_node
 from fem3d_paths import split_network
 
 
-def network(folder, i):
+def network(folder, i, *, backtrack=False, max_iter=16, steps=1):
     mesh, faces, (E, nu, kn, kt, c, phi) = read(folder, i)
     m, a, b = split_network(mesh, faces)
     member = JointNetwork(m, a, b, kn, kt, c, phi)
@@ -29,7 +29,7 @@ def network(folder, i):
         fixed[:, j] |= np.isclose(u, u.min(), atol=1e-6) | np.isclose(
             u, u.max(), atol=1e-6
         )
-    r = s.solve(s.gravity(), fixed, max_iter=16)
+    r = s.solve(s.gravity(), fixed, max_iter=max_iter, backtrack=backtrack, steps=steps)
     q = r.pile_state[0]
     return (
         i,
@@ -80,7 +80,9 @@ if __name__ == "__main__":
         print("joint,iterations,residual,max_gap,sliding_points,total_points")
         for i in (16, 15, 14, 13):
             try:
-                print(*network(Path(sys.argv[1]), i), sep=",", flush=True)
+                print(
+                    *network(Path(sys.argv[1]), i, backtrack=True), sep=",", flush=True
+                )
             except (ValueError, ArithmeticError) as e:
                 print(i, e, file=sys.stderr)
     else:

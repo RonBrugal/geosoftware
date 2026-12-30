@@ -12,7 +12,9 @@ def run(mode, *, domain=None):
     m = Mesh(linear.vertices, linear.corners, 2)
     X, Y, Z = m.xyz.T
     fixed = np.c_[
-        (X == 0) | (X == 360) | (Z == 70), (Y == 0) | (Y == 225) | (Z == 70), Z == 70
+        (X == 0) | (X == X.max()) | (Z == 70),
+        (Y == 0) | (Y == 225) | (Z == 70),
+        Z == 70,
     ]
     s = Solid(m, 50000, 0.3, gamma=np.array([18.15, 21.58, 18.15, 18.15])[tag])
     load = s.gravity()
@@ -37,6 +39,7 @@ def run(mode, *, domain=None):
         np.array([35 if drained else 0, 45, 15, 35])[tag],
         load,
         margin=True,
+        retry_scaling=True,
         tol=0.015,
         **opts,
     )

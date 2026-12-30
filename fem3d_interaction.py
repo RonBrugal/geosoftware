@@ -428,6 +428,49 @@ class CyclicPressureCurve:
             raise ValueError("Vary both cycle count and amplitude")
         return cls(np.exp(params[0]), *params[1:], **kwargs)
 
+    def fit_stages(self, amplitudes, cycle_ends, ratios):
+        """Refit A,b for consecutive complete cycles with no drainage.
+
+        Keep m fixed at the independently measured constant-amplitude value.
+        Fit accumulated damage, not a reset at each strain change.
+        """
+        from scipy.optimize import least_squares
+
+        g, n, r = np.asarray([amplitudes, cycle_ends, ratios], float)
+        if (
+            g.ndim != 1
+            or len(g) < 2
+            or not np.isfinite([g, n, r]).all()
+            or np.any(g <= 0)
+            or np.ptp(g) == 0
+            or np.any(np.diff(np.r_[0, n]) <= 0)
+            or np.any((r <= 0) | (r >= 1))
+        ):
+            raise ValueError(
+                "Use distinct amplitudes, increasing stages and 0 < ru < 1"
+            )
+        cycles = np.diff(np.r_[0, n])
+
+        def residual(x):
+            damage = np.cumsum(cycles * (g / 0.001) ** (x[1] / self.m))
+            return x[0] + self.m * np.log(damage) - np.log(r / (1 - r))
+
+        result = least_squares(
+            residual,
+            [np.log(self.A), max(self.b, self.m)],
+            bounds=([-np.inf, self.m], [np.inf, np.inf]),
+        )
+        if not result.success or np.linalg.matrix_rank(result.jac) < 2:
+            raise ArithmeticError("Unresolved staged cyclic fit")
+        return type(self)(
+            np.exp(result.x[0]),
+            result.x[1],
+            self.m,
+            self.sigma,
+            self.storage,
+            self.component,
+        )
+
     def advance(self, gamma, state=None):
         g = np.asarray(gamma, float)
         if not np.isfinite(g).all():
@@ -702,6 +745,67 @@ class BiaxialMobility(CyclicMobility):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.component = np.array([5, 4])
+
+    def undrained_stress(self, shear, G, history=None):
+        """One uniaxial stress-controlled laboratory increment from rest.
+
+        Solve the shear and zero-volume-change equations simultaneously.
+        At full sliding, shear fixes confinement. The remaining displacement
+        follows from the source equation including dilation. The plateau
+        continuation assumes monotonic slip during the increment.
+        """
+        from scipy.optimize import brentq, root
+
+        if not np.isfinite([shear, G]).all() or G <= 0:
+            raise ValueError("Use finite shear stress and positive shear modulus")
+        strain = pressure = 0.0
+        prev = np.zeros(len(self.weights))
+        if history is not None:
+            if history[0].shape != (1, 2) or np.any(history[2][:, :, 1]):
+                raise ValueError("Use a single uniaxial history")
+            strain = history[0][0, 0]
+            pressure = history[-1][0] / self.storage
+            prev = history[2][0, :, 0]
+
+        def evaluate(v):
+            return self.response([[v[0] * 0.001, 0]], v[1] * self.sigma, G, history)
+
+        def residual(v):
+            tau, _, source, *_ = evaluate(v)
+            return (
+                np.array(
+                    [
+                        tau[0, 0] - shear,
+                        v[1] * self.sigma - pressure - source[0] / self.storage,
+                    ]
+                )
+                / self.sigma
+            )
+
+        x = root(residual, [strain * 1000, pressure / self.sigma]).x
+        sliding = False
+        if np.linalg.norm(residual(x)) > 1.0e-8:
+            eff = abs(shear) / self.friction
+            if eff <= self.sigma * self.floor or self.dilation == 0:
+                raise ArithmeticError("No resolved stress-controlled increment")
+            sign = np.sign(shear)
+            k = G * np.sqrt(eff / self.sigma) / len(prev)
+            start = max((abs(shear) * self.weights - sign * prev) / k)
+
+            def path(delta):
+                return [(strain + sign * (start + delta)) * 1000, 1 - eff / self.sigma]
+
+            def balance(delta):
+                return residual(path(delta))[1]
+
+            if balance(0) > 0 or balance(0.2) < 0:
+                raise ArithmeticError("No admissible sliding solution")
+            x = path(brentq(balance, 0, 0.2, xtol=1.0e-14))
+            sliding = True
+        error = np.linalg.norm(residual(x))
+        if not error <= 1.0e-8:
+            raise ArithmeticError("Cyclic stress or pressure residual")
+        return x[0] * 0.001, x[1] * self.sigma, evaluate(x)[-1], error, sliding
 
     def response(self, gamma, pressure, G, history=None):
         g = np.asarray(gamma, float)

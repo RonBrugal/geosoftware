@@ -93,7 +93,7 @@ def duncan(add):
             )
 
 
-def sand(add, *, rigid=False):
+def sand(add, *, rigid=False, arc=False):
     m = Mesh.box(
         [0, 0.0508333, 0.1016667, 0.16, 0.25, 0.45, 0.8, 1.2, 1.77],
         [0, 0.1],
@@ -124,6 +124,28 @@ def sand(add, *, rigid=False):
         fixed[footprint, 0] = True
         ties.append(3 * np.flatnonzero(footprint) + 2)
     initial_state = s.solve(f, fixed, initial=initial, steps=12, ties=ties)
+    if arc:
+        from fem3d_paths import arc_path
+
+        for q, r in arc_path(
+            s,
+            fixed,
+            unit,
+            0.006,
+            160,
+            scale=0.02,
+            previous=initial_state,
+            dead=f,
+            ties=ties,
+            max_cuts=8,
+        ):
+            add(
+                q,
+                "in",
+                -12 * r.displacement[(z == 3.33) & (x < 0.102), 2].mean(),
+                r.residual,
+            )
+        return
     for q, r in continue_path(
         s,
         fixed,
@@ -307,7 +329,7 @@ def cylinder(add):
         add(label, "kPa", sol["multiplier"], ref)
 
 
-def strip(add, i, *, normalized=False):
+def strip(add, i, *, normalized=False, overload=False):
     big = i == 9
     length, height, width, half, pressure, E, nu, k = (
         (100, 100, 5, 5, 100, 40000, 0, 9.81e-6)
@@ -411,29 +433,25 @@ def strip(add, i, *, normalized=False):
                     )
     elif i == 5:
         scale = half**2 / 0.196
+        # The source ramp ends at q/c' = 4.83. Keep the old post-limit
+        # sweep only as an explicit diagnostic, not a verification target.
+        pressures = (
+            np.arange(1, 81) / 4 if overload else np.r_[np.arange(1, 33) * 0.15, 4.83]
+        )
         for r in s.consolidate(
             fixed,
             drain,
             k,
             9.81,
-            np.arange(1, 81) * scale / 600,
+            pressures * scale / 150,
             lambda t: load * t * 150 / scale,
             max_cuts=3,
             storage=1e-7,
         ):
-            j = round(r["time"] * 150 / scale)
-            if np.isclose(j, r["time"] * 150 / scale) and j in [
-                1,
-                2,
-                3,
-                4,
-                5,
-                10,
-                15,
-                20,
-            ]:
+            value = r["time"] * 150 / scale
+            if np.any(np.isclose(pressures, value)):
                 add(
-                    f"ramp {j} kPa edge",
+                    f"ramp {value:g} kPa edge",
                     "m",
                     -r["displacement"][(h == 0) & (a == half), 2].mean(),
                     None,

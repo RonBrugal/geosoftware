@@ -1,0 +1,6 @@
+B-bar, last completed full stages. See bands.csv for the curves.
+Sealed, 3.75 kPa. Rapid, 3.90 kPa.
+True Coupled equilibrium failed. Refine time increments.
+False Coupled equilibrium failed. Refine time increments.
+Stress 10 flexible Equilibrium failed at step 1, residual 3.02e-05. Check load and strength.
+Stress 10 rigid Equilibrium failed at step 1, residual 7.13e-06. Check load and strength.

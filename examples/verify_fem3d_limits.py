@@ -364,7 +364,9 @@ def slopes():
         if len(sys.argv) == 3 and index % int(sys.argv[2]) != int(sys.argv[1]):
             continue
         try:
-            for level, (r, _, t, norm) in enumerate(section_ssr(**kw)):
+            for level, (r, _, t, norm) in enumerate(
+                section_ssr(**kw, retry_scaling=True)
+            ):
                 for i, ref in zip(ids, refs, strict=True):
                     yield [
                         f"RS3 {group} {i}",

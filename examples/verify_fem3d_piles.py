@@ -6,10 +6,10 @@ from pathlib import Path
 
 import numpy as np
 
-from fem3d_transfer import slip_force
+from fem3d_transfer import ShaftSoil, slip_force
 
 
-def run(r, n):
+def run(r, n, *, nonlinear=False):
     trend, plunge = np.radians([r["trend"], r["plunge"]])
     ax = [
         np.sin(trend) * np.cos(plunge),
@@ -29,6 +29,11 @@ def run(r, n):
         E * np.array([0.5**3, 0.5]) / 12,
         [5000, 5000, 10000],
         divisions=n,
+        soil=ShaftSoil(
+            20, 18, 20, (1.0, 0.5), 3, dip=r["dip"], direction=r["direction"]
+        )
+        if nonlinear
+        else None,
     )
     geo = np.linalg.norm(out["force"])
     return [
@@ -58,4 +63,10 @@ if __name__ == "__main__":
     with (Path(__file__).parent / "fem3d_diagnostics/piles_input.csv").open() as f:
         for row in csv.DictReader(f):
             for n in [100, 200]:
-                w.writerow(run({k: float(v) for k, v in row.items()}, n))
+                w.writerow(
+                    run(
+                        {k: float(v) for k, v in row.items()},
+                        n,
+                        nonlinear="--nonlinear" in sys.argv,
+                    )
+                )

@@ -353,6 +353,7 @@ def limit3d(
     rock=None,
     rock_mask=None,
     cables=(),
+    retry_scaling=False,
 ):
     """Full tetrahedral limit analysis with joint sets.
 
@@ -415,6 +416,7 @@ def limit3d(
         tension=expand(tension) / S if tension is not None else None,
         reserve=margin,
         interaction=interaction,
+        retry_scaling=retry_scaling,
         rock=None
         if rock is None
         else (expand(rock[0]) / S, *(expand(x) for x in rock[1:])),
@@ -599,6 +601,7 @@ def section_ssr(
     rock=None,
     ru=0.0,
     seam_divisions=1,
+    retry_scaling=False,
 ):
     """Associated collapse of a plane or radial section, drainage via a piezometric line.
     Input boundaries run left to right, layers top down. Each material is (c,phi,gamma).
@@ -779,6 +782,7 @@ def section_ssr(
                 np.zeros_like(pattern),
                 pattern / (scale * L),
                 reserve=not axis and rock is None,
+                retry_scaling=retry_scaling,
                 rock=None if rock is None else (rock[0] / scale, *rock[1:], F),
             )
             if not axis and rock is None:
@@ -815,6 +819,7 @@ def strength_reduction(
     cables=(),
     *,
     nodal_pressure=None,
+    retry_scaling=False,
 ):
     """Reduce matrix and plane strengths together. Scale pore and applied forces
     proportionally in each capacity solve so that unity tests the specified state.
@@ -871,6 +876,7 @@ def strength_reduction(
             rock_mask=rock_mask,
             frames=frames,
             margin=margin,
+            retry_scaling=retry_scaling,
             tension=None if tension is None else np.asarray(tension) / F,
         )
 

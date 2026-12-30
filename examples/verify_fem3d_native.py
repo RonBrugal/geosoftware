@@ -159,7 +159,17 @@ def sand(folder, steps, *, integration=None, midpoint=False, increments=None):
         )
 
 
-def ramp(folder, native=True, *, direct=False, diagnostics=False, graded=False):
+def ramp(
+    folder,
+    native=True,
+    *,
+    direct=False,
+    diagnostics=False,
+    graded=False,
+    mean_dilatation=False,
+    tresca=False,
+    isochoric=False,
+):
     m, doc = read(
         folder,
         "Consolidation",
@@ -193,8 +203,20 @@ def ramp(folder, native=True, *, direct=False, diagnostics=False, graded=False):
     load = m.traction((np.isclose(z, 0) & (x <= 1.00001))[m.faces].all(1), [0, 0, -1])
     if not np.isclose(load.sum(), -1):
         raise ValueError("Incorrect ramp area")
+    if tresca and not direct:
+        raise ValueError(
+            "The zero effective mean stress reference requires sealed loading"
+        )
+    # Ideal incompressible plane strain, zero initial stress and zero
+    # dilation imply principal effective stresses (+q,0,-q) before
+    # localization. The MC shear intercept is then c' cos(phi').
+    c, phi = (np.cos(np.radians(20)), 0.0) if tresca else (1.0, 20.0)
     s = Solid(
-        m, 200, 0.3, strength={"c": 1.0, "phi": 20.0, "dilation": 0.0, "tension": 1.0e6}
+        m,
+        200,
+        0.3,
+        mean_dilatation=mean_dilatation,
+        strength={"c": c, "phi": phi, "dilation": 0.0, "tension": 1.0e6},
     )
     # Fig 5-3 filled squares, 100 settlement/B plotted across 401.08 PDF points.
     refs = dict(
@@ -280,18 +302,30 @@ def ramp(folder, native=True, *, direct=False, diagnostics=False, graded=False):
             "ties": [v for v in groups.values() if len(v) > 1],
             "pressure_ties": list(pressure.values()),
         }
-    for r in s.consolidate(
-        fixed,
-        np.zeros(len(m.vertices), bool) if direct else np.isclose(m.vertices[:, 2], 0),
-        None if direct else 0.01,
-        9.81,
-        times[1:],
-        lambda t: load * np.interp(t, times, press),
-        storage=0 if direct else 1e-7,
-        max_cuts=7 if graded else 3,
-        reuse_lu=native,
-        **extra,
-    ):
+
+    def loading(t):
+        return load * np.interp(t, times, press)
+
+    if isochoric:
+        if not direct:
+            raise ValueError("Use isochoric response only with closed boundaries")
+        results = s.incompressible(fixed, times[1:], loading, max_cuts=7, **extra)
+    else:
+        results = s.consolidate(
+            fixed,
+            np.zeros(len(m.vertices), bool)
+            if direct
+            else np.isclose(m.vertices[:, 2], 0),
+            None if direct else 0.01,
+            9.81,
+            times[1:],
+            loading,
+            storage=0 if direct else 1e-7,
+            max_cuts=7 if graded else 3,
+            reuse_lu=native,
+            **extra,
+        )
+    for r in results:
         peak = max(peak, r["peak_plastic_increment"])
         cuts = max(cuts, r["cut_depth"])
         i = np.argmin(abs(times - r["time"]))
@@ -307,6 +341,7 @@ def ramp(folder, native=True, *, direct=False, diagnostics=False, graded=False):
                     "outflow": r["drained_volume"],
                     **(
                         {
+                            "mean": np.sum(load * r["displacement"]),
                             "center": -r["displacement"][(x == 0) & (z == 0), 2].mean(),
                             "peak_increment": peak,
                             "cut_depth": cuts,

@@ -15,6 +15,33 @@ A = [0, 1, 2, 0, 1, 2]
 B = [0, 1, 2, 1, 2, 0]
 
 
+def tie_projection(lock, ties):
+    """Map independent increments to free DOFs, summing tied reactions by transpose."""
+    free = np.flatnonzero(~lock.ravel())
+    mapping = np.arange(lock.size)
+    used = set()
+    for group in ties:
+        ids = np.asarray(group)
+        if (
+            ids.ndim != 1
+            or ids.dtype.kind not in "iu"
+            or len(ids) < 2
+            or ids.min() < 0
+            or ids.max() >= lock.size
+            or lock.ravel()[ids].any()
+            or len(set(ids)) != len(ids)
+            or used.intersection(ids)
+        ):
+            raise ValueError("Ties need distinct, disjoint free degrees of freedom.")
+        used.update(ids)
+        mapping[ids] = ids[0]
+    unknown, indices = np.unique(mapping[free], return_inverse=True)
+    P = csr_matrix(
+        (np.ones(len(free)), (free, indices)), shape=(lock.size, len(unknown))
+    )
+    return P
+
+
 def tensor(stress):
     t = np.zeros((*stress.shape[:-1], 3, 3))
     t[..., A, B] = t[..., B, A] = stress
@@ -106,10 +133,22 @@ class Solid(Procedures):
         contacts=None,
         structure=None,
         piles=(),
+        mean_dilatation=False,
     ):
         self.mesh = m = mesh
         self.n = len(m.cells)
         self.q = len(m.L)
+        # Optional B-bar projection. Only the skeleton sees mean volumetric
+        # strain. Retain the compatible divergence for both Biot terms so that
+        # the P2/P1 inf-sup pair and its pressure work are unchanged.
+        self.B = m.B
+        if mean_dilatation:
+            if m.order != 2:
+                raise ValueError("Mean dilatation needs a quadratic solid")
+            self.B = m.B.copy()
+            div = m.B[:, :3].sum(1).reshape(self.n, self.q, -1)
+            correction = (div.mean(1, keepdims=True) - div) / 3
+            self.B[:, :3] += correction.reshape(len(m.B), 1, -1)
         self.E, self.nu, self.gamma, self.biot = map(self.field, (E, nu, gamma, biot))
         if np.any(
             (self.E <= 0)
@@ -201,7 +240,7 @@ class Solid(Procedures):
         for lo in range(0, self.n, 512):
             stop = min(lo + 512, self.n)
             i = slice(lo * self.q, stop * self.q)
-            b = m.B[i]
+            b = self.B[i]
             local = ((b.transpose(0, 2, 1) @ D[i]) @ b) * m.weights[i, None, None]
             k = local.reshape(-1, self.q, dim, dim).sum(1)
             if active is not None:
@@ -223,15 +262,24 @@ class Solid(Procedures):
     def strain(self, u):
         m = self.mesh
         ue = np.repeat(np.asarray(u).ravel()[m.dofs], self.q, axis=0)
-        return np.einsum("qij,qj->qi", m.B, ue)
+        return np.einsum("qij,qj->qi", self.B, ue)
 
-    def internal(self, stress):
+    def internal(self, stress, *, compatible=False):
         m = self.mesh
-        t = np.einsum("qij,qi->qj", m.B, stress * m.weights[:, None])
+        t = np.einsum(
+            "qij,qi->qj", m.B if compatible else self.B, stress * m.weights[:, None]
+        )
         return np.bincount(
             m.dofs.ravel(),
             weights=t.reshape(self.n, self.q, -1).sum(1).ravel(),
             minlength=m.ndof,
+        )
+
+    def _total_force(self, stress, pressure, alpha):
+        if self.B is self.mesh.B:
+            return self.internal(stress - pressure[:, None] * alpha)
+        return self.internal(stress) - self.internal(
+            pressure[:, None] * alpha, compatible=True
         )
 
     def solve(
@@ -330,34 +378,13 @@ class Solid(Procedures):
         free = np.flatnonzero(~lock.ravel())
         # Equal increments on groups of free DOFs (e.g. installation of a
         # nonrotating rigid platen on an already deformed soil surface).
-        mapping = np.arange(m.ndof)
-        used = set()
-        for group in ties:
-            ids = np.asarray(group)
-            if (
-                ids.ndim != 1
-                or ids.dtype.kind not in "iu"
-                or len(ids) < 2
-                or ids.min() < 0
-                or ids.max() >= m.ndof
-                or lock.ravel()[ids].any()
-                or len(set(ids)) != len(ids)
-                or used.intersection(ids)
-            ):
-                raise ValueError(
-                    "Ties need distinct, disjoint free degrees of freedom."
-                )
-            used.update(ids)
-            mapping[ids] = ids[0]
-        unknown, indices = np.unique(mapping[free], return_inverse=True)
-        P = csr_matrix(
-            (np.ones(len(free)), (free, indices)), shape=(m.ndof, len(unknown))
-        )
+        P = tie_projection(lock, ties)
         if projection is not None:
+            tied = P.shape[1] != len(free)
             P = csr_matrix(projection, dtype=float)
             P.eliminate_zeros()
             if (
-                used
+                tied
                 or P.shape[0] != m.ndof
                 or not P.shape[1]
                 or P[lock.ravel()].nnz
@@ -366,15 +393,9 @@ class Solid(Procedures):
                 raise ValueError(
                     "Check projection against supported degrees of freedom."
                 )
-        if backtrack and (
-            (self.law is None and self.advanced is None)
-            or self.piles
-            or contact is not None
-            or _extra is not None
-            or undrained is not None
-        ):
+        if backtrack and (_extra is not None or undrained is not None):
             raise ValueError(
-                "Residual backtracking requires a static inelastic solid without contact."
+                "Residual backtracking requires static loading without a fluid penalty."
             )
         u = np.zeros_like(f)
         s = np.zeros((len(m.B), 6))
@@ -417,7 +438,7 @@ class Solid(Procedures):
         bc[~alive] = u[~alive]
         start = u.copy()
         alpha = np.repeat(self.biot, self.q)[:, None] * I
-        f0 = self.internal(s - p[:, None] * alpha) + self.barK @ u.ravel()
+        f0 = self._total_force(s, p, alpha) + self.barK @ u.ravel()
         for member, old, enabled, ref in zip(self.piles, pile_state, flags, refs):
             if enabled:
                 f0 += member.evaluate(u - ref, old)[0]
@@ -431,6 +452,8 @@ class Solid(Procedures):
         if self.advanced is not None:
             history = None if previous is None else previous.history
             law = material(self.advanced, s, history, days / steps)
+        if undrained is not None and self.B is not m.B:
+            raise ValueError("Use mixed consolidation for mean dilatation")
         if undrained is not None:
             modulus = np.repeat(self.field(undrained), self.q)
             if pressure is not None or np.any(modulus <= 0):
@@ -463,8 +486,11 @@ class Solid(Procedures):
                 if undrained is not None:
                     pore = p - scale * de[:, :3].sum(1)
                     tangent = tangent + fluid
-                total = stress - pore[:, None] * alpha
-                r = self.internal(total) + self.barK @ (u + du).ravel() - forces
+                r = (
+                    self._total_force(stress, pore, alpha)
+                    + self.barK @ (u + du).ravel()
+                    - forces
+                )
                 if _extra is not None:
                     r += _extra @ (u + du).ravel()
                 if contact is not None:
@@ -521,22 +547,33 @@ class Solid(Procedures):
                         trial = s + np.einsum(
                             "nij,nj->ni", self.D, self.strain(candidate)
                         )
-                        test = (
-                            constitutive(trial, self.D, self.law)[0]
-                            if law is None
-                            else law.update(s, self.strain(candidate))[0]
-                        )
+                        test = trial
+                        if self.law is not None:
+                            test = constitutive(trial, self.D, self.law)[0]
+                        if law is not None:
+                            test = law.update(s, self.strain(candidate))[0]
                         test[~live] = 0
                         res = (
-                            self.internal(test - pore[:, None] * alpha)
+                            self._total_force(test, pore, alpha)
                             + self.barK @ (u + candidate).ravel()
                             - forces
                         )
+                        # Candidate states must use the same committed history
+                        # as the Newton tangent. Discard their trial slip.
+                        if contact is not None:
+                            res += contact.evaluate(u + candidate, slip)[0]
+                        for member, old, enabled, ref in zip(
+                            self.piles, pile_state, flags, refs
+                        ):
+                            if enabled:
+                                res += member.evaluate(u + candidate - ref, old)[0]
                         norm = np.linalg.norm(P.T @ res)
                         if norm < best:
                             choice, best = candidate, norm
                         if best < np.linalg.norm(P.T @ r):
                             break
+                    if not np.isfinite(best):
+                        raise ArithmeticError("No finite line search residual")
                     du = choice
                 else:
                     du -= delta
@@ -636,6 +673,65 @@ class Solid(Procedures):
             h[free] = factor(H[free][:, free])((q - H @ h)[free])
         return h, -k * np.einsum("ei,eij->ej", h[m.corners], m.grad), H @ h - q
 
+    def incompressible(
+        self,
+        fixed,
+        times,
+        loads,
+        *,
+        ties=(),
+        pressure_ties=(),
+        max_cuts=0,
+        plastic_limit=None,
+        max_iter=35,
+        tol=1.0e-8,
+    ):
+        """Sealed isochoric skeleton with pressure as a Lagrange multiplier.
+
+        From zero stress, unit Biot coefficient and incompressible constituents.
+        Project the skeleton onto deviatoric strain, leaving the compatible
+        divergence in Q. This removes the bulk penalty on modes invisible to
+        the corner pressure space. No drainage, pressure source or dilatancy.
+        """
+        from copy import copy
+
+        law = self.law
+        if (
+            np.any(self.biot != 1)
+            or self.B is not self.mesh.B
+            or self.advanced is not None
+            or (
+                law is not None
+                and (
+                    type(law) is not MohrCoulomb
+                    or np.any(law.psi != 0)
+                    or np.any(law.cut < 2 * law.limit / (3 + law.sin))
+                )
+            )
+        ):
+            raise ValueError(
+                "Use unit Biot coefficient and elastic or zero-dilation MC soil without tensile yielding"
+            )
+        trial = copy(self)
+        trial.B = self.B.copy()
+        trial.B[:, :3] -= self.B[:, :3].mean(1, keepdims=True)
+        for result in trial.consolidate(
+            fixed,
+            np.zeros(len(self.mesh.vertices), bool),
+            None,
+            1.0,
+            times,
+            loads,
+            ties=ties,
+            pressure_ties=pressure_ties,
+            max_cuts=max_cuts,
+            plastic_limit=plastic_limit,
+            max_iter=max_iter,
+            tol=tol,
+        ):
+            result["_restart"] = None
+            yield result
+
     def consolidate(
         self,
         fixed,
@@ -653,6 +749,7 @@ class Solid(Procedures):
         acceleration=None,
         gravity=9.81,
         cyclic=None,
+        implicit_pressure=False,
         viscosity=0.0,
         control=None,
         reuse_lu=False,
@@ -682,6 +779,8 @@ class Solid(Procedures):
         cyclic is a contraction law at Gauss points. Its volumetric
         contraction enters fluid continuity as a source. Pressure is solved, not
         clipped to the material law's scalar estimate. Static Solid.solve states must have zero initial pressure.
+        implicit_pressure evaluates cyclic mobility at the trial pore pressure,
+        including its stress and source derivatives in the coupled tangent.
         viscosity is an optional stiffness-proportional retardation time.
         control=(weights, target(t)) adjusts the multiplier of a constant load
         pattern so weights.ravel() @ displacement.ravel() equals target(t).
@@ -894,6 +993,8 @@ class Solid(Procedures):
         origin = u.copy()
         history = None
         mobility = cyclic is not None and hasattr(cyclic, "response")
+        if implicit_pressure and not mobility:
+            raise ValueError("Implicit confinement requires a cyclic mobility law")
         if mobility and (
             self.law is not None
             or np.any(sigma[:, cyclic.component])
@@ -940,8 +1041,10 @@ class Solid(Procedures):
             self.law is None or not 0 < plastic_limit < np.inf
         ):
             raise ValueError("A positive increment cap requires a plastic material")
-        if mobility and R is not None:
-            Wfree = R.T @ W[pids]
+        if mobility:
+            Wfree = W[pids] if R is None else R.T @ W[pids]
+            if implicit_pressure:
+                pshape = diags(1 / m.weights) @ Wfree.T
         if max_iter < 1 or tol <= 0:
             raise ValueError("Check nonlinear iteration controls")
 
@@ -1010,12 +1113,14 @@ class Solid(Procedures):
                         trial, tangent, mult = constitutive(trial, self.D, self.law)
                     if mobility:
                         g = shear_map @ (un - origin)
-                        old_p = (p[m.corners] @ m.L.T).ravel()
+                        confinement = pn if implicit_pressure else p
+                        pq = (confinement[m.corners] @ m.L.T).ravel()
+                        shear = g.reshape(-1, 2) if biaxial else g
+                        modulus = (
+                            self.D[:, 5, 5] if biaxial else self.D[:, kshear, kshear]
+                        )
                         tau, kt, source, ds, candidate_history = cyclic.response(
-                            g.reshape(-1, 2) if biaxial else g,
-                            old_p,
-                            self.D[:, 5, 5] if biaxial else self.D[:, kshear, kshear],
-                            history,
+                            shear, pq, modulus, history
                         )
                         trial[:, kshear] = tau
                         tangent = self.D.copy()
@@ -1084,6 +1189,8 @@ class Solid(Procedures):
                                 @ P
                             )
                         continuity = C.T
+                        coupling = -C
+                        diffusion = M + dt * D
                         if mobility:
                             gradient = (
                                 csr_matrix(
@@ -1097,15 +1204,35 @@ class Solid(Procedures):
                                 if biaxial
                                 else diags(ds)
                             )
-                            continuity = (
-                                continuity
-                                - (W[pids] if R is None else Wfree)
-                                @ gradient
-                                @ free_shear
-                            )
+                            continuity = continuity - Wfree @ gradient @ free_shear
+                            if implicit_pressure:
+                                # The constitutive law is local. Perturb every
+                                # point simultaneously at fixed committed history.
+                                dpq = 1e-6 * cyclic.sigma
+                                plus = cyclic.response(
+                                    shear, pq + dpq, modulus, history
+                                )
+                                minus = cyclic.response(
+                                    shear, pq - dpq, modulus, history
+                                )
+                                dtau = (plus[0] - minus[0]) / (2 * dpq)
+                                dsource = (plus[2] - minus[2]) / (2 * dpq)
+                                stiff = csr_matrix(
+                                    (
+                                        dtau.ravel(),
+                                        np.arange(dtau.size),
+                                        count * np.arange(len(pq) + 1),
+                                    ),
+                                    shape=(len(pq), dtau.size),
+                                )
+                                coupling = coupling + (Wfree @ stiff @ free_shear).T
+                                diffusion = diffusion - Wfree @ diags(dsource) @ pshape
                         try:
                             solve = linear_solver(
-                                bmat([[Ku, -C], [continuity, M + dt * D]], format="csc")
+                                bmat(
+                                    [[Ku, coupling], [continuity, diffusion]],
+                                    format="csc",
+                                )
                             )
                         except ArithmeticError:
                             if self.law is None or not max_cuts:
@@ -1136,7 +1263,7 @@ class Solid(Procedures):
                     du = P @ x[: len(labels)]
                     dp = x[len(labels) :]
                     alpha = 1.0
-                    if max_cuts and self.law is not None and it:
+                    if implicit_pressure or (max_cuts and self.law is not None and it):
                         scale = max(1, np.linalg.norm(f))
                         fluid = max(1, np.linalg.norm(dt * rate))
                         norm = np.hypot(
@@ -1145,11 +1272,25 @@ class Solid(Procedures):
                         )
                         for _ in range(12):
                             de = self.strain((un + alpha * du - u).reshape(-1, 3))
-                            sig = constitutive(
-                                sigma + np.einsum("nij,nj->ni", self.D, de),
-                                self.D,
-                                self.law,
-                            )[0]
+                            sig = sigma + np.einsum("nij,nj->ni", self.D, de)
+                            if implicit_pressure:
+                                candidate = shear_map @ (un + alpha * du - origin)
+                                shear_test, _, vol_test, _, _ = cyclic.response(
+                                    candidate.reshape(-1, 2) if biaxial else candidate,
+                                    pq + alpha * (pshape @ dp),
+                                    modulus,
+                                    history,
+                                )
+                                sig[:, kshear] = shear_test
+                                flow = (
+                                    fluid_error
+                                    + alpha
+                                    * (C.T @ x[: len(labels)] + (M + dt * D) @ dp)
+                                    - Wfree @ (vol_test - source)
+                                )
+                            else:
+                                sig = constitutive(sig, self.D, self.law)[0]
+                                flow = (1 - alpha) * fluid_error
                             test = P.T @ (
                                 self.internal(sig)
                                 + self.barK @ (un + alpha * du)
@@ -1159,7 +1300,6 @@ class Solid(Procedures):
                             test += P.T @ (extra @ (un + alpha * du) - offset)
                             if control is not None:
                                 test -= alpha * change * (P.T @ pattern.ravel())
-                            flow = (1 - alpha) * fluid_error
                             if (
                                 np.hypot(
                                     np.linalg.norm(test) / scale,

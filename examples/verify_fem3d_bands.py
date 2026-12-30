@@ -7,10 +7,19 @@ from examples.verify_fem3d_native import ramp
 
 if __name__ == "__main__":
     w = None
-    for direct in [True, False]:
+    for direct in (
+        [True] if "--tresca" in sys.argv or "--isochoric" in sys.argv else [True, False]
+    ):
         try:
             for r in ramp(
-                sys.argv[1], False, direct=direct, diagnostics=True, graded=True
+                sys.argv[1],
+                False,
+                direct=direct,
+                diagnostics=True,
+                graded=True,
+                mean_dilatation="--bbar" in sys.argv,
+                tresca="--tresca" in sys.argv,
+                isochoric="--isochoric" in sys.argv,
             ):
                 r.update(
                     direct=direct,

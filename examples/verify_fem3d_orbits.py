@@ -17,10 +17,10 @@ def material():
     return BiaxialMobility(curve, 34, 27, 4)
 
 
-def cube(mode):
+def cube(mode, *, law=None, implicit=False):
     m = Mesh.box([0, 1], [0, 1], [0, 1], 2)
     s = Solid(m, 30000, 0.3, gamma=18.4)
-    law = material()
+    law = law or material()
 
     def disp(t):
         a = next(a for cycle, a, _ in INTACT if t <= cycle)
@@ -43,6 +43,8 @@ def cube(mode):
         m.xyz * 0,
         storage=law.storage,
         cyclic=law,
+        implicit_pressure=implicit,
+        max_cuts=7 if implicit else 0,
         acceleration=lambda t: np.zeros(3),
         prescribed=disp,
         tol=1.0e-12,

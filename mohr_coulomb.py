@@ -13,7 +13,10 @@ class MohrCoulomb(SoilLaw):
     of the multipliers. Require nonnegative multipliers on every active face.
     """
 
-    def __init__(self, E, nu, phi, c, dilation=0.0, tension=0.0):
+    def __init__(
+        self, E, nu, phi, c, dilation=0.0, tension=0.0, *, reduce_tension=True
+    ):
+        self.reduce_tension = reduce_tension
         E, nu, phi, c, psi, cap = [
             x.ravel() for x in np.broadcast_arrays(E, nu, phi, c, dilation, tension)
         ]
@@ -42,14 +45,17 @@ class MohrCoulomb(SoilLaw):
 
     def reduced(self, F):
         angle = np.degrees(np.arctan(np.tan(np.radians(self.phi)) / F))
-        return MohrCoulomb(
+        law = MohrCoulomb(
             9 * self.K * self.G / (3 * self.K + self.G),
             (3 * self.K - 2 * self.G) / (6 * self.K + 2 * self.G),
             angle,
             self.c / F,
             np.minimum(self.psi, angle),
-            self.cap / F,
+            self.cap / F if self.reduce_tension else self.cap,
+            reduce_tension=self.reduce_tension,
         )
+        law.elastic_mask = getattr(self, "elastic_mask", None)
+        return law
 
     def envelope(self, hi, ids):
         return 1 + self.sin[ids], 1 - self.sin[ids], self.limit[ids]
@@ -164,7 +170,10 @@ class MohrCoulomb(SoilLaw):
         rad = np.hypot(0.5 * (tr[:, 0] - tr[:, 1]), tr[:, 3])
         hi, lo = np.maximum(mid + rad, tr[:, 2]), np.minimum(mid - rad, tr[:, 2])
         a, b, limit = self.envelope(hi, slice(None))
-        ids = np.flatnonzero((a * hi - b * lo - limit > 1e-8) | (hi > self.cut + 1e-8))
+        yielding = (a * hi - b * lo - limit > 1e-8) | (hi > self.cut + 1e-8)
+        if getattr(self, "elastic_mask", None) is not None:
+            yielding &= ~self.elastic_mask
+        ids = np.flatnonzero(yielding)
         mult = np.zeros(len(tr))
         if not len(ids):
             return tr, self.D, mult
@@ -316,3 +325,76 @@ class HoekBrown(MohrCoulomb):
         a, _, c = self.envelope(H - hi * dH, ids)
         den = a * dH + dL
         return (a * H - L - c) / den, a / den, -1 / den
+
+
+class PowerEnvelope(MohrCoulomb):
+    """Undilated plane-strain return for tau = A * normal_compression ** b.
+
+    For each contact pressure p the tangent Mohr circle has compression
+    center p + tau*tau' and radius tau*hypot(1,tau'). Tabulate chords in
+    (least, greatest) compressive principal stress, including the origin.
+    Rebuild the circles after shear-strength reduction, not by scaling the
+    principal stress difference. The zero-dilation flow direction is constant
+    on each face or edge. It intersects the polygon by a single sorted lookup.
+    """
+
+    def __init__(self, E, nu, A, b, *, divisions=4096):
+        if not (
+            0 < A < np.inf
+            and 0.5 < b <= 1
+            and isinstance(divisions, int)
+            and divisions >= 64
+        ):
+            raise ValueError(
+                "Require positive A, 0.5 < exponent <= 1 and at least 64 divisions"
+            )
+        super().__init__(E, nu, 0.0, 0.0)
+        self.A, self.b, self.divisions = A, b, divisions
+        self._build(1.0)
+
+    def _build(self, F):
+        if not 0 < F < np.inf:
+            raise ValueError("Invalid strength reduction")
+        p = np.geomspace(1e-14, 1e14, self.divisions)
+        tau = (self.A / F) * p**self.b
+        m = self.b * tau / p
+        plus = np.hypot(1, m) + m
+        x = np.r_[0.0, p - tau / plus]
+        y = np.r_[0.0, p + tau * plus]
+        if (
+            not np.isfinite([x, y]).all()
+            or np.min(np.diff(x)) <= 0
+            or np.min(np.diff(y)) <= 0
+        ):
+            raise ValueError("Nonmonotone principal stress envelope")
+        self.abscissa = x
+        self.slope = np.diff(y) / np.diff(x)
+        self.intercept = y[:-1] - x[:-1] * self.slope
+        self.axes = {r: y + r * x for r in (0.5, 1.0, 2.0)}
+
+    def reduced(self, F):
+        from copy import copy
+
+        law = copy(self)
+        law._build(F)
+        return law
+
+    def _line(self, axis, value):
+        if np.any(value > axis[-1]):
+            raise ArithmeticError("Pressure exceeds tabulated power curve")
+        j = np.maximum(0, np.searchsorted(axis, value) - 1)
+        return self.slope[j], 1.0, self.intercept[j]
+
+    def envelope(self, hi, ids):
+        # Unit scale at the tensile tip. Without normalization a steep
+        # chord multiplies roundoff in the returned stress by its slope.
+        a, _, k = self._line(self.abscissa, -hi)
+        return np.ones_like(a), 1 / a, k / a
+
+    def shear_return(self, H, L, dH, dL, ids):
+        # The return preserves L + (dL/dH)*H. The ratio equals the
+        # multiplicity of the upper group divided by that of the lower.
+        q = float(dL[0] / dH[0])
+        a, _, k = self._line(self.axes[q], -L - q * H)
+        den = a * dH + dL
+        return (a * H - L - k) / den, a / den, -1 / den

@@ -744,10 +744,50 @@ class OrdinaryMethodOfSlices:
 
         return self._slices({"path": pts}, lambda x: interp(pts, x), sine, edges)
 
-    def refine_surface(self, points, *, move_ends=True, iterations=150):
-        """Local search on polyline vertices. Seed the mechanism in the intended material."""
+    def refine_surface(
+        self,
+        points,
+        *,
+        move_ends=True,
+        iterations=150,
+        resolve_layers=False,
+        horizontal_only=False,
+        confirm_slices=None,
+        mesh_tolerance=0.01,
+    ):
+        """Local search on polyline vertices.
+
+        horizontal_only keeps internal elevations fixed on irregular paths.
+        resolve_layers splits every trial at material contacts, including
+        the starting surface. Endpoints follow grade when free to move.
+        With confirm_slices, reject branch changes before they can become
+        the incumbent. The returned FS and residuals use the finer count.
+        """
+        if confirm_slices is not None and (
+            self._count(confirm_slices) <= self.num_slices or not 0 < mesh_tolerance < 1
+        ):
+            raise ValueError("Check confirmation slices and relative tolerance")
+
+        def evaluate(path):
+            r = self.analyze_surface(path, resolve_layers=resolve_layers)
+            if confirm_slices is None or not self._valid(r):
+                return r
+            fine = self.analyze_surface(
+                path, confirm_slices, resolve_layers=resolve_layers
+            )
+            if self._valid(fine):
+                fine["coarse_FS"] = r["FS"]
+                fine["mesh_change"] = abs(r["FS"] / fine["FS"] - 1)
+                if fine["mesh_change"] > mesh_tolerance:
+                    fine.update(
+                        FS=None,
+                        converged=False,
+                        note="Excessive change on slice refinement",
+                    )
+            return fine
+
         path = profile(points)
-        initial = self.analyze_surface(path)
+        initial = evaluate(path)
         if not self._valid(initial):
             return initial
         best = initial
@@ -756,13 +796,18 @@ class OrdinaryMethodOfSlices:
             nonlocal best
             a, b = vec[:2] if move_ends else (path[0][0], path[-1][0])
             coords = iter(vec[2:] if move_ends else vec)
+            interior = (
+                zip(coords, (y for _, y in path[1:-1]))
+                if horizontal_only
+                else zip(coords, coords)
+            )
             trial = [
                 (a, self.surface_y(a)),
-                *zip(coords, coords),
+                *interior,
                 (b, self.surface_y(b) - self.crack_depth),
             ]
             try:
-                res = self.analyze_surface(trial)
+                res = evaluate(trial)
             except ValueError:
                 return 1.0e6
             if not self._valid(res):
@@ -772,7 +817,9 @@ class OrdinaryMethodOfSlices:
             return res["FS"]
 
         seed = [path[0][0], path[-1][0]] if move_ends else []
-        seed.extend(v for pair in path[1:-1] for v in pair)
+        seed.extend(
+            v for pair in path[1:-1] for v in (pair[:1] if horizontal_only else pair)
+        )
         if seed:
             fit = minimize(
                 objective, seed, method="Nelder-Mead", options={"maxiter": iterations}

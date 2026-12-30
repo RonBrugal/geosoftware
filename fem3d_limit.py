@@ -923,3 +923,22 @@ def refine_tetrahedra(mesh, indicator, fraction=0.15):
             children.append(other)
             parent.append(parent[k])
     return Mesh(xyz, children, mesh.order), np.asarray(parent)
+
+
+def equivalent_associated(cohesion, friction, dilation, factor=1.0):
+    """Davis equivalent associated parameters at the trial strength.
+
+    Reduce c and tan(phi) first. Limit psi to the mobilized friction.
+    The transformation matches dissipation on a single shear plane.
+    This is a sensitivity estimate, not a nonassociated return map or
+    a bound on collapse for a general stress path. Angles in degrees.
+    """
+    c, phi, psi, f = np.broadcast_arrays(cohesion, friction, dilation, factor)
+    if not np.isfinite([c, phi, psi, f]).all() or np.any(
+        (c < 0) | (psi < 0) | (psi > phi) | (phi >= 90) | (f <= 0)
+    ):
+        raise ValueError("Check cohesion, friction, dilation and strength factor")
+    reduced = np.arctan(np.tan(np.deg2rad(phi)) / f)
+    flow = np.minimum(np.deg2rad(psi), reduced)
+    beta = np.cos(reduced) * np.cos(flow) / (1 - np.sin(reduced) * np.sin(flow))
+    return beta * c / f, np.rad2deg(np.arctan(beta * np.tan(reduced)))

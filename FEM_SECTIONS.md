@@ -1,5 +1,7 @@
 # Geo Freeware | 2D FEM and slope verification
 
+See the [updated RS2, Slide2 and XSLOPE comparison](FEM_REVERSALS.md) for the subsequent runs and review of factors crossing one.
+
 **The largest improvement was in the 105 additional XSLOPE sections.** The number within 5% rose from 33 to 68, and mean absolute percentage difference fell from 14.34% to 4.62%. Restoring loads, material zones and mesh detail accounts for part of the change. The shared PLAXIS and RS2 slopes and the separate limit-equilibrium comparisons were unchanged.
 
 **The most consequential remaining issue is an overestimate across FS = 1.** Eight of 95 additional RS2 comparisons place Geo above unity when the reference is below. The largest such difference is the reinforced wall in RS2-50, at 1.082 against 0.930. Review the mechanism, model inputs and equilibrium before using a flagged result for design.

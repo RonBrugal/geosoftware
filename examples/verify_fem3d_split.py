@@ -19,7 +19,15 @@ def rows(w, k):
     return {r[0]: r for r in w[k].values if isinstance(r[0], int) and r[2] is not None}
 
 
-def solve(file, *, elastic_names=(), reduce_tension=True, sheet_strength=None):
+def solve(
+    file,
+    *,
+    elastic_names=(),
+    reduce_tension=True,
+    sheet_strength=None,
+    davis=False,
+    tolerance=0.01,
+):
     """Optional sheet limit in force per sheet, prior to spacing adjustment.
 
     Preserve independent end tie capacities, with tension also limited by the
@@ -170,13 +178,21 @@ def solve(file, *, elastic_names=(), reduce_tension=True, sheet_strength=None):
     load = load.ravel()[free]
     shear = np.tan(np.radians(phi))
 
+    dilation = np.repeat([r[10] or 0.0 for r in mat], 3)
+
     def check(F):
+        if davis:
+            from fem3d_limit import equivalent_associated
+
+            intercept, angle = equivalent_associated(c, phi, dilation, F)
+        else:
+            intercept, angle = c / F, np.degrees(np.arctan(shear / F))
         G, C, b = section_links(nodes, cables, joints, ties, F)
         r = solve_cones(
             B[:, free],
             wt,
-            c / (100 * F),
-            np.degrees(np.arctan(shear / F)),
+            intercept / 100,
+            angle,
             0 * load,
             load / 100,
             pressure=pore / 100,
@@ -187,7 +203,7 @@ def solve(file, *, elastic_names=(), reduce_tension=True, sheet_strength=None):
         )
         return dict(r, reserve=r["multiplier"])
 
-    out = reduction(check, tol=0.01, expand=True)
+    out = reduction(check, tol=tolerance, expand=True)
     fs = (out["lower"] + out["upper"]) / 2
     ref = meta["FS"]
     return [

@@ -94,12 +94,32 @@ def search(body, stress, force, law, options, check=None):
             shear, movement = eps, u
         return status
 
+    if options.get("trial_factors") is not None:
+        factors = np.asarray(options["trial_factors"], float)
+        if (
+            factors.ndim != 1
+            or not len(factors)
+            or not np.isfinite(factors).all()
+            or factors.min() <= 0
+            or len(np.unique(factors)) != len(factors)
+        ):
+            raise ValueError("Specify distinct, finite, positive trial factors")
+        for F in factors:
+            evaluate(float(F))
+        # Prescribed trials are evidence only. Do not infer a critical factor.
+        return (
+            {"factor": None, "lower": lo, "upper": hi, "trials": log},
+            shear,
+            movement,
+        )
+
     evaluate(1.0)
-    for f in (0.5, 0.25, 0.125):
+    focus = options.get("near_unity", False)
+    for f in ((0.875,) if focus else ()) + (0.5, 0.25, 0.125):
         if lo is not None:
             break
         evaluate(f)
-    for f in (1.5, 2.0, 3.0, 5.0, 8.0):
+    for f in ((1.125,) if focus else ()) + (1.5, 2.0, 3.0, 5.0, 8.0):
         if hi is not None:
             break
         evaluate(f)
@@ -145,6 +165,12 @@ def triangular_search(
     iterations=2000,
     tolerance=0.025,
     check=None,
+    reduce_tension=True,
+    near_unity=False,
+    trial_factors=None,
+    power=None,
+    rock=None,
+    elastic=False,
 ):
     """Displacement SSR for an arbitrary conforming plane-strain MC section.
 
@@ -155,6 +181,13 @@ def triangular_search(
     Use water to apply both hydrostatic pressure and exterior ponding, or
     nodal_pressure for a signed T6 seepage field with separate exterior loads.
     Only the latter enables cohesion from suction via phi_b and suction_cap.
+    Optional power=(A,b) uses an unshifted power law at zero dilation.
+    Rock uses (UCS,mi,GSI,disturbance). Elastic triangles retain their
+    stiffness without returning to a yield surface. reduce_tension=False
+    holds an MC cutoff fixed, still bounded by the current tensile apex.
+    near_unity adds bracket probes immediately below and above 1.
+    Specify trial_factors for independent probes without a strength search.
+    In this mode factor is always None. Inspect each trial verdict.
     Returns the equilibrium/flow evidence, including the elastic seed residual.
     """
     from fem_mesh import high_order, split
@@ -212,9 +245,45 @@ def triangular_search(
         )
     elif np.any(field(phi_b)) or suction_cap is not None:
         raise ValueError("Suction parameters require signed nodal pressure")
-    law = MohrCoulomb(
-        field(E), field(nu), field(phi), effective, field(dilation), field(tension)
-    )
+    if rock is not None:
+        from mohr_coulomb import HoekBrown
+
+        if power is not None or np.any(effective) or np.any(phi):
+            raise ValueError("Use a single strength envelope")
+        if not reduce_tension and np.any(tension):
+            raise ValueError("Static rock tensile limit unsupported")
+        law = HoekBrown(
+            field(E),
+            field(nu),
+            *(field(q) for q in rock),
+            field(dilation),
+            field(tension),
+        )
+    elif power is None:
+        law = MohrCoulomb(
+            field(E),
+            field(nu),
+            field(phi),
+            effective,
+            field(dilation),
+            field(tension),
+            reduce_tension=reduce_tension,
+        )
+    else:
+        from mohr_coulomb import PowerEnvelope
+
+        if any(np.any(v) for v in (effective, phi, dilation, tension)):
+            raise ValueError(
+                "Power curve replaces MC and requires zero dilation and tension"
+            )
+        law = PowerEnvelope(field(E), field(nu), *power)
+
+    if np.any(elastic):
+        if np.asarray(elastic).dtype.kind != "b" or np.all(elastic):
+            raise ValueError(
+                "Specify a boolean elastic mask with at least one yielding cell"
+            )
+        law.elastic_mask = field(elastic).astype(bool)
     if fixed is None:
         x, z = xy.T
         base = np.isclose(z, z.min(), rtol=0, atol=1e-9)
@@ -259,7 +328,12 @@ def triangular_search(
         seed,
         force,
         law,
-        {"iterations": iterations, "tolerance": tolerance},
+        {
+            "iterations": iterations,
+            "tolerance": tolerance,
+            "near_unity": near_unity,
+            "trial_factors": trial_factors,
+        },
         check,
     )
     return dict(

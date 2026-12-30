@@ -1,0 +1,7 @@
+id,test,geo,scope,warning,force_residual,moment_residual,details
+S9,Spencer · block search,,No compression-only path confirmed,"{'tension': 1533, 'geometry': 111, 'mesh change': 11, 'Force and moment did not close': 121, 'fine tension': 550, 'audit tension': 6}",,,
+S9,Morgenstern-Price · block search,,No compression-only path confirmed,"{'tension': 1454, 'geometry': 111, 'Force and moment did not close': 211, 'fine tension': 562, 'mesh change': 4, 'fine equilibrium': 2, 'audit tension': 5}",,,
+S9,Janbu corrected · block search,,No compression-only path confirmed,"{'tension': 1643, 'geometry': 111, 'No admissible equilibrium root': 62, 'fine tension': 710, 'audit tension': 6}",,,
+S7,Spencer · block search,,No compression-only path confirmed,"{'tension': 1566, 'fine tension': 247, 'mesh change': 15, 'Force and moment did not close': 21, 'fine equilibrium': 117, 'audit equilibrium': 4}",,,
+S7,Morgenstern-Price · block search,,No compression-only path confirmed,"{'tension': 1630, 'fine tension': 226, 'fine equilibrium': 19, 'Force and moment did not close': 8, 'bounds': 13, 'audit tension': 4}",,,
+S7,Janbu corrected · block search,,No compression-only path confirmed,"{'tension': 1655, 'fine tension': 229, 'bounds': 11, 'audit tension': 4}",,,

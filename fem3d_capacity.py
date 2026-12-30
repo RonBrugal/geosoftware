@@ -151,3 +151,49 @@ def developed_cables(
         if L > 0:
             available = np.minimum(available, t + strength * d / L)
     return [(i, j, f / spacing) for (i, j), f in zip(pairs, available)]
+
+
+def bonded_cable_map(
+    nodes,
+    spans,
+    start,
+    end,
+    strength,
+    *,
+    spacing=1.0,
+    development=(0.0, 0.0),
+    anchor=(0.0, 0.0),
+):
+    """Linear transfer limits between successive segment midpoints.
+
+    The first development length limits increases in tension moving from
+    start to end. The second limits decreases. A zero length leaves that
+    direction unrestricted. End anchorage raises the end capacity only.
+    Force and bond resistance are both per unit out-of-plane width.
+    """
+    cables = developed_cables(
+        nodes,
+        spans,
+        start,
+        end,
+        strength,
+        spacing=spacing,
+        development=development,
+        anchor=anchor,
+    )
+    G, C, limit = cables_map(np.asarray(nodes), cables)
+    if len(cables) == 1:
+        return G, C, limit
+    a, b = np.asarray(start, float), np.asarray(end, float)
+    axis = (b - a) / np.linalg.norm(b - a)
+    x = (np.asarray(nodes)[np.asarray(spans)].mean(axis=1) - a) @ axis
+    order = np.argsort(x)
+    delta = np.diff(x[order])
+    I = sp.eye(len(cables), format="csr")[order]
+    jump = I[1:] - I[:-1]
+    rows, limits = [C], [limit]
+    for sign, length in zip((1, -1), development):
+        if length > 0:
+            rows.append(sign * jump)
+            limits.append(strength * delta / (spacing * length))
+    return G, sp.vstack(rows, format="csr"), np.concatenate(limits)

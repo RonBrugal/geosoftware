@@ -1,0 +1,112 @@
+id,manual,problem,page,title,basis,rows,numeric,FS_rows,crosses_one,note
+S1,Slide2,1,20,"Slope, homogenous",earlier,10,10,10,0,Selected published methods and geometry. See comparison rows.
+S2,Slide2,2,24,"Slope, homogenous, tension crack",earlier,4,4,4,0,Filled 4 m crack inferred from Slide2.
+S3,Slide2,3,28,"Slope, (3) materials",earlier,4,4,4,0,Piecewise boundaries reconstructed from ACADS geometry.
+S4,Slide2,4,32,"Slope, (3) materials, seismic",earlier,4,4,4,0,ACADS boundaries and kh 0.15.
+S5,Slide2,5,36,"Dam, (4) materials",earlier,4,4,4,0,Approximate core interfaces. Inspect shallow limit.
+S6,Slide2,6,40,"Dam, (4) materials, predefined slip surface",earlier,4,4,4,0,Published circle with reconstructed core.
+S7,Slide2,7,44,"Slope, (2) materials, weak layer",earlier,6,6,6,0,Weak seam. Compare block search and unconstrained local refinement. Inspect tension.
+S8,Slide2,8,47,"Slope, (2) materials, weak layer, predefined slip surface",earlier,3,3,3,0,Specified block path.
+S9,Slide2,9,50,"Slope, (2) materials, weak layer, water table, distributed load",earlier,6,6,6,1,"Inclined seam, two surcharge intervals and piezometric line. Compare local and block searches."
+S10,Slide2,10,55,"Slope, homogenous, pore pressure grid, ponded water",reconstruction,1,1,1,0,"Saturated constant K per zone and draining face. Coarse to fine FS [1.475927071386706, 1.4758518011322699]. Figure circle. Replaced flow net with FEM."
+S11,Slide2,11,59,"Embankment, (2) materials, pore pressure grid",sensitivity,1,1,1,0,Hydrostatic sensitivity only. Excess pore-pressure ordinates were unavailable.
+S12,Slide2,12,63,"Embankment, (4) materials, tension crack, pore pressure grid",earlier,2,2,2,0,"22 pressure samples and thin plate spline, 4 m dry crack."
+S13,Slide2,13,67,"Embankment, (3) materials, pore pressure grid",earlier,2,2,2,0,"44 pressure samples, thin plate spline. Check pressure extrapolation and tensile normals."
+S14,Slide2,14,71,"Slope, homogenous",earlier,7,7,7,0,Unresolved published Spencer discrepancy.
+S15,Slide2,15,74,"Slope, (3) materials, weak layer",earlier,4,4,4,0,Weak layer boundaries reconstructed from diagram.
+S16,Slide2,16,77,"Slope, homogenous, water table",earlier,7,7,7,0,Linear piezometric segments. Published minima differ across manuals.
+S17,Slide2,17,80,"Slope, homogenous",earlier,4,4,4,0,Slide2 Original row interpreted as Ordinary.
+S18,Slide2,18,83,"Slope, homogenous slope, ru pore pressure",earlier,1,1,1,0,Local minimum on a seeded polyline.
+S19,Slide2,19,85,"Slope, (4) materials",earlier,1,1,1,0,Layered reconstruction. Circular search for SLOPE/W and seeded path for Slide2.
+S20,Slide2,20,87,"Slope, (4) materials, weak layer, water table",earlier,3,3,3,1,"Approximate basal seam, profile and phreatic line. Compare search types separately."
+S21,Slide2,21,91,"Slope, homogenous, ru pore pressure",earlier,9,9,9,0,"Dry and ru only. No unique water coordinates in figure. See projected variant. Alternative projected pore force, same circle."
+S22,Slide2,22,93,"Slope, (2) materials, weak layer, ru pore pressure",earlier,4,4,4,0,Composite circle approximated by chords following the seam centre. Dry and ru only.
+S23,Slide2,23,95,"Slope, (3) materials",earlier,2,2,2,0,Linear gradient in lower clay.
+S24,Slide2,24,98,"Slope, (3) materials",earlier,2,2,2,0,Selected published methods and geometry. See comparison rows.
+S25,Slide2,25,100,"Bearing capacity test slope, homogenous, distributed load, predefined slip surface",earlier,2,2,2,0,Prandtl path reconstructed with a sampled fan. Nominal 6 m run.
+S26,Slide2,26,103,"Bearing capacity test prism, homogenous, distributed load, predefined slip surface",earlier,1,1,1,0,Fully specified Prandtl fan reconstruction.
+S27,Slide2,27,105,"Slope, (2) materials, tension crack, water table (auto Hu)",earlier,16,16,16,0,"Approximate water line with inclination correction. a/b zero strength cap, c/d dry and partly filled cracks."
+S28,Slide2,28,109,"Excavated slope and embankment, (3) materials and (5) materials, probabilistic analysis",reconstruction,12,12,6,0,Two fixed modes for each of examples 1 to 3. No examples 4 or 5.
+S29,Slide2,29,121,"Submerged slope, homogenous, probabilistic analysis, water table",reconstruction,3,3,1,0,"Spencer. Digitized polyline, ponded head at zero, strength gradient below -20 ft. 5000 Monte Carlo samples, published bounds on independent normal inputs. Mean unit weight 100 as tabulated before truncation."
+S30,Slide2,30,123,"Reinforced embankment, (4) materials, tension crack, geosynthetic",sensitivity,1,1,1,0,Approximate arc from Figure 30.1 assigned to A. Truncate reverse curvature with a 1 m crack. Middle clay gradient discretized.
+S31,Slide2,31,125,"Reinforced embankment, (5) materials, geosynthetic",reconstruction,1,1,1,0,"Searched through foundation. Unanchored, two friction faces. Slide2 Circle B coordinates unavailable. Support force 6.93441 kN/m"
+S32,Slide2,32,127,"Reinforced embankment, (7) materials, geosynthetic",reconstruction,2,2,2,0,Reflected geometry. Inferred contacts and bench dimensions. Search in place of specified circles. Unanchored two-sided interface 30.96 degrees.
+S33,Slide2,33,130,"Dike, (5) materials, probabilistic analysis, water table",sensitivity,2,2,1,0,"Digitized composite path. Spencer in place of Bishop. Approximate contacts, one water line, clayey till and shale share phi. Method sensitivity only."
+S34,Slide2,34,132,"Dam, (3) materials, probabilistic analysis, water table",component,3,3,2,0,Deterministic reconstruction and truncated correlation sensitivity. No exact probability replication.
+S35,Slide2,35,134,"Dam, (5) materials, probabilistic analysis, reliability index",sensitivity,2,2,1,0,"Digitized estimate of surface 7A only. Unverified radius, layer heights and truncated correlated variables."
+S36,Slide2,36,137,"Slope, homogenous, probabilistic analysis, ru pore pressure, reliability index",reconstruction,5,5,1,0,"Bishop. Critical deterministic circle at mean properties. Independent normal variables. 10000 draws, seed 36."
+S37,Slide2,37,140,"Slope, homogenous, distributed load, back analysis of required support force and length",sensitivity,3,3,1,0,"Angle inferred from reported ratio, unit weight assumed. Includes both force conventions."
+S38,Slide2,38,144,"Excavated slope, homogenous, finite element groundwater seepage analysis, matric suction",sensitivity,3,3,3,0,Constant permeability and suction angle. Unsaturated permeability function unavailable.
+S39,Slide2,39,147,"Reinforced embankment, (2) materials, tension crack, geosynthetic",reconstruction,4,4,2,0,"Common Spencer search. Clay crack 2 m full, sand dry with no crack depth. Active horizontal geotextile at base."
+S40,Slide2,40,151,"Slope, homogenous, sensitivity analysis",figure,1,1,1,1,Five segments reflected from Figure 40.1. One slice per segment.
+S41,Slide2,41,154,"Slope, homogenous, ru pore pressure",figure,1,1,1,0,Figure 41.2 radius from center and right endpoint. Reflected slope.
+S42,Slide2,42,157,"Dam, (3) materials, water table, ponded water, tension crack",reconstruction,1,1,1,0,"Slide Figure 42.2 specified path. Dry 5 m crack. Piezo levels, core boundaries and last vertex approximated. Compared to optimized surfaces."
+S43,Slide2,43,160,"Slope, homogenous, planar surface, RocPlane comparison",earlier,1,1,1,0,"Planar family. Nominal 1H to 4V face, no friction under tension."
+S44,Slide2,44,164,"Slope, homogenous",earlier,2,2,2,0,Rounded circle with four contacts. Connected mass only.
+S45,Slide2,45,167,"Slope, homogenous",earlier,1,1,1,0,Equivalent linear strength supplied. Excludes nonlinear iteration.
+S46,Slide2,46,170,"Dam, (2) materials, rapid drawdown, finite element groundwater seepage analysis, ponded water",component,1,1,1,0,Post-construction mechanism only. No transient head or subsequent drawdown stages.
+S47,Slide2,47,177,"Retaining wall, homogenous, planar failure, line load, shotcrete, soil nails",reconstruction,1,1,1,0,"Two passive nails, 20 degree inclination inferred. Plate point load. Searched plane 44.522 degrees."
+S48,Slide2,48,179,"Retaining wall, homogenous, planar failure, line load , soil nails, shotcrete",reconstruction,6,6,6,1,"Reflected plane. 10 degree inclination and nail lengths read from figures, 13.2 kN/m plate load."
+S49,Slide2,49,181,"Retaining wall, (2) materials, grouted tiebacks, soldier piles",reconstruction,1,1,1,0,Polyline bend and anchors inferred from Slide2 figure. Full-length bond. 5900 lb soldier pile shear.
+S50,Slide2,50,183,"Reinforced slope, (2) materials, predefined slip surface, geosynthetic",reconstruction,2,2,2,0,"Inferred path vertices and nail elevations. Active layers. Slide corrected, SLOPE/W raw."
+S51,Slide2,51,186,"Slope, (4) materials, water table, tension crack, seismic",earlier,5,5,5,0,"100 slices, approximate water line, 5 m crack, kh 0.1."
+S52,Slide2,52,188,"Slope, (4) materials, water table, tension crack",earlier,24,24,24,1,"a/b shallow, c/d deep. D dry, W wet. Estimated 1 m crack. Linearized water arc. b/d local polyline."
+S53,Slide2,53,194,"Slope, homogenous, water table, tension crack, planar failure, RocPlane comparison",earlier,1,1,1,0,"30 degree plane and 15 m crack, 25 percent full."
+S54,Slide2,54,196,"Slope, homogenous, micro piles",figure,2,2,2,0,Slide2 figure circle. Horizontal shear at vertical pile. passive
+S55,Slide2,55,199,"Slope, homogenous, water table",earlier,6,6,6,0,Piecewise phreatic line. Historical SLOPE/W values rounded by Slide2.
+S56,Slide2,56,201,"Slope, homogenous, water table, tension crack",earlier,6,6,6,0,As 55 with 5.5 ft dry crack assumed.
+S57,Slide2,57,203,"Slope, (2) materials, water table, tension crack, composite surfaces",earlier,3,3,3,0,Circular only. Dry crack estimated 6 ft.
+S58,Slide2,58,206,"Retaining wall, (8) materials, water table, grouted tieback",reconstruction,1,1,1,0,"Slide figure circle. Toe constrained in S59. Support positions, angles and water or crack geometry inferred. 1 intersections."
+S59,Slide2,59,209,"Retaining wall, homogenous, water table, grouted tieback",reconstruction,1,1,1,0,"Slide figure circle. Toe constrained in S59. Support positions, angles and water or crack geometry inferred. 1 intersections."
+S60,Slide2,60,211,"Retaining wall, (2) materials, tension crack, distributed load, soil nails",reconstruction,1,1,1,0,"Slide figure circle. Toe constrained in S59. Support positions, angles and water or crack geometry inferred. 5 intersections."
+S61,Slide2,61,213,"Slope, homogenous, composite surfaces",earlier,2,2,2,0,Linear branch only. Toe circular search with 6.43 m run from shared geometry.
+S62,Slide2,62,216,"Slope, homogenous, ru pore pressure, seismic",earlier,4,4,4,0,Prescribed seismic coefficients. R uses ru 0.5 per tables.
+S63,Slide2,63,219,"Slope, (3) materials, seismic",earlier,1,1,1,1,"Approximate layered geometry, seeded path, kh 0.155."
+S64,Slide2,64,221,"Embankment, (4) materials, water table, tension crack",earlier,4,4,4,0,Figure circle and reconstructed key trench.
+S65,Slide2,65,223,"Embankment, (4) materials, water table, ponded water",reconstruction,1,1,1,0,"Figure circle. Inferred crest, toe and foundation boundaries. Omitted center key beyond deep part of circle."
+S66,Slide2,66,225,"Embankment, (4) materials, water table, ponded water",reconstruction,1,1,1,0,"Figure circle. Inferred crest, toe and foundation boundaries. Omitted center key beyond deep part of circle."
+S67,Slide2,67,227,"Embankment, (2) materials",earlier,4,4,4,0,"Figure circle, layered section."
+S68,Slide2,68,229,"Embankment, (3) materials, ponded water",figure,1,1,1,0,Printed circle and undrained section. Eight feet of pool.
+S69,Slide2,69,231,"Embankment, (2) materials, water table, ponded water",reconstruction,1,1,1,0,"Reflected figure. Crest width, head bends and 22.5 ft tailwater inferred."
+S70,Slide2,70,233,"Submerged slope, homogenous, water table, ponded water",figure,2,2,2,0,Common printed case 1 circle at level 75
+S71,Slide2,71,237,"Slope, homogenous, finite element groundwater seepage analysis, water table",reconstruction,1,1,1,0,"Saturated constant K per zone and draining face. Coarse to fine FS [1.1186580762817329, 1.1165352839058416]. Search on coarse mesh."
+S72,Slide2,72,240,"Embankment dam, (4) materials, finite element groundwater seepage analysis, ponded water",reconstruction,1,1,1,0,"Estimated dimensions from Figures 72.1 and 72.3. Reflected dam with four K zones, draining face, steady saturated solution, no-flow sides. Case 1a."
+S73,Slide2,73,245,"Excavated slope, (4) materials, tension crack",earlier,4,4,4,0,"Figure circle, profile digitized, 11.5 ft crack per endpoint, prose says 11.4."
+S74,Slide2,74,249,"Embankment, (2) materials",earlier,4,4,4,0,Constrained search in foundation.
+S75,Slide2,75,251,"Dyke, (4) materials",earlier,5,5,5,0,"a figure circle, b local path. Layer levels inferred from figure."
+S76,Slide2,76,254,"Embankment dam, homogenous, finite element groundwater seepage analysis, ponded water",reconstruction,2,2,2,0,Reflected case 2 circle and straight piezometric segments from figure.
+S77,Slide2,77,257,"Dam, (2) materials, finite element groundwater seepage analysis, ponded water",reconstruction,2,2,2,0,Reflected case 2. Piezometric vertices read from drawing.
+S78,Slide2,78,260,"Slope, homogenous",earlier,4,3,3,0,Four printed circles. Toe rejected for failure to close.
+S79,Slide2,79,267,"Slope, (2) materials, infinite slope failure",earlier,6,6,6,0,"a foundation, b shallow face. 37.5 ft run from 2.5 to 1 slope."
+S80,Slide2,80,270,"Embankment, (6) materials",earlier,6,6,6,0,Figure radii for tangent cases.
+S81,Slide2,81,273,"Embankment, (2) materials, infinite slope failure",earlier,6,6,6,0,"a foundation, b shallow face."
+S82,Slide2,82,276,"Embankment, (2) materials, water table",earlier,5,5,5,0,"a circular, b local polyline. Water line digitized."
+S83,Slide2,83,278,"Embankment, (2) materials",earlier,6,6,6,0,Gradient and constant foundation strengths.
+S84,Slide2,84,281,"Embankment, (2) materials",earlier,12,12,12,0,Four strength gradients.
+S85,Slide2,85,286,"Reinforced slope, homogenous, grouted tieback",figure,2,2,2,0,Printed circle and 9000 lb/ft support. Passive figure uses Bishop per plot label.
+S86,Slide2,86,289,"Reinforced slope, homogenous, grouted tieback",figure,1,1,1,0,Printed circle above rock. Five capacity-limited supports.
+S87,Slide2,87,291,"Retaining wall, (3) materials, geotextile",reconstruction,1,1,1,1,"Figure circle. Tier setbacks from drawing. Blocks smeared as fill. Two-sided 0.8 tan(phi) interface, full facing. 14 supports intersect. S91 toe extended to cover negative endpoint."
+S88,Slide2,88,293,"Retaining wall, (3) materials, geotextile",reconstruction,1,1,1,0,"Figure circle. Tier setbacks from drawing. Blocks smeared as fill. Two-sided 0.8 tan(phi) interface, full facing. 8 supports intersect. S91 toe extended to cover negative endpoint."
+S89,Slide2,89,295,"Retaining wall, (3) materials, geotextile",reconstruction,1,1,1,0,"Figure circle. Tier setbacks from drawing. Blocks smeared as fill. Two-sided 0.8 tan(phi) interface, full facing. 8 supports intersect. S91 toe extended to cover negative endpoint."
+S90,Slide2,90,297,"Retaining wall, (3) materials, geotextile",reconstruction,1,1,1,1,"Figure circle. Tier setbacks from drawing. Blocks smeared as fill. Two-sided 0.8 tan(phi) interface, full facing. 14 supports intersect. S91 toe extended to cover negative endpoint."
+S91,Slide2,91,299,"Retaining wall, (3) materials, geotextile",reconstruction,1,1,1,0,"Figure circle. Tier setbacks from drawing. Blocks smeared as fill. Two-sided 0.8 tan(phi) interface, full facing. 3 supports intersect. S91 toe extended to cover negative endpoint."
+S92,Slide2,92,301,"Retaining wall, (3) materials, geotextile",reconstruction,1,1,1,1,"Figure circle. Tier setbacks from drawing. Blocks smeared as fill. Two-sided 0.8 tan(phi) interface, full facing. 14 supports intersect. S91 toe extended to cover negative endpoint."
+S93,Slide2,93,303,"Retaining wall, (3) materials, distributed load, geotextile",reconstruction,1,1,1,0,"Figure circle. Tier setbacks from drawing. Blocks smeared as fill. Two-sided 0.8 tan(phi) interface, full facing. 14 supports intersect. S91 toe extended to cover negative endpoint."
+S94,Slide2,94,305,"Retaining wall, (3) materials, geotextile",reconstruction,1,1,1,1,"Figure circle. Tier setbacks from drawing. Blocks smeared as fill. Two-sided 0.8 tan(phi) interface, full facing. 14 supports intersect. S91 toe extended to cover negative endpoint."
+S95,Slide2,95,307,"Embankment dam, homogenous, rapid drawdown, water table",reconstruction,1,1,1,0,Fixed Slide figure circle. Horizontal pool 110 to 24 ft. Approximate geometry. R strength from initial effective normal only. Third stage checks drained cap.
+S96,Slide2,96,309,"Embankment dam, homogenous, rapid drawdown, water table",reconstruction,1,1,1,0,Fixed Slide figure circle. Horizontal pool 110 to 24 ft. Approximate geometry. R strength from initial effective normal only. Third stage checks drained cap.
+S97,Slide2,97,311,"Embankment dam, homogenous, rapid drawdown, water table",reconstruction,2,2,2,1,Simplified R envelope on the two-stage circle. Review three-stage predictions separately.
+S98,Slide2,98,313,"Embankment dam, (5) materials, rapid drawdown, water table",reconstruction,2,2,2,2,Simplified R envelope on the two-stage circle. Review three-stage predictions separately.
+S99,Slide2,99,315,"Embankment dam, (3) materials, rapid drawdown, water table",reconstruction,2,2,2,0,Simplified R envelope and translated dam section. No stress-path correction.
+S100,Slide2,100,317,"Embankment dam, homogenous, rapid drawdown, water table",reconstruction,1,1,1,0,Fixed Slide figure circle. B=1. Head loss above ground only.
+S101,Slide2,101,319,"Embankment dam, homogenous, rapid drawdown, water table",reconstruction,1,1,1,0,Fixed Slide figure circle. B=1. Head loss above ground only.
+S102,Slide2,102,321,"Embankment dam, homogenous, rapid drawdown",reconstruction,2,2,2,0,Dry and initial steady cases only. No transient drawdown history.
+S103,Slide2,103,328,"Undrained slope, multi-model optimization (MMO)",reconstruction,3,3,3,0,"Three strength ratios on approximate geometry. Circles only, without surface alteration."
+S104,Slide2,104,330,"Newmark analysis, seismic analysis, multi-modal optimization (MMO)",reconstruction,3,3,2,0,"Static, pseudo-static and yield coefficient only. CVK-090 accelerogram unavailable. The 5.042 cm displacement is unverified."
+S105,Slide2,105,332,"Anisotropic surface, multi-modal optimization (MMO)",sensitivity,3,3,3,2,Estimated bedding and bench geometry. Fixed path family only.
+S106,Slide2,106,334,"Support, Ito & Matsui pile",unrun,0,0,0,0,"Unrun. Slide2 supplies a diagram and four spacing targets but no numerical soil, pile or arching inputs. Ito and Matsui group pressure is unavailable."
+S107,Slide2,107,335,"Retaining walls, gabion walls, supports",reconstruction,1,1,1,0,Equivalent cohesion. Tapered basket envelope and piecewise piezometric level. No explicit mesh reinforcement.
+S108,Slide2,108,341,"Retaining walls, gabion walls, supports",reconstruction,1,1,1,0,"Equivalent cohesion, estimated basket edges and contacts. No mesh."
+S109,Slide2,109,346,"Retaining walls, gabion walls, weak layers",sensitivity,1,1,1,0,Single equivalent joint band. Missing explicit basket-to-basket contacts.
+S110,Slide2,110,349,"Retaining walls, equivalent fluid pressure",component,1,1,0,0,Pressure resultant only. No independent wall factor of safety.
+S111,Slide2,111,351,Helical anchor,component,11,11,0,0,Table 111.1 force checks only. Plate and shaft calculations assume constant effective stress.

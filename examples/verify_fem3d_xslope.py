@@ -304,11 +304,12 @@ def workbook_loads(w):
     return blocks
 
 
-def bonded_nails(m, w, nodes):
+def bonded_nails(m, w, nodes, *, transfer=False):
     """Build two axial segments on each original quadratic nail element."""
+    from scipy import sparse as sp
     from scipy.spatial import cKDTree
 
-    from fem3d_capacity import cables_map, developed_cables
+    from fem3d_capacity import bonded_cable_map, cables_map, developed_cables
 
     rows = {
         r[0]: r
@@ -321,6 +322,7 @@ def bonded_nails(m, w, nodes):
     if dist.max() > 1e-6 or set(rows) != set(tag):
         raise ValueError("Reinforcement does not conform to the section")
     cables = []
+    maps = []
     for key, row in rows.items():
         if (
             row[6] != "Nail"
@@ -332,18 +334,19 @@ def bonded_nails(m, w, nodes):
                 "Require passive bonded axial nails with development lengths"
             )
         spans = idx[tag == key][:, [0, 2, 2, 1]].reshape(-1, 2)
-        cables.extend(
-            developed_cables(
-                nodes,
-                spans,
-                row[2:4],
-                row[4:6],
-                row[9],
-                spacing=row[16] or 1.0,
-                development=row[10:12],
-                anchor=row[14:16],
-            )
-        )
+        args = nodes, spans, row[2:4], row[4:6], row[9]
+        kw = {
+            "spacing": row[16] or 1.0,
+            "development": row[10:12],
+            "anchor": row[14:16],
+        }
+        if transfer:
+            maps.append(bonded_cable_map(*args, **kw))
+        else:
+            cables.extend(developed_cables(*args, **kw))
+    if transfer:
+        G, C, b = zip(*maps)
+        return sp.hstack(G, format="csr"), sp.block_diag(C), np.concatenate(b)
     return cables_map(nodes, cables)
 
 
@@ -371,6 +374,9 @@ def run(
     elastic_names=(),
     reduce_tension=True,
     refinement=None,
+    transfer=False,
+    crest_depth=None,
+    tolerance=None,
 ):
     """source=True uses declared loading, water, zoning and restraint options.
     The legacy path remains available for paired comparisons with earlier screens.
@@ -440,6 +446,8 @@ def run(
     else:
         seep_nodes = m["nodes"]
     nails = source and bool(m.get("elements_1d"))
+    if transfer and not nails:
+        raise ValueError("Require original bonded reinforcement")
     if nails:
         density = None
         if audit is not None:
@@ -727,8 +735,14 @@ def run(
 
     interaction = None
     if nails:
-        G, C, cap = bonded_nails(m, w, nodes)
+        G, C, cap = bonded_nails(m, w, nodes, transfer=transfer)
         interaction = (G[free], C, cap / (scale * L))
+
+    tensile_limit = np.repeat(cut, 3)
+    if crest_depth is not None:
+        if not 0 < crest_depth < np.ptp(z):
+            raise ValueError("Check crest tension-free zone depth")
+        tensile_limit[_pts[:, 1] >= z.max() - crest_depth] = 0.0
 
     def check(F):
         factor = np.where(hold, 1.0, F)
@@ -746,7 +760,7 @@ def run(
             rock=None if rock is None else (*rock, F),
             elastic=elastic if elastic.any() else None,
             tangents=[(intercept / F, slope / F) for intercept, slope in curves[1:]],
-            tension=np.repeat(cut, 3) / ((factor if reduce_tension else 1.0) * scale),
+            tension=tensile_limit / ((factor if reduce_tension else 1.0) * scale),
         )
         if rock is None:
             sol["multiplier"] = 1 + sol["multiplier"]
@@ -754,7 +768,9 @@ def run(
 
     res = reduction(
         check,
-        tol=0.0008 if density is not None and density >= 42 else 0.01,
+        tol=tolerance
+        if tolerance is not None
+        else (0.0008 if density is not None and density >= 42 else 0.01),
         expand=extended,
     )
     fs = (res["lower"] + res["upper"]) / 2

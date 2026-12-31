@@ -336,6 +336,7 @@ def inputs(b, a):
         *((k.title() + " restraint", a[k]) for k in ("left", "right", "top", "base")),
         ("SSR half-width", a["tolerance"]),
         ("SSR iterations", a["iterations"]),
+        ("Confirm flow to ceiling", a.get("confirm_flow", False)),
         ("Thermal model", a["thermal"]),
         ("Dynamic loading", a["dynamic"]),
     ]
@@ -480,6 +481,49 @@ def fem(b, s, kind, r, options, label):
             ],
             [[num(t[k]) for k in keys] for t in r["ssr"]["trials"]],
         )
+        trials = r["ssr"]["trials"]
+        if trials and all("yield_error" in t for t in trials):
+            keys = (
+                "factor",
+                "yield_error",
+                "acceleration",
+                "plastic_area",
+                "active_area",
+                "newton_steps",
+                "extensions",
+            )
+            b.sub("Strength-reduction evidence")
+            b.table(
+                [
+                    "Factor",
+                    "Yield error",
+                    "Rate change",
+                    "Plastic fraction",
+                    "Active fraction",
+                    "Newton steps",
+                    "Extensions",
+                ],
+                [[num(t[k]) for k in keys] for t in trials],
+            )
+        if r["ssr"].get("mesh_history"):
+            b.sub("Safety factor by mesh")
+            b.table(
+                ["Elements", "Lower", "Upper", "Factor", "Relative change", "Stable"],
+                [
+                    [
+                        num(t[k])
+                        for k in (
+                            "elements",
+                            "lower",
+                            "upper",
+                            "factor",
+                            "relative_change",
+                            "stable",
+                        )
+                    ]
+                    for t in r["ssr"]["mesh_history"]
+                ],
+            )
     elif kind != "quick":
         b.sub("Calculation history")
         flow = kind == "hydraulic"

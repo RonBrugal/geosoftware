@@ -10,14 +10,28 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import numpy as np
 
 from gui import result_store
-from gui.report_schema import IDENTITY as IDENTITY
-from gui.report_schema import TABLES as TABLES
 from gui.report_schema import (
+    IDENTITY,
+    TABLES,
     TASKS,
+    check_identity,
+    plot_image,
     validate_capture,
 )
-from gui.report_schema import check_identity as check_identity
-from gui.report_schema import plot_image as plot_image
+
+__all__ = [
+    "IDENTITY",
+    "TABLES",
+    "TASKS",
+    "capture",
+    "check_identity",
+    "csv_file",
+    "field_tables",
+    "panel_tables",
+    "plot_image",
+    "validate_capture",
+    "write_package",
+]
 
 
 def panel_tables(key, ctx):
@@ -197,7 +211,47 @@ def field_tables(z, folder, record):
     if "ssr" in record:
         trials = record["ssr"]["trials"]
         keys = ("factor", "status", "iterations", "residual", "movement", "rate_ratio")
+        extra = (
+            "reason",
+            "yield_error",
+            "acceleration",
+            "plastic_area",
+            "active_area",
+            "newton_attempts",
+            "newton_steps",
+            "extensions",
+        )
+        keys += tuple(k for k in extra if all(k in t for t in trials))
         csv_file(z, folder + "trials.csv", keys, ([t[k] for k in keys] for t in trials))
+        meshes = record["ssr"].get("mesh_history")
+        if meshes:
+            fields = (
+                "elements",
+                "lower",
+                "upper",
+                "factor",
+                "relative_change",
+                "stable",
+            )
+            csv_file(
+                z,
+                folder + "mesh_history.csv",
+                fields,
+                ([m[k] for k in fields] for m in meshes),
+            )
+        if any(t.get("reinforcement") for t in trials):
+            csv_file(
+                z,
+                folder + "reinforcement_trials.csv",
+                ("factor", "bar", "quantity", "index", "value"),
+                (
+                    [t["factor"], bar, k, i, x]
+                    for t in trials
+                    for bar, a in t.get("reinforcement", {}).items()
+                    for k, values in a.items()
+                    for i, x in enumerate(values)
+                ),
+            )
     else:
         csv_file(
             z,

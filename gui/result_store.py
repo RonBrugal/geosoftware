@@ -311,6 +311,10 @@ def report(entry):
             f"Mohr–Coulomb FEM · FS {fmt('factor')}   Equilibrium {fmt('lower')}   Flow {fmt('upper')}"
         )
         parts.extend(rec["warnings"])
+        for level in info.get("mesh_history", []):
+            fs = level["factor"]
+            value = "unresolved" if fs is None else f"{fs:.4f}"
+            parts.append(f"Mesh · {level['elements']} elements · FS {value}")
         parts.append(
             "Factor   State        Iter.   Residual   Peak u/H   Late rate ratio"
         )
@@ -318,6 +322,19 @@ def report(entry):
             parts.append(
                 f"{t['factor']:6.4f}   {t['status']:11}  {t['iterations']:4d}   {t['residual']:.3g}   {t['movement']:.3g}   {t['rate_ratio']:.3g}"
             )
+            if "reason" in t:
+                parts.append(
+                    f"  {t['reason']} · yield error {t['yield_error']:.2g} · plastic participation {t['plastic_area']:.2%} · {t['extensions']} extensions"
+                )
+                if "acceleration" in t:
+                    parts.append(
+                        f"  Change in normalized movement rate {t['acceleration']:.3g} per iteration · active participation {t['active_area']:.2%} · accepted Newton steps {t['newton_steps']}"
+                    )
+            for name, bar in t.get("reinforcement", {}).items():
+                slip = max(map(abs, bar.get("slip", [0])))
+                parts.append(
+                    f"  {name} · peak tension {max(bar['tension']):.4g} · peak slip {slip:.4g} ft"
+                )
     for key, label in (
         ("analysis", "Coupled stage fields"),
         ("hydraulic", "Flow sequence"),

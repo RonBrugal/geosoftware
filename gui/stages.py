@@ -372,6 +372,33 @@ def restraints(mesh, a):
 
 def solve_stage(s, old=None, only_flow=False, stations=(), check=None, *, safety=False):
     refinements = []
+    if safety and s["analysis"]["adapt"]:
+        from fem_reduction import mechanism_marks, mesh_record
+
+        history = []
+        for level in range(s["analysis"]["adapt"] + 1):
+            # Rebuild every trial from the preceding construction stage.
+            state, record = _solve(
+                s, old, only_flow, stations, check, refinements, True
+            )
+            mesh = state["mesh"]
+            cells = getattr(mesh, "parent", mesh.cells)
+            info = record["ssr"]
+            row = mesh_record(info, len(cells), history[-1] if history else None)
+            history.append(row)
+            if row["stable"] or level == s["analysis"]["adapt"]:
+                break
+            marked = mechanism_marks(cells, record["fields"]["mechanism"])
+            if not len(marked):
+                break
+            refinements.append(marked)
+        info["mesh_history"] = history
+        info["mesh_converged"] = history[-1]["stable"]
+        if not info["mesh_converged"]:
+            record["warnings"].append(
+                "Mesh convergence not established. Check the failure surface and refine further."
+            )
+        return state, record
     for step in range(s["analysis"]["adapt"]):
         # Elastic predictor avoids carrying plastic history from trial meshes.
         pilot = dict(s, analysis=dict(s["analysis"], plastic=False))
@@ -689,9 +716,9 @@ class _Mechanics:
             for m in members.values():
                 base += m["P"].T @ (m["K"] @ m["local"])
         if options["reinforcement"]:
-            if safety or mesh.radial or self.finite:
+            if mesh.radial or self.finite:
                 raise ValueError(
-                    "Axial reinforcement requires a small-strain plane-strain deformation run."
+                    "Axial reinforcement requires a small-strain plane-strain run."
                 )
             from fem_reinforcement import Reinforcement
 

@@ -7,84 +7,25 @@ from scipy.sparse.linalg import splu
 
 
 def search(body, stress, force, law, options, check=None):
-    """Redistribute stresses with the elastic stiffness held fixed (initial stress method).
+    """Redistribute with the elastic stiffness and a safeguarded tangent correction.
 
     The seed is equilibrated at the actual loads. Each trial starts at that
     same state. The return map uses the stress at the previous redistribution
     iteration. Failure requires continuing movement as well as imbalance.
     """
-    rows = body.free
-    K = body.stiffness(law.D) + body.members
-    solve = splu(K[rows][:, rows].tocsc()).solve
-    scale = max(
-        np.linalg.norm(force[rows]), np.linalg.norm(body.internal(stress)[rows]), 1.0
-    )
-    H = np.ptp(body.mesh.xy[:, 1])
-    log = []
-    limit = options["iterations"]
+    from fem_trial import TrialSolver
 
-    def trial(F):
-        current = law.reduced(F)
-        u = np.zeros_like(force)
-        sig = stress.copy()
-        de = np.zeros_like(stress)
-        plastic = np.zeros(len(sig))
-        rates = []
-        tail = np.zeros_like(u)
-        status = "uncertain"
-        for j in range(1, limit + 1):
-            if check and (j == 1 or j % 20 == 0):
-                check()
-            sig, _, lam = current.update(sig, de, tangent=False)
-            plastic += lam
-            r = (force - body.internal(sig) - body.members @ u)[rows]
-            res = np.linalg.norm(r) / scale
-            if not np.isfinite(res):
-                raise ArithmeticError("Non-finite reduction trial.")
-            if res <= 1e-4 or (
-                res <= 1e-3 and len(rates) > 10 and max(rates[-5:]) < 1e-6
-            ):
-                status = "equilibrium"
-                break
-            du = np.zeros_like(u)
-            du[rows] = solve(r)
-            u += du
-            de = np.einsum("eij,ej->ei", body.B, du[body.dofs])
-            rates.append(np.linalg.norm(du.reshape(-1, 2), axis=1).max() / H)
-            if j > limit * 3 // 4:
-                tail += du
-        width = max(2, limit // 8)
-        ratio = 0.0
-        if status != "equilibrium":
-            ratio = np.mean(rates[-width:]) / max(
-                np.mean(rates[-3 * width : -2 * width]), 1e-30
-            )
-            movement = np.linalg.norm(tail.reshape(-1, 2), axis=1).max() / H
-            if ratio >= 0.90 and movement > 1e-4 and np.any(plastic > 0):
-                status = "flow"
-        peak = np.linalg.norm(u.reshape(-1, 2), axis=1).max() / H
-        log.append(
-            {
-                "factor": F,
-                "status": status,
-                "iterations": j,
-                "residual": float(res),
-                "movement": float(peak),
-                "rate_ratio": float(ratio),
-            }
-        )
-        # Localize ongoing flow using the final quarter, excluding the elastic seed.
-        field = tail if status == "flow" else u
-        strain = np.einsum("eij,ej->ei", body.B, field[body.dofs])
-        shear = np.hypot(strain[:, 0] - strain[:, 1], strain[:, 3])
-        return status, shear, np.linalg.norm(field.reshape(-1, 2), axis=1) * 12
+    solver = TrialSolver(body, stress, force, law, options, check)
+    log = []
 
     lo = hi = None
     shear = movement = None
 
     def evaluate(f):
         nonlocal lo, hi, shear, movement
-        status, eps, u = trial(f)
+        info, eps, u = solver.run(f)
+        log.append(info)
+        status = info["status"]
         if status == "equilibrium" and (lo is None or f > lo):
             lo = f
         if status == "flow" and (hi is None or f < hi):
@@ -159,10 +100,14 @@ def triangular_search(
     phi_b=0.0,
     suction_cap=None,
     loads=(),
+    reinforcement=(),
     kh=0.0,
     kv=0.0,
     fixed=None,
     iterations=2000,
+    initial_iterations=None,
+    newton=True,
+    confirm_flow=False,
     tolerance=0.025,
     check=None,
     reduce_tension=True,
@@ -180,12 +125,15 @@ def triangular_search(
     total weight. Loads are (start, end, direction) as in SectionBoundary.
     Use water to apply both hydrostatic pressure and exterior ponding, or
     nodal_pressure for a signed T6 seepage field with separate exterior loads.
-    Only the latter enables cohesion from suction via phi_b and suction_cap.
+    Reinforcement uses embedded station coordinates with EA, capacity and
+    prestress per unit width. Supply bond_stiffness and bond_strength for slip.
+    Signed nodal pressure enables suction strength via phi_b and suction_cap.
     Optional power=(A,b) uses an unshifted power law at zero dilation.
     Rock uses (UCS,mi,GSI,disturbance). Elastic triangles retain their
     stiffness without returning to a yield surface. reduce_tension=False
     holds an MC cutoff fixed, still bounded by the current tensile apex.
     near_unity adds bracket probes immediately below and above 1.
+    confirm_flow=True defers flow decisions to the full iteration ceiling.
     Specify trial_factors for independent probes without a strength search.
     In this mode factor is always None. Inspect each trial verdict.
     Returns the equilibrium/flow evidence, including the elastic seed residual.
@@ -313,13 +261,28 @@ def triangular_search(
     force = force.ravel()
     if not np.linalg.norm(force[rows]):
         raise ValueError("No driving load on free degrees of freedom")
-    displacement = np.zeros_like(force)
-    K = body.stiffness(law.D)
-    displacement[rows] = splu(K[rows][:, rows].tocsc()).solve(force[rows])
-    de = np.einsum("eij,ej->ei", body.B, displacement[body.dofs])
-    seed = np.einsum("eij,ej->ei", law.D, de)
+    load = force
+    if reinforcement:
+        from fem_reinforcement import Reinforcement
+        from section_fem import SoilLaw
+
+        body.ties = Reinforcement(mesh, reinforcement, {})
+        body.ties.fraction = 1.0
+        body.law = SoilLaw(field(E), field(nu), zero, zero, False)
+        _, seed, *_ = body.increment(
+            np.zeros((len(zero), 4)), force, np.zeros(len(xy)), None
+        )
+        # The equilibrated seed contains the installed bar actions. Subsequent
+        # trials add only the *change* in tension at compatible displacements.
+        force = load - body.ties.evaluate(np.zeros_like(force), tangent=False)[0]
+    else:
+        displacement = np.zeros_like(force)
+        K = body.stiffness(law.D)
+        displacement[rows] = splu(K[rows][:, rows].tocsc()).solve(force[rows])
+        de = np.einsum("eij,ej->ei", body.B, displacement[body.dofs])
+        seed = np.einsum("eij,ej->ei", law.D, de)
     error = np.linalg.norm((body.internal(seed) - force)[rows]) / np.linalg.norm(
-        force[rows]
+        load[rows]
     )
     if not np.isfinite(error) or error > 1e-7:
         raise ArithmeticError("Elastic seed did not equilibrate")
@@ -330,6 +293,9 @@ def triangular_search(
         law,
         {
             "iterations": iterations,
+            "initial_iterations": initial_iterations,
+            "newton": newton,
+            "confirm_flow": confirm_flow,
             "tolerance": tolerance,
             "near_unity": near_unity,
             "trial_factors": trial_factors,
@@ -367,3 +333,101 @@ def unsaturated_strength(cohesion, pressure, phi_b, suction_cap=None):
             raise ValueError("Require nonnegative suction limit")
         suction = np.minimum(suction, cap)
     return c + suction * np.tan(np.radians(angle)), np.maximum(u, 0)
+
+
+def mesh_record(result, count, previous=None):
+    """Do successive resolved factors agree, with the same side of unity?"""
+    factor = result["factor"]
+    row = {k: result[k] for k in ("factor", "lower", "upper")}
+    row.update(elements=int(count), relative_change=None, stable=False)
+    if previous and previous["factor"] is not None and factor is not None:
+        row["relative_change"] = abs(factor / previous["factor"] - 1)
+        row["stable"] = row["relative_change"] <= 0.02 and (
+            row["upper"] < 1
+            and previous["upper"] < 1
+            or row["lower"] > 1
+            and previous["lower"] > 1
+        )
+    return row
+
+
+def mechanism_marks(cells, values, fraction=0.25):
+    """Select parent triangles carrying the largest mechanism shear.
+
+    Use the maximum integration-point shear per cell to retain narrow bands.
+    """
+    intensity = np.abs(np.asarray(values)).reshape(len(cells), -1).max(axis=1)
+    if intensity.max() <= 0:
+        return np.array([], int)
+    ids = np.argsort(-intensity, kind="stable")
+    return ids[
+        : min(max(1, int(np.ceil(fraction * len(cells)))), np.count_nonzero(intensity))
+    ]
+
+
+def adaptive_search(vertices, triangles, *, passes=2, rebuild=None, **options):
+    """Conforming, shear-guided T6 study. Refine each mesh from the unloaded state.
+
+    Provide rebuild(vertices, triangles, original_cell_ids) for custom nodal
+    pressures or restraints. It returns keyword overrides for triangular_search.
+    Original element fields are inherited by all children. Explicit factors
+    do not define a failure surface, so they cannot drive a mesh study.
+    """
+    from fem_mesh import split
+
+    v, t = np.asarray(vertices, float), np.asarray(triangles)
+    if (
+        not isinstance(passes, int)
+        or passes < 1
+        or options.get("trial_factors") is not None
+    ):
+        raise ValueError("Specify at least one pass and an independent strength search")
+    nodal = {key for key in ("fixed", "nodal_pressure") if options.get(key) is not None}
+    if nodal and rebuild is None:
+        raise ValueError("Supply a rebuild callback for mesh-dependent nodal data")
+    root = np.arange(len(t))
+    history = []
+    for level in range(passes + 1):
+        kw = options.copy()
+        for k in (
+            "gamma",
+            "E",
+            "nu",
+            "c",
+            "phi",
+            "tension",
+            "dilation",
+            "phi_b",
+            "suction_cap",
+            "elastic",
+        ):
+            if np.ndim(kw.get(k)):
+                kw[k] = np.broadcast_to(kw[k], (len(triangles),))[root]
+        for k in ("rock", "power"):
+            if options.get(k) is not None:
+                kw[k] = tuple(
+                    np.broadcast_to(x, (len(triangles),))[root] for x in options[k]
+                )
+        if rebuild:
+            change = rebuild(v, t, root)
+            if not nodal <= change.keys():
+                raise ValueError("Rebuild all nodal fields on every mesh")
+            kw.update(change)
+        result = triangular_search(v, t, **kw)
+        row = mesh_record(result, len(t), history[-1] if history else None)
+        history.append(row)
+        if level == passes or row["stable"]:
+            break
+        marks = mechanism_marks(t, result["shear"])
+        if not len(marks):
+            break
+        v, children, edges = split(v, t, marks)
+        root = np.repeat(root, 1 + (edges[:, 3:] >= 0).sum(axis=1))
+        t = children
+    return dict(
+        result,
+        mesh_history=history,
+        mesh_converged=history[-1]["stable"],
+        triangles=t,
+        vertices=v,
+    )

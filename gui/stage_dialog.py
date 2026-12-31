@@ -81,6 +81,7 @@ class Advanced(W.QDialog):
 
     def __init__(self, parent, a, first):
         super().__init__(parent)
+        a = cad.options() | a  # A stage may predate the optional confirmation controls.
         self.setWindowTitle("Finite element settings")
         self.resize(740, 620)
         outer = W.QVBoxLayout(self)
@@ -234,9 +235,21 @@ class Advanced(W.QDialog):
             "Run FEM strength reduction through the selected stage. The final stage uses an elastic predictor with frozen pressure. Select Hoek–Brown or Su for their own reduction. Other selections use Mohr–Coulomb. Unresolved limits give no safety factor. Inspect the shear mechanism and repeat with a finer mesh.",
         )
         add("tolerance", "Target bracket half-width", low=0.002, high=0.1, decimals=3)
-        add("iterations", "Iterations per trial", low=20, high=2000, decimals=0)
+        add("iterations", "Trial iteration ceiling", low=20, high=16000, decimals=0)
+        add(
+            "confirm_flow",
+            "Flow confirmation",
+            [("Adaptive", False), ("Use full iteration ceiling", True)],
+        )
+        from gui.stage_ties import TieEditor
+
+        self.ties = TieEditor(a.get("reinforcement", []))
+        tabs.setTabToolTip(
+            tabs.addTab(self.ties, "Reinforcement"),
+            "Embedded tension bars, prestress and bond slip",
+        )
         note = W.QLabel(
-            "Set dilation and tensile strength under Soils. Under Objects, set contact stiffness, friction, adhesion and anchor pullout capacity. Contact is available for deformation runs. Strength reduction supports bonded or disabled members."
+            "Set dilation and tensile strength under Soils. Under Objects, set contact stiffness, friction, adhesion and anchor pullout capacity. Contact is available for deformation runs. Strength reduction supports bonded frame members and embedded bars with optional slip."
         )
         note.setWordWrap(True)
         outer.addWidget(note)
@@ -246,8 +259,16 @@ class Advanced(W.QDialog):
             )
         )
 
+    def accept(self):
+        try:
+            self.ties.lines()
+        except ValueError as exc:
+            W.QMessageBox.warning(self, "Reinforcement", str(exc))
+            return
+        super().accept()
+
     def values(self):
-        return {
+        return {"reinforcement": self.ties.lines()} | {
             k: (w.currentData() if isinstance(w, W.QComboBox) else w.value())
             for k, w in self.controls.items()
         }
@@ -363,7 +384,9 @@ class StageDialog(W.QDialog):
             n,
         )
         self.compare.setMinimumHeight(108)
-        self.compare.setToolTip("Select a stage to inspect its saved results and available overlays.")
+        self.compare.setToolTip(
+            "Select a stage to inspect its saved results and available overlays."
+        )
         self.compare.currentCellChanged.connect(self.review)
         layout.addWidget(self.compare, 2)
         self.text = W.QPlainTextEdit()
@@ -371,7 +394,10 @@ class StageDialog(W.QDialog):
         self.text.setStyleSheet("font-family:monospace;font-size:12px;padding:6px")
         layout.addWidget(self.text, 2)
         self.field = W.QComboBox()
-        describe(self.field, "Choose the calculated field to display on the section for the selected stage.")
+        describe(
+            self.field,
+            "Choose the calculated field to display on the section for the selected stage.",
+        )
         self.field.setMinimumWidth(320)
         self.show_btn = button("View on model", self.view)
         self.show_btn.setObjectName("primary")
@@ -454,7 +480,9 @@ class StageDialog(W.QDialog):
         key = (
             "safety.mechanism"
             if safety
-            else "hydraulic.head" if only_flow else "analysis.settlement"
+            else "hydraulic.head"
+            if only_flow
+            else "analysis.settlement"
         )
         self.field.setCurrentIndex(self.field.findData(key))
 
@@ -484,7 +512,9 @@ class StageDialog(W.QDialog):
             values.append(
                 f"{fs:.3f}"
                 if fs is not None
-                else "Unresolved" if "safety" in entry else "—"
+                else "Unresolved"
+                if "safety" in entry
+                else "—"
             )
             name = self.ed.site["stages"][idx]["name"]
             for j, text in enumerate([f"{idx + 1:02d}   {name}", *values]):

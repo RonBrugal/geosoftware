@@ -28,7 +28,7 @@ from fem_reduction import triangular_search
 CASES = ("xslope_acads_simple", "vp018", "vp020", "vp044c", "vp044a")
 
 
-def section(file):
+def section(file, *, nail_slip=None):
     with ZipFile(file) as archive:
 
         def raw(suffix):
@@ -47,7 +47,8 @@ def section(file):
     kv, side, mode = workbook_controls(w)
     if (
         read_zones(w)
-        or m.get("elements_1d")
+        or (m.get("elements_1d") and nail_slip is None)
+        or m.get("elements_joint")
         or set(m["element_types"]) - {3, 6}
         or mode != "auto"
     ):
@@ -155,6 +156,42 @@ def section(file):
         loads=workbook_loads(w),
         reduce_tension=split_rock or file.stem == "rs2_65",
     )
+    if nail_slip is not None:
+        if file.stem != "vp060" or not nail_slip > 0:
+            raise ValueError("Expected VP60 and positive mobilization slip")
+        bars = []
+        for r in w["reinforce"].iter_rows(min_row=3, values_only=True):
+            if not isinstance(r[0], int) or r[2] is None:
+                continue
+            if tuple(r[6:9]) != ("Nail", "Axial", "Passive") or r[10] or not r[11]:
+                raise ValueError("Unexpected nail properties")
+            # Use the actual stations of the conforming axial elements.
+            segments = np.asarray(m["elements_1d"])[
+                np.asarray(m["element_materials_1d"]) == r[0]
+            ]
+            points = np.asarray(m["nodes"])[np.unique(segments[:, :3]), :2]
+            axis = np.subtract(r[4:6], r[2:4])
+            points = points[np.argsort(points @ axis)]
+            if not np.allclose(points[[0, -1]], [r[2:4], r[4:6]]):
+                raise ValueError("Incomplete nail endpoints")
+            spacing = r[16] or 1.0
+            strength = r[9] / spacing
+            bond = strength / r[11]
+            bars.append(
+                {
+                    "name": r[1],
+                    "points": points.tolist(),
+                    "EA": r[18] * r[19] / spacing,
+                    "capacity": strength,
+                    "prestress": 0.0,
+                    "bond_strength": bond,
+                    "free_development_start": True,
+                    "bond_stiffness": bond / nail_slip,
+                }
+            )
+        if len(bars) != 5:
+            raise ValueError("Expected five nails")
+        kw.update(reinforcement=bars, reduce_tension=True)
     return name, v, t, kw
 
 

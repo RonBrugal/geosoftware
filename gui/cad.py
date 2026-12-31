@@ -78,6 +78,7 @@ def options():
         "change_k": False,
         "tolerance": 0.025,
         "iterations": 800,
+        "confirm_flow": False,
     }
 
 
@@ -217,6 +218,7 @@ def validate_cad(s, number, at):
         or not 0 <= a["retries"] <= 5
         or type(a["adapt"]) is not int
         or not 0 <= a["adapt"] <= 2
+        or type(a["confirm_flow"]) is not bool
         or type(a["iterations"]) is not int
     ):
         raise ValueError("Invalid stage analysis options.")
@@ -265,13 +267,17 @@ def validate_cad(s, number, at):
     for bar in a["reinforcement"]:
         if (
             not isinstance(bar, dict)
-            or set(bar) != {"points", "EA", "capacity", "prestress", "name"}
+            or set(bar) - {"bond_stiffness", "bond_strength"}
+            != {"points", "EA", "capacity", "prestress", "name"}
             or not isinstance(bar["name"], str)
             or not bar["name"].strip()
             or bar["name"] in names
         ):
             raise ValueError("Define uniquely named reinforcement.")
         names.add(bar["name"])
+        if "bond_stiffness" in bar or "bond_strength" in bar:
+            for key in ("bond_stiffness", "bond_strength"):
+                number(bar.get(key), 1e-10, 1e15, key)
         number(bar["EA"], 1e-6, 1e13, "Reinforcement EA")
         number(bar["capacity"], 1e-6, 1e12, "Tensile capacity")
         number(bar["prestress"], 0, bar["capacity"], "Prestress")
@@ -292,7 +298,7 @@ def validate_cad(s, number, at):
             if prev is not None and (x - prev[0]) ** 2 + (y - prev[1]) ** 2 < 1e-12:
                 raise ValueError("Coincident reinforcement points.")
             prev = point
-    number(a["iterations"], 20, 2000, "SSR iterations")
+    number(a["iterations"], 20, 16000, "SSR iterations")
     number(a["tolerance"], 0.002, 0.1, "Factor tolerance")
     number(a["k0"], 0, 5, "K₀")
     number(a["ramp"], 0, 1, "Ramp fraction")

@@ -119,6 +119,24 @@ def strength_reduction(body, state, fields, reduction_law, options, check, warni
         and ssr["lower"] <= 1 <= ssr["upper"]
     ):
         warnings.insert(0, "The strength bracket includes unity. Refine the analysis.")
+    if any(t["status"] == "uncertain" for t in ssr["trials"]):
+        warnings.append(
+            "Some trials remain inconclusive. Review movement and repeat at a higher iteration ceiling."
+        )
+    if not options.get("confirm_flow") and any(
+        t["status"] == "flow" and t["iterations"] < options["iterations"]
+        for t in ssr["trials"]
+    ):
+        warnings.append(
+            "Flow was detected early. Confirm to the full iteration ceiling for slow mechanisms."
+        )
+    if any(
+        t["status"] == "flow" and t["factor"] == ssr["upper"] and t["movement"] <= 0.01
+        for t in ssr["trials"]
+    ):
+        warnings.append(
+            "Movement at the upper limit is at most 1% of the model height. Slow redistribution can mimic failure. Check the mechanism and repeat with a higher ceiling."
+        )
     if ssr["factor"] is None:
         warnings.append(
             "Strength reduction unresolved. Inspect trial evidence and refine mesh or increase iterations."

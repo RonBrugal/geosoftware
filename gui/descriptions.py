@@ -315,7 +315,7 @@ STAGE = {
     "weight": "Include gravitational body forces from soil weight.",
     "ramp": "Fraction of the stage over which new loads increase to full magnitude.",
     "order": "Select the number of nodes per triangle used to interpolate displacement.",
-    "adapt": "Number of local mesh refinements after the initial solution.",
+    "adapt": "Maximum local refinements. Strength reduction follows concentrated shear and compares successive factors and their position relative to one.",
     "retries": "Maximum times to halve a static calculation step when it fails to converge.",
     "base": "Specify which displacement components are fixed along the bottom edge.",
     "left": "Specify which displacement components are fixed along the left edge.",
@@ -339,6 +339,7 @@ STAGE = {
     "beta_stiff": "Stiffness-proportional damping coefficient, strongest at high frequencies.",
     "viscous": "Choose boundaries that absorb outgoing waves or supply free-field motion.",
     "tolerance": "Stop refining the strength reduction factor when the bracket is this narrow on either side.",
+    "confirm_flow": "When confirming flow, continue each moving trial to the iteration ceiling. Slow redistribution can otherwise resemble failure. Equilibrium still stops the trial.",
     "iterations": "Maximum equilibrium iterations allowed for each trial strength reduction factor."
 }
 

@@ -1,0 +1,85 @@
+source,case,metric,unit,reference,geo,difference_pct,within_5,note,evidence
+RS2,RS2 14 analytical n=50 sign=1,mean top pressure head,m,-0.8414349212595708,-0.8414378412164112,-0.0003470211143672717,True,,flow.csv
+RS2,RS2 14 analytical n=50 sign=1,max abs profile error,m,0.0,2.9785907565971215e-06,,,,flow.csv
+RS2,RS2 14 analytical n=200 sign=1,mean top pressure head,m,-0.8414349212595708,-0.841435092980702,-2.0408129834510166e-05,True,,flow.csv
+RS2,RS2 14 analytical n=200 sign=1,max abs profile error,m,0.0,2.228830932038406e-07,,,,flow.csv
+RS2,RS2 14 analytical n=50 sign=-1,mean top pressure head,m,-1.1885346374836052,-1.1885296854261642,0.00041665234523442514,True,,flow.csv
+RS2,RS2 14 analytical n=50 sign=-1,max abs profile error,m,0.0,5.09421695538137e-06,,,,flow.csv
+RS2,RS2 14 analytical n=200 sign=-1,mean top pressure head,m,-1.1885346374836052,-1.1885343497302352,2.4210768533425034e-05,True,,flow.csv
+RS2,RS2 14 analytical n=200 sign=-1,max abs profile error,m,0.0,4.1267688977164596e-07,,,,flow.csv
+RS2,RS2 10 n=20 pool=2,inflow,m2/s,6.0659e-05,6.07403521969242e-05,0.13411397636656364,True,,flow.csv
+RS2,RS2 10 n=20 pool=2,outcrop elevation,m,5.0,4.5,-10.0,False,,flow.csv
+RS2,RS2 10 n=20 pool=4,inflow,m2/s,,5.3113281944931775e-05,,,,flow.csv
+RS2,RS2 10 n=20 pool=4,outcrop elevation,m,,5.5,,,,flow.csv
+RS2,RS2 10 n=20 pool=6,inflow,m2/s,,4.034392192761124e-05,,,,flow.csv
+RS2,RS2 10 n=20 pool=6,outcrop elevation,m,,6.5,,,,flow.csv
+RS2,RS2 10 n=20 pool=8,inflow,m2/s,,2.2378431512700092e-05,,,,flow.csv
+RS2,RS2 10 n=20 pool=8,outcrop elevation,m,,8.0,,,,flow.csv
+RS2,RS2 10 n=40 pool=2,inflow,m2/s,6.0659e-05,6.071891294353622e-05,0.09877008116886099,True,,flow.csv
+RS2,RS2 10 n=40 pool=2,outcrop elevation,m,5.0,4.75,-5.0,True,,flow.csv
+RS2,RS2 10 n=40 pool=4,inflow,m2/s,,5.3095891998891084e-05,,,,flow.csv
+RS2,RS2 10 n=40 pool=4,outcrop elevation,m,,5.25,,,,flow.csv
+RS2,RS2 10 n=40 pool=6,inflow,m2/s,,4.0307940984696974e-05,,,,flow.csv
+RS2,RS2 10 n=40 pool=6,outcrop elevation,m,,6.5,,,,flow.csv
+RS2,RS2 10 n=40 pool=8,inflow,m2/s,,2.2325962199762386e-05,,,,flow.csv
+RS2,RS2 10 n=40 pool=8,outcrop elevation,m,,8.0,,,,flow.csv
+RS2,RS2 10 n=80 pool=2,inflow,m2/s,6.0659e-05,6.070729268828018e-05,0.07961339336319084,True,,flow.csv
+RS2,RS2 10 n=80 pool=2,outcrop elevation,m,5.0,4.875,-2.5,True,,flow.csv
+RS2,RS2 10 n=80 pool=4,inflow,m2/s,,5.30919602098292e-05,,,,flow.csv
+RS2,RS2 10 n=80 pool=4,outcrop elevation,m,,5.375,,,,flow.csv
+RS2,RS2 10 n=80 pool=6,inflow,m2/s,,4.0297432789892734e-05,,,,flow.csv
+RS2,RS2 10 n=80 pool=6,outcrop elevation,m,,6.5,,,,flow.csv
+RS2,RS2 10 n=80 pool=8,inflow,m2/s,,2.2299940442916234e-05,,,,flow.csv
+RS2,RS2 10 n=80 pool=8,outcrop elevation,m,,8.0,,,,flow.csv
+RS2,RS2 9 triangles=3112,flow,m2/min,0.001378,0.0013952477189662605,1.2516486913106246,True,,flow.csv
+RS2,RS2 9 triangles=12448,flow,m2/min,0.001378,0.0013915770478714672,0.9852719790614707,True,,flow.csv
+RS2,alternate RS2 9 triangles=12448,flow,m2/min,0.001378,0.0014170264031616202,2.832104728709734,True,,flow.csv
+RS2,RS2 9b dz=2.5,flow as printed,m2/min,4.23e-06,0.00026223927079215844,6099.509947805164,False,Disputed time basis. Retain printed reference.,core.csv
+RS2,RS2 9b dz=1.25,flow as printed,m2/min,4.23e-06,0.0002585777870332688,6012.950048067821,False,Disputed time basis. Retain printed reference.,core.csv
+RS2,RS2 9b dz=0.625,flow as printed,m2/min,4.23e-06,0.0002566523414780001,5967.431240614659,False,Disputed time basis. Retain printed reference.,core.csv
+PLAXIS,default day 4.0 x=52,pool,m,18.0,18.0,0.0,True,Default parameters,calibration.csv
+PLAXIS,default day 4.0 x=62,train,m,18.2,17.536921661217626,-3.643287575727326,True,Default parameters,calibration.csv
+PLAXIS,default day 4.0 x=72,train,m,17.2,16.632298363372414,-3.3005909106254987,True,Default parameters,calibration.csv
+PLAXIS,default day 4.0 x=77,train,m,16.6,15.970949614458487,-3.7894601538645456,True,Default parameters,calibration.csv
+PLAXIS,default day 4.0 x=87,train,m,14.7,14.288407083688222,-2.7999518116447435,True,Default parameters,calibration.csv
+PLAXIS,default day 4.0 x=97,train,m,12.4,12.051192972096876,-2.812959902444549,True,Default parameters,calibration.csv
+PLAXIS,default day 4.0 x=107,train,m,9.0,9.04057387143653,0.4508207937392249,True,Default parameters,calibration.csv
+PLAXIS,default day 12.0 x=47,test,m,12.7,11.931734988130174,-6.049330802124611,False,Default parameters,calibration.csv
+PLAXIS,default day 12.0 x=52,test,m,13.0,12.155053510430752,-6.499588381301904,False,Default parameters,calibration.csv
+PLAXIS,default day 12.0 x=62,test,m,13.1,12.268894991510125,-6.34431304190744,False,Default parameters,calibration.csv
+PLAXIS,default day 12.0 x=72,test,m,12.8,11.968830176091137,-6.493514249287999,False,Default parameters,calibration.csv
+PLAXIS,default day 12.0 x=77,test,m,12.6,11.667786519356094,-7.398519687650047,False,Default parameters,calibration.csv
+PLAXIS,default day 12.0 x=87,test,m,11.6,10.744583949408714,-7.374276298200741,False,Default parameters,calibration.csv
+PLAXIS,default day 12.0 x=97,test,m,10.0,9.354499011475953,-6.455009885240469,False,Default parameters,calibration.csv
+PLAXIS,default day 12.0 x=107,test,m,7.8,7.3553054449598205,-5.7012122441048625,False,Default parameters,calibration.csv
+PLAXIS,default day 18.0 x=47,test,m,10.2,9.438992668869684,-7.460856187552112,False,Default parameters,calibration.csv
+PLAXIS,default day 18.0 x=52,test,m,10.6,9.694439782569125,-8.543020919159193,False,Default parameters,calibration.csv
+PLAXIS,default day 18.0 x=62,test,m,10.8,9.920943587724484,-8.139411224773307,False,Default parameters,calibration.csv
+PLAXIS,default day 18.0 x=72,test,m,10.8,9.798663364772711,-9.271635511363792,False,Default parameters,calibration.csv
+PLAXIS,default day 18.0 x=77,test,m,10.5,9.605539455740383,-8.518671850091593,False,Default parameters,calibration.csv
+PLAXIS,default day 18.0 x=87,test,m,9.8,8.945575627399828,-8.718616046940538,False,Default parameters,calibration.csv
+PLAXIS,default day 18.0 x=97,test,m,8.6,7.896062843179858,-8.185315776978392,False,Default parameters,calibration.csv
+PLAXIS,default day 18.0 x=107,test,m,6.8,6.354297775961431,-6.554444471155425,False,Default parameters,calibration.csv
+PLAXIS,fit day 4.0 x=52,pool,m,18.0,18.0,0.0,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 4.0 x=62,train,m,18.2,18.02170551335578,-0.9796400365066996,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 4.0 x=72,train,m,17.2,17.210448040532025,0.060744421697825415,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 4.0 x=77,train,m,16.6,16.542135979149226,-0.3485784388600945,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 4.0 x=87,train,m,14.7,14.796029564518962,0.6532623436664138,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 4.0 x=97,train,m,12.4,12.447662348591296,0.3843737789620585,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 4.0 x=107,train,m,9.0,9.210653120180245,2.340590224224945,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 12.0 x=47,test,m,12.7,12.798422144271147,0.7749775139460414,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 12.0 x=52,test,m,13.0,13.141222529121235,1.0863271470864215,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 12.0 x=62,test,m,13.1,13.362812019496351,2.006198622109553,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 12.0 x=72,test,m,12.8,13.131856797400602,2.5926312296921936,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 12.0 x=77,test,m,12.6,12.810024758701106,1.6668631642944933,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 12.0 x=87,test,m,11.6,11.816438531308021,1.8658494078277734,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 12.0 x=97,test,m,10.0,10.276228307279377,2.7622830727937675,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 12.0 x=107,test,m,7.8,7.998064736420768,2.5392914925739536,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 18.0 x=47,test,m,10.2,10.683420995937086,4.739421528794964,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 18.0 x=52,test,m,10.6,10.984497321407863,3.627333220828901,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 18.0 x=62,test,m,10.8,11.299735441467725,4.627180013590037,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 18.0 x=72,test,m,10.8,11.180533012903735,3.523453823182729,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 18.0 x=77,test,m,10.5,10.940601386146357,4.196203677584349,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 18.0 x=87,test,m,9.8,10.202790176201477,4.110103838790572,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 18.0 x=97,test,m,8.6,8.975044338676472,4.360980682284565,True,Fitted to day 4,calibration.csv
+PLAXIS,fit day 18.0 x=107,test,m,6.8,7.1419662579344685,5.028915557859834,False,Fitted to day 4,calibration.csv

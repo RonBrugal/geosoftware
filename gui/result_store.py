@@ -220,6 +220,10 @@ def validate_archive(d):
                     raise ValueError("Misplaced SSR results.")
                 validate_record(entry[key])
         for key, panel in entry["panels"].items():
+            if "review" in panel:
+                from gui.report_data import validate_capture
+
+                validate_capture(panel["review"])
             data = panel["overlay"]
             if (
                 not key.endswith("Panel")

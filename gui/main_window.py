@@ -9,13 +9,13 @@ from gui.panels.consolidation_panel import ConsolidationPanel
 from gui.panels.footing_settlement_panel import FootingSettlementPanel
 from gui.panels.lateral_panel import LateralPanel
 from gui.panels.lateral_pile_panel import LateralPilePanel
+from gui.panels.lem3d_panel import LEM3DPanel
 from gui.panels.liquefaction_panel import LiquefactionPanel
 from gui.panels.logspiral_panel import LogSpiralPanel
 from gui.panels.pile_capacity_panel import PileCapacityPanel
 from gui.panels.settlement_panel import SettlementPanel
 from gui.panels.slope_panel import SlopePanel
 from gui.panels.solid_panel import SolidPanel
-from gui.panels.lem3d_panel import LEM3DPanel
 from gui.panels.spt_panel import SPTPanel
 from gui.panels.tieback_panel import TiebackPanel
 from gui.panels.wall_panel import WallPanel
@@ -63,6 +63,7 @@ class MainWindow(Workspace, QtWidgets.QMainWindow):
 
         self.setStyleSheet(STYLE)
         self.path = None
+        self.report_details = {}
         self.loading = True
         self.dirty = False
         self.revision = 0
@@ -159,6 +160,7 @@ class MainWindow(Workspace, QtWidgets.QMainWindow):
         self.loading = False
         self.update_title()
         for seq, fn in [
+            ("Ctrl+P", self.open_report),
             ("Ctrl+S", self.save),
             ("Ctrl+Shift+S", self.save_as),
             ("Ctrl+O", self.open),
@@ -288,7 +290,10 @@ class MainWindow(Workspace, QtWidgets.QMainWindow):
         if data:
             self.editor.add_result(key, p.title, data, p in self.overrides)
             entry = self.editor.archive[cad.stage_index(self.editor.site)]
+            from gui.report_data import capture
+
             entry["panels"][key] = {
+                "review": capture(p, ctx, self.info.text()),
                 "title": p.title,
                 "overlay": data,
                 "text": p.results.toPlainText(),
@@ -436,13 +441,34 @@ class MainWindow(Workspace, QtWidgets.QMainWindow):
         self.overrides.add(p)
         self.show_note(p)
 
+    def project_snapshot(self):
+        data = snapshot(self.editor.site, self.spt, self.editor.archive)
+        if self.report_details:
+            data["report"] = self.report_details.copy()
+        return data
+
+    def open_report(self):
+        from gui.report_dialog import ReportDialog
+
+        if self.focusWidget():
+            self.focusWidget().clearFocus()
+        dialog = ReportDialog(self.project_snapshot(), self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def set_report_details(self, details):
+        if details != self.report_details:
+            self.report_details = details.copy()
+            self.dirty = True
+            self.update_title()
+
     def save_to(self, path):
         # A save shortcut can leave a table cell or spinbox in edit mode.
         focused = self.focusWidget()
         if focused:
             focused.clearFocus()
         self.rename()
-        write_project(path, snapshot(self.editor.site, self.spt, self.editor.archive))
+        write_project(path, self.project_snapshot())
         self.path = Path(path)
         self.dirty = False
         self.update_title()
@@ -516,6 +542,7 @@ class MainWindow(Workspace, QtWidgets.QMainWindow):
         self.notes.clear()
         self.overrides.clear()
         self.section_view()
+        self.report_details = d.get("report", {}).copy()
         self.editor.reset(deepcopy(d["site"]))
         self.create_panels()
         self.spt.on_profiles_changed = self.profiles_changed

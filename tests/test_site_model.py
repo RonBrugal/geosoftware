@@ -450,6 +450,12 @@ def test_one_workspace_roundtrip(window, app, tmp_path, monkeypatch):
     path = tmp_path / "shared.geo.json"
     w.save_to(path)
     w.replace(read_project(path), path)
+    panels = ed.archive[0]["panels"]
+    for key, table in (("SolidPanel", "tetrahedra"), ("LEM3DPanel", "columns"), ("SlopePanel", "slices")):
+        review = panels[key]["review"]
+        assert review["settings"] and review["tables"][table][1]
+        if key != "SlopePanel":
+            assert review["plot"]
     for mode in ("3D", "LEM3", "LEM", "2D"):
         w.modes[mode].click()
         assert {"SlopePanel", "SolidPanel", "LEM3DPanel", "analysis.settlement"} <= ed.overlays.keys()

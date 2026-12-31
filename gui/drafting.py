@@ -144,6 +144,9 @@ class Drafting:
         self.results.setToolTip("Calculate a stage or run a check to add an overlay.")
 
     def drop_result(self, key):
+        # Remove superseded panel records from the project and print archive too.
+        if self.archive and self.archive[cad.stage_index(self.site)]["panels"].pop(key, None):
+            self.results_changed.emit()
         i = self.results.findData(key)
         if i > 0:
             del self.overlays[key]

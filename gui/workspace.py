@@ -126,6 +126,11 @@ class Workspace:
         self.results_btn.setMenu(self.result_menu)
         self.result_menu.aboutToShow.connect(self.result_actions)
         layout.addWidget(self.results_btn)
+        self.report_btn = button(
+            "Report…", self.open_report,
+            "Preview, print or export a calculation review for this project (Ctrl+P).",
+        )
+        layout.addWidget(self.report_btn)
         self.solve_btn = button(
             "Calculate",
             self.calculate,

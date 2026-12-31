@@ -30,6 +30,19 @@ In **LEM 3D**, choose **Analysis** for static, rapid drawdown, transient flow or
 
 **Results** and **Overlay** access the shared results for this stage. Saved projects keep section overlays and report text. Recalculate to regenerate interactive 3D plots. Supplementary methods under **Checks** use the selected site's data and their own calculation methods. For settlement and pile checks use a FEM mode. Earth retention checks are available in both analysis families. After switching stages, review local edits before applying updated site inputs.
 
+## Print a calculation review
+
+Choose **Report…** on the shared toolbar or press **Ctrl+P** (**Command+P** on macOS). This opens a project-wide print preview from any analysis mode. It keeps the active stage and model view unchanged.
+
+1. Calculate the stages and checks you want to review. The report uses stored results. Opening the report does not start a solver. Stages without results appear as **Model only**. Manual or unlinked calculations are outside the model archive.
+2. Use **Contents** to choose stages and sections. The default includes the cover, results index, section drawings, material and SPT inputs, active objects, loads, boundary conditions, stage options, stored solver output, warnings and selected plots. Turn on extended material parameters, every stored 2D map or individual 2D slice forces for a longer appendix.
+3. Enter project number, client, location, author, reviewer, revision and design assumptions in **Project details**. Choose **Keep project details** or complete an export or print. Save the site project to retain the entries on disk. The reviewer field is informational and does not certify approval.
+4. Pick US Letter or A4 and inspect the preview. Use the page selector to jump to a result. **Save PDF…** exports the preview. **Print…** opens the system print dialog with page range selection.
+
+**Save package…** writes a ZIP. It includes the PDF, an index, and the complete **Model.geo.json** snapshot, including all stages, samples and saved results. Unchecking a stage or section only filters the printed pages and stage selection controls the exported stage folders. Review the entire project for sensitive data before sharing the ZIP. Share only the PDF when you want to limit the included data.
+
+The selected stage folders include available nodal and element fields, histories, member actions, reduction trials and panel output. New linked runs can also record the plotted figure, inputs, 2D slip slices, 3D slip geometry or 3D solid displacements and connectivity. Open **Model.geo.json** to inspect the model. Captured panel inputs document the run and do not repopulate temporary editors. Earlier project files can lack that evidence. Recalculate those panels to include it. The archive retains the latest linked result per calculation and stage. Save a separate package for each alternative before changing its inputs.
+
 ## Analyze construction stages
 See [the engine comparison](ENGINE_COMPARISON.md) for supported formulations and benchmark differences.
 

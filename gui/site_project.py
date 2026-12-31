@@ -37,6 +37,10 @@ def read_project(path):
         d = json.loads(Path(path).read_text(encoding="utf-8"))
         if d["version"] not in (1, 2, 3) or d["units"] != "ft-pcf-psf":
             raise ValueError("Unsupported project version or units.")
+        if "report" in d:
+            from gui.report_data import check_identity
+
+            check_identity(d["report"])
         s = d["site"]
         if d["version"] == 1:
             if cad.defaults().keys() & s.keys():

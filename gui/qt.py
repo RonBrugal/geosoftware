@@ -9,8 +9,8 @@ All GUI modules import Qt names from HERE, never from PyQt6 directly. To switch
 bindings later (e.g. to LGPL PySide6 once wheels exist), change only this file:
 re-export QtCore/QtGui/QtWidgets from PySide6 and alias `Signal = QtCore.Signal`.
 """
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtPrintSupport, QtWidgets
 from PyQt6.QtCore import Qt
 from PyQt6.QtCore import pyqtSignal as Signal
 
-__all__ = ["QtCore", "QtGui", "QtWidgets", "Qt", "Signal"]
+__all__ = ["Qt", "QtCore", "QtGui", "QtPrintSupport", "QtWidgets", "Signal"]

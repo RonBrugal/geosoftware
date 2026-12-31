@@ -33,6 +33,8 @@ def slope_overlay(s, critical):
 
 
 def overlay(s, key, ctx):
+    if key == "LEM3DPanel":
+        return ctx["overlay"]
     if key == "SolidPanel":
         x,y,z = ctx["mesh"].xyz[ctx["peak"]]
         return {

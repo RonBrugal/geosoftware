@@ -12,7 +12,7 @@ from fem3d_limit import localized_reduction
 from fem3d_slope import stratigraphy
 
 
-def horizons(i, reverse=False, section=False, *, tight=False):
+def horizon_inputs(i):
     width = DATA[i][1]
     if i == 7:
         # Fig 7.2 on a 3200px page. Origin of plotted section is 600 ft west of X=0.
@@ -128,6 +128,11 @@ def horizons(i, reverse=False, section=False, *, tight=False):
         )
         head = x * 0
         divisions = [3]
+    return width, x, h, head, divisions
+
+
+def horizons(i, reverse=False, section=False, *, tight=False):
+    width, x, h, head, divisions = horizon_inputs(i)
     span = width * (0.10 if section else {7: 0.8, 26: 1.0, 30: 1.0}[i])
     ys = span * np.array(
         [0, 1] if section else ([0, 0.33, 0.67, 1] if i == 30 else [0, 0.5, 1])

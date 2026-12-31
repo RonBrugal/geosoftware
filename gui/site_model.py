@@ -636,6 +636,11 @@ def selected_site(s):
 def analysis_inputs(s, key):
     """Return form fields, structured data and the extent of the transfer."""
     validate(s)
+    if key == "LEM3DPanel":
+        from gui.panels.lem3d_panel import inputs
+
+        fields, note = inputs(s)
+        return fields, deepcopy(s), note
     if key == "SolidPanel":
         from gui.panels.solid_panel import inputs
 

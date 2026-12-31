@@ -338,7 +338,7 @@ def test_all_calculators_run_from_same_saved_site(sampled_window, tmp_path, app)
         assert p.canvas.figure.axes
         assert type(p).__name__ in w.editor.overlays, text
         assert w.view_button.isVisible()
-    assert len(set(names)) == 13 and "SolidPanel" in names
+    assert len(set(names)) == 14 and {"SolidPanel", "LEM3DPanel"} <= set(names)
     assert w.editor.site == before
 
 
@@ -436,7 +436,7 @@ def test_one_workspace_roundtrip(window, app, tmp_path, monkeypatch):
     w.solve_btn.click()
     assert ed.results.currentData() == "analysis.settlement"
     assert canvas.preview_mesh is None
-    for key, result in [("3D", "SolidPanel"), ("LEM", "SlopePanel")]:
+    for key, result in [("3D", "SolidPanel"), ("LEM3", "LEM3DPanel"), ("LEM", "SlopePanel")]:
         w.modes[key].click()
         app.processEvents()
         assert w.stack.currentWidget().run_btn.isEnabled()
@@ -450,9 +450,9 @@ def test_one_workspace_roundtrip(window, app, tmp_path, monkeypatch):
     path = tmp_path / "shared.geo.json"
     w.save_to(path)
     w.replace(read_project(path), path)
-    for mode in ("3D", "LEM", "2D"):
+    for mode in ("3D", "LEM3", "LEM", "2D"):
         w.modes[mode].click()
-        assert {"SlopePanel", "SolidPanel", "analysis.settlement"} <= ed.overlays.keys()
+        assert {"SlopePanel", "SolidPanel", "LEM3DPanel", "analysis.settlement"} <= ed.overlays.keys()
     assert ed.results.currentData() == "analysis.settlement"
     w.mesh_btn.click()
     ed.edit_layer("name", "Edited fill")
@@ -478,3 +478,20 @@ def test_contextual_checks_and_stage_switch(window, app):
     assert ed.viewport.currentWidget() is ed.canvas
     assert w.stack.currentWidget().site["ground"] == ed.site["ground"]
     assert w.mode == "3D"
+
+
+def test_lem3d_support_rows_use_site_limits(app):
+    from gui.panels.lem3d_panel import LEM3DPanel, supports
+
+    site = initial_site()
+    site["enabled"].update(pile=True, anchor=True, wall=True)
+    site["anchor"]["pullout"] = 12500
+    site["pile"]["moment_limit"] = 30000
+    panel = LEM3DPanel()
+    v = panel.form.values()
+    rows = supports(site, v)
+    assert max(rows.tensile) == 12500
+    assert max(rows.moment) == 30000
+    assert sum(rows.tensile > 0) == int(v["span3"] / site["anchor"]["spacing"])
+    assert sum(rows.moment > 0) == int(v["span3"] / site["pile"]["spacing"])
+    panel.close()

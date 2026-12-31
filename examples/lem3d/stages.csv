@@ -1,0 +1,37 @@
+analysis,day,upstream_level_m,method,Slide3_FS,geo_fs,difference_pct,RS3_SRF_context_only
+Static empty,0,0,Bishop,0.537,0.668737,24.532,
+Static empty,0,0,Janbu,0.527,0.601261,14.091,
+Static empty,0,0,Spencer,0.608,0.683919,12.487,
+Static empty,0,0,GLE,0.559,0.662461,18.508,
+B-bar,0,0,Bishop,0.526,0.684161,30.069,
+B-bar,0,0,Janbu,0.51,0.597711,17.198,
+B-bar,0,0,Spencer,0.606,0.680186,12.242,
+B-bar,0,0,GLE,0.565,0.658801,16.602,
+DWW,0,0,Bishop,0.526,0.641378,21.935,
+DWW,0,0,Janbu,0.51,0.593293,16.332,
+DWW,0,0,Spencer,0.606,0.64779,6.896,
+DWW,0,0,GLE,0.565,0.641404,13.523,
+Richards,1,34,Bishop,,1.056511,,0.92
+Richards,1,34,Janbu,,1.0163,,0.92
+Richards,1,34,Spencer,,1.166347,,0.92
+Richards,1,34,GLE,,1.151062,,0.92
+Richards,2,17,Bishop,,0.684082,,
+Richards,2,17,Janbu,,0.610227,,
+Richards,2,17,Spencer,,0.675542,,
+Richards,2,17,GLE,,0.662158,,
+Richards,3,0,Bishop,,0.744626,,1.1
+Richards,3,0,Janbu,,0.671847,,1.1
+Richards,3,0,Spencer,,0.75459,,1.1
+Richards,3,0,GLE,,0.730767,,1.1
+Richards,5,0,Bishop,,0.784667,,
+Richards,5,0,Janbu,,0.708198,,
+Richards,5,0,Spencer,,0.795228,,
+Richards,5,0,GLE,,0.770157,,
+Richards,10,0,Bishop,,0.844643,,
+Richards,10,0,Janbu,,0.737804,,
+Richards,10,0,Spencer,,0.827748,,
+Richards,10,0,GLE,,0.801741,,
+Richards,20,0,Bishop,,0.88236,,1.23
+Richards,20,0,Janbu,,0.769508,,1.23
+Richards,20,0,Spencer,,0.862906,,1.23
+Richards,20,0,GLE,,0.835837,,1.23

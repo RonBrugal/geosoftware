@@ -1,6 +1,6 @@
 # geo freeware site model
 
-For a finite-width analysis of the selected section, see [3D FEM and its verification cases](FEM3D.md).
+For finite-width analysis, see [3D FEM](FEM3D.md) and [3D limit equilibrium](LEM3D.md).
 
 Run the following commands in the repository root with your Python environment active.
 
@@ -15,7 +15,7 @@ Use **New** for a flat template with one soil, one empty boring and no enabled s
 
 The terminal menu is available with `python main.py --cli`. The desktop also runs with `python -m gui.app`.
 
-## One model, three analysis modes
+## One model, four analysis modes
 
 **Model** returns to the editable section. The toolbar changes methods without copying the project. The active stage, soils, water, loads, objects and undo history stay in place. Check which objects the selected method actually uses.
 
@@ -23,7 +23,10 @@ The terminal menu is available with `python main.py --cli`. The desktop also run
 |---|---|---|
 | FEM 2D | Use **Phases** to set the mesh and stage options. **Mesh** shows the initial triangles. | Choose deformation and flow, groundwater flow or strength reduction. **Calculate** runs through the active stage. Inspect field values with the cursor. |
 | FEM 3D | **Solid inputs** sets the transverse extent, patch and solver. **Mesh** previews the active section swept along Y. | **Calculate** solves a single stage. Rotate the plot and use **Section** for the peak marker. The sweep has one pressure patch and excludes embedded structures and prior stage history. |
-| LEM · Slope | **Slip search** opens the method, slice count and search parameters. | **Calculate** searches for the critical surface. Review the factor of safety and warnings in **Report**. Drawn piles and walls do not automatically reinforce the slip surface. |
+| LEM 2D | **Slip search** opens the method, slice count and search parameters. | **Calculate** searches for the critical surface. Review the factor of safety and warnings in **Report**. Drawn piles and walls do not automatically reinforce the slip surface. |
+| LEM 3D | **Column search** sets width, trial surfaces, discretization, seismic forces and method. | **Calculate** shows a 3D slip surface colored by depth. Use **View on model** to see its largest sampled section. Review the [limitations and verification results](LEM3D.md) before interpreting FS. |
+
+In **LEM 3D**, choose **Analysis** for static, rapid drawdown, transient flow or probability studies. **Slip surface** includes noncircular refinement and weak-layer tracking. **Strength** selects Mohr–Coulomb, Hoek–Brown or bedding for the selected band. **Member resistance** is opt-in. Check the capacities, water inputs and column resolution before interpreting the result.
 
 **Results** and **Overlay** access the shared results for this stage. Saved projects keep section overlays and report text. Recalculate to regenerate interactive 3D plots. Supplementary methods under **Checks** use the selected site's data and their own calculation methods. For settlement and pile checks use a FEM mode. Earth retention checks are available in both analysis families. After switching stages, review local edits before applying updated site inputs.
 
@@ -36,7 +39,7 @@ Each row under **FEM 2D → Phases** includes **FEM…** for initial stresses, e
 
 ## Try the original CAD example
 
-Open `examples/sites/North-terrace.geo.json`. It contains fictitious data in US units. Start in **03 Foundation loading**, select **LEM · Slope**, press **Calculate**, review the warnings and select **View on model**. Click the orange lens for its vertices. Under **Objects**, select **Pile 2** and check the analysis target before running **FEM 2D → Checks → Piles → Lateral Pile (p-y)**. Save any plot you want to keep before changing stages.
+Open `examples/sites/North-terrace.geo.json`. It contains fictitious data in US units. Start in **03 Foundation loading**, select **LEM 2D**, press **Calculate**, review the warnings and select **View on model**. Click the orange lens for its vertices. Under **Objects**, select **Pile 2** and check the analysis target before running **FEM 2D → Checks → Piles → Lateral Pile (p-y)**. Save any plot you want to keep before changing stages.
 
 Choose **02 Drainage works** and go to **Draw → Solve flow**. Move the cursor over the section to read total head H and pressure head ψ. The example deliberately illustrates a negative pressure warning. Check saturation before interpreting these head values.
 

@@ -59,8 +59,13 @@ class Workspace:
             ),
             (
                 "LEM",
-                "LEM  ·  Slope",
+                "LEM  2D",
                 "Limit equilibrium slope stability on this cross-section. Choose the method and slip search in Inputs.",
+            ),
+            (
+                "LEM3",
+                "LEM  3D",
+                "Search for a finite-width slip surface on this stage using vertical soil columns.",
             ),
         ]:
             b = button(label, lambda checked, k=key: self.switch_mode(k), tip)
@@ -134,20 +139,26 @@ class Workspace:
     def configure_mode(self):
         self.modes[self.mode].setChecked(True)
         self.fem_task.setVisible(self.mode == "2D" and self.stack.currentIndex() == 0)
-        self.mesh_btn.setVisible(self.mode != "LEM")
+        self.mesh_btn.setVisible(self.mode not in ("LEM", "LEM3"))
         self.settings_btn.setText(
-            {"2D": "Phases…", "3D": "Solid inputs", "LEM": "Slip search"}[self.mode]
+            {
+                "2D": "Phases…",
+                "3D": "Solid inputs",
+                "LEM": "Slip search",
+                "LEM3": "Column search",
+            }[self.mode]
         )
         self.settings_btn.setToolTip(
             {
                 "2D": "Set stage properties, mesh density, flow and deformation options.",
                 "3D": "Edit the sweep width, surface load, element order and output field.",
+                "LEM3": "Choose the slope width, column grid, method and trial surfaces.",
                 "LEM": "Set the slices, search domain, material inputs and limit equilibrium method.",
             }[self.mode]
         )
         self.check_menu.clear()
         groups = [("Subsurface", ["SPTPanel"])]
-        if self.mode != "LEM":
+        if self.mode not in ("LEM", "LEM3"):
             groups.extend(
                 [
                     (
@@ -217,10 +228,15 @@ class Workspace:
             self.editor.results.setCurrentIndex(0)
         if key == "3D":
             self.mesh_view()
-        elif key == "LEM":
+        elif key in ("LEM", "LEM3"):
             self.setup()
             self.editor.results.setCurrentIndex(
-                max(0, self.editor.results.findData("SlopePanel"))
+                max(
+                    0,
+                    self.editor.results.findData(
+                        "SlopePanel" if key == "LEM" else "LEM3DPanel"
+                    ),
+                )
             )
         else:
             self.edit_model()
@@ -243,7 +259,11 @@ class Workspace:
             self.editor.stage_dialog()
         else:
             self.stack.setCurrentRow(
-                self.panel_index("SolidPanel" if self.mode == "3D" else "SlopePanel")
+                self.panel_index(
+                    {"3D": "SolidPanel", "LEM": "SlopePanel", "LEM3": "LEM3DPanel"}[
+                        self.mode
+                    ]
+                )
             )
             self.stack.currentWidget().pages.setCurrentIndex(0)
 
@@ -316,7 +336,7 @@ class Workspace:
         if self.stack.currentWidget() is p:
             p.pages.setCurrentIndex(1)
             if (
-                type(p).__name__ == "SolidPanel"
+                type(p).__name__ in ("SolidPanel", "LEM3DPanel")
                 and type(p).__name__ in self.editor.overlays
             ):
                 self.show_plot(p)

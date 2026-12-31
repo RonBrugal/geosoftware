@@ -139,7 +139,7 @@ def transfer(panel, s):
     key = type(panel).__name__
     fields, extra, note = analysis_inputs(s, key)
     panel.form.apply_values(fields)
-    if key == "SolidPanel":
+    if key in ("SolidPanel", "LEM3DPanel"):
         panel.site = extra
     elif key == "SlopePanel":
         panel.advanced = extra

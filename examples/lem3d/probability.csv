@@ -1,0 +1,7 @@
+case,method,calculation,candidates,samples,solved,manual_mean,geo_mean,manual_pf_pct,geo_pf_low_pct,geo_pf_high_pct,assumptions
+1,Janbu,direct,5,100,100,1.616,0.887382,15.0,64.0,64.0,assumed simple slope
+1,Janbu,response,5,100,100,1.575,0.883397,18.0,65.0,65.0,assumed simple slope
+2,Bishop,direct,5,1000,1000,1.488,2.347358,0.3,0.0,0.0,"D18 section, upper rock randomized"
+2,Bishop,response,5,1000,1000,1.484,2.346324,0.2,0.0,0.0,"D18 section, upper rock randomized"
+3,GLE,direct,5,1000,1000,1.074,0.981987,8.4,56.8,56.8,"assumed open pit and bedding, ore omitted"
+3,GLE,response,5,1000,1000,1.077,0.981467,8.6,57.199999999999996,57.199999999999996,"assumed open pit and bedding, ore omitted"

@@ -15,6 +15,7 @@ from gui.panels.pile_capacity_panel import PileCapacityPanel
 from gui.panels.settlement_panel import SettlementPanel
 from gui.panels.slope_panel import SlopePanel
 from gui.panels.solid_panel import SolidPanel
+from gui.panels.lem3d_panel import LEM3DPanel
 from gui.panels.spt_panel import SPTPanel
 from gui.panels.tieback_panel import TiebackPanel
 from gui.panels.wall_panel import WallPanel
@@ -56,6 +57,7 @@ class MainWindow(Workspace, QtWidgets.QMainWindow):
             ("Tieback Anchor", TiebackPanel),
             ("Pile Capacity", PileCapacityPanel),
             ("Lateral Pile (p-y)", LateralPilePanel),
+            ("3D LEM", LEM3DPanel),
             ("3D FEM", SolidPanel),
         ]
 
@@ -336,7 +338,7 @@ class MainWindow(Workspace, QtWidgets.QMainWindow):
         self.info.setText(text)
         self.info.setStyleSheet("color:#954313" if stale else "")
         self.manual_button.setVisible(
-            stale and not isinstance(p, (SlopePanel, SolidPanel))
+            stale and not isinstance(p, (SlopePanel, SolidPanel, LEM3DPanel))
         )
         p.run_btn.setEnabled(not stale)
 
@@ -348,7 +350,7 @@ class MainWindow(Workspace, QtWidgets.QMainWindow):
         self.fem_task.setVisible(self.mode == "2D" and index == 0)
         self.solve_btn.setVisible(index != 1)
         check = index > 1 and not isinstance(
-            self.stack.widget(index), (SolidPanel, SlopePanel)
+            self.stack.widget(index), (SolidPanel, SlopePanel, LEM3DPanel)
         )
         self.solve_btn.setText("Run check" if check else "Calculate")
         self.solve_btn.setToolTip(

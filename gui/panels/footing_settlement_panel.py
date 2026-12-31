@@ -5,9 +5,8 @@ and reports both methods' settlement at each analysis time, comparing them on a
 settlement-vs-time plot.
 """
 from gui.panels.boring_panel import BoringPanel
-from gui.widgets import Field
 from gui.plots import draw_footing_settlement
-
+from gui.widgets import Field
 from settlements import FootingSettlementSand
 
 _TIMES = (0.1, 1.0, 10.0, 50.0)  # years; matches FootingSettlementSand default
@@ -36,14 +35,7 @@ class FootingSettlementPanel(BoringPanel):
         ]
 
     def compute(self, v):
-        bid = self.current_boring()
-        if bid is None:
-            raise ValueError("No boring selected. Build a profile in the "
-                             "Subsurface (SPT) panel first.")
-        data = self.window_ref.borings_data.get(bid, {})
-        if not data.get("n60_values") or not data.get("E"):
-            raise ValueError(f"Boring '{bid}' has no N60/E profile. "
-                             "Click 'Build profile' in the SPT panel.")
+        bid = self.settlement_boring()
 
         stress_column = None
         if hasattr(self, "footing_site"):
@@ -73,8 +65,8 @@ class FootingSettlementPanel(BoringPanel):
         schm = _safe(calc.calculate_schmertmann)
         bb = _safe(calc.calculate_burland_burbridge)
 
-        lines = [f"Boring {bid}  (B={calc.B:g} ft, L={calc.L:g} ft, "
-                 f"D={v['footing_depth']:g} ft, q={v['gross_pressure']:g} psf)"]
+        lines = [(f"Boring {bid}  (B={calc.B:g} ft, L={calc.L:g} ft, "
+                 f"D={v['footing_depth']:g} ft, q={v['gross_pressure']:g} psf)")]
 
         def _report(name, res):
             if "error" in res:

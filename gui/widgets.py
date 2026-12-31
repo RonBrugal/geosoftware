@@ -5,12 +5,13 @@ matching editors and `values()` returns a {key: value} dict. This mirrors the
 existing CLI convention in cli.py (prompt_float(label, default)) — a label, a
 default, and units — so panels don't hand-code six different forms.
 """
-from dataclasses import dataclass, field
-from typing import Optional, Sequence, Tuple
 
-from gui.qt import QtWidgets, Qt
+from collections.abc import Sequence
+from dataclasses import dataclass
+
 from gui.descriptions import CALCULATOR
 from gui.hover_help import describe
+from gui.qt import Qt, QtWidgets
 
 
 @dataclass
@@ -32,7 +33,7 @@ class Field:
     maximum: float = 1.0e9
     decimals: int = 3
     step: float = 1.0
-    choices: Optional[Sequence[Tuple[str, object]]] = field(default=None)
+    choices: Sequence[tuple[str, object]] | None = None
 
 
 class FormBuilder(QtWidgets.QWidget):
@@ -65,7 +66,7 @@ class FormBuilder(QtWidgets.QWidget):
     def _make_editor(self, f):
         if f.kind == "choice":
             box = QtWidgets.QComboBox()
-            for text, val in (f.choices or []):
+            for text, val in f.choices or []:
                 box.addItem(text, val)
             return box
         if f.kind == "int":
@@ -111,13 +112,17 @@ class FormBuilder(QtWidgets.QWidget):
         for key, value in values.items():
             field, box = self._editors[key]
             if field.kind == "choice":
-                index = next((i for i in range(box.count()) if box.itemData(i) == value), -1)
+                index = next(
+                    (i for i in range(box.count()) if box.itemData(i) == value), -1
+                )
                 if index < 0:
                     raise ValueError(f"Unsupported selection for {field.label}")
                 pending.append((box.setCurrentIndex, index))
             else:
                 if not box.minimum() <= value <= box.maximum():
-                    raise ValueError(f"{field.label} must be {box.minimum():g} to {box.maximum():g} {field.units}.")
+                    raise ValueError(
+                        f"{field.label} must be {box.minimum():g} to {box.maximum():g} {field.units}."
+                    )
                 pending.append((box.setValue, value))
         for setter, value in pending:
             setter(value)

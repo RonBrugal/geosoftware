@@ -5,9 +5,8 @@ Cv) that are not part of the SPT borings_data, so the form supplies the clay
 layer, soil state, applied load, and time-rate inputs directly.
 """
 from gui.panels.base_panel import BasePanel
-from gui.widgets import Field
 from gui.plots import draw_consolidation
-
+from gui.widgets import Field
 from settlements import ConsolidationSettlement
 
 
@@ -83,8 +82,8 @@ class ConsolidationPanel(BasePanel):
         r = clay.calculate()
 
         state = "NC" if sigma_p is None else f"OC (σ'p={sigma_p:,.0f} psf)"
-        lines = [f"Clay {v['clay_thickness']:.0f} ft, {state}, "
-                 f"{v['n_sublayers']} sublayers"]
+        lines = [(f"Clay {v['clay_thickness']:.0f} ft, {state}, "
+                 f"{v['n_sublayers']} sublayers")]
         lines.extend(clay.summary_lines(r))
         return r, lines
 

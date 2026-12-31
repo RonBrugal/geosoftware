@@ -214,7 +214,7 @@ class BearingCapacity:
         --------
         tuple : (ic, iq, iγ)
         """
-        Nc, Nq, _ = self.calculate_bearing_capacity_factors()
+        _, Nq, _ = self.calculate_bearing_capacity_factors()
         tan_beta = math.tan(self.beta_rad)
 
         # H/(V + A_f·c'·cotφ).  With H = V·tan β this is tan β scaled by the
@@ -395,7 +395,7 @@ class BearingCapacity:
         print("=" * 70)
         print("BRINCH HANSEN (1970) BEARING CAPACITY CALCULATION")
         print("=" * 70)
-        print(f"\nInput Parameters:")
+        print("\nInput Parameters:")
         print(f"  Cohesion (c'):              {self.c:.2f}")
         print(f"  Friction Angle (φ'):        {self.phi:.2f}°")
         print(f"  Unit Weight (γ):            {self.gamma:.2f}")
@@ -407,42 +407,42 @@ class BearingCapacity:
         print(f"  Ground Slope (ψ):           {self.ground_slope:.2f}°")
         print(f"  Effective Stress (q):       {self.q:.2f}")
 
-        print(f"\nBearing Capacity Factors:")
+        print("\nBearing Capacity Factors:")
         print(f"  Nc = {results['Nc']:.3f}")
         print(f"  Nq = {results['Nq']:.3f}")
         print(f"  Nγ = {results['Ngamma']:.3f}")
 
-        print(f"\nShape Factors:")
+        print("\nShape Factors:")
         print(f"  sc = {results['sc']:.3f}")
         print(f"  sq = {results['sq']:.3f}")
         print(f"  sγ = {results['sgamma']:.3f}")
 
-        print(f"\nDepth Factors:")
+        print("\nDepth Factors:")
         print(f"  dc = {results['dc']:.3f}")
         print(f"  dq = {results['dq']:.3f}")
         print(f"  dγ = {results['dgamma']:.3f}")
 
-        print(f"\nInclination Factors:")
+        print("\nInclination Factors:")
         print(f"  ic = {results['ic']:.3f}")
         print(f"  iq = {results['iq']:.3f}")
         print(f"  iγ = {results['igamma']:.3f}")
 
-        print(f"\nBase-Tilt Factors:")
+        print("\nBase-Tilt Factors:")
         print(f"  bc = {results['bc']:.3f}")
         print(f"  bq = {results['bq']:.3f}")
         print(f"  bγ = {results['bgamma']:.3f}")
 
-        print(f"\nGround-Slope Factors:")
+        print("\nGround-Slope Factors:")
         print(f"  gc = {results['gc']:.3f}")
         print(f"  gq = {results['gq']:.3f}")
         print(f"  gγ = {results['ggamma']:.3f}")
 
-        print(f"\nBearing Capacity Components:")
+        print("\nBearing Capacity Components:")
         print(f"  Cohesion term:      {results['term1_cohesion']:.2f}")
         print(f"  Surcharge term:     {results['term2_surcharge']:.2f}")
         print(f"  Self-weight term:   {results['term3_self_weight']:.2f}")
 
-        print(f"\nResults:")
+        print("\nResults:")
         print(f"  Ultimate Bearing Capacity (qu): {results['qu']:.2f}")
         print(f"  Allowable Bearing Capacity (qa) with FS={factor_of_safety}: {qa:.2f}")
         print("=" * 70)

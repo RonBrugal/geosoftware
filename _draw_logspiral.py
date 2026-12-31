@@ -6,8 +6,8 @@ makes a Figure, calls the shared routine, and saves a PNG.
 """
 import matplotlib.pyplot as plt
 
-from main import LogSpiralEarthPressure
 from gui.plots import draw_logspiral
+from main import LogSpiralEarthPressure
 
 H = 10.0
 phi = 30.0

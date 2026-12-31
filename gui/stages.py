@@ -9,14 +9,16 @@ from scipy.sparse import csr_matrix, eye, kron
 import fem_hardening as hard
 from fem_dynamics import G, Newmark
 from fem_flow import RichardsBalance, retention
-from fem_materials import CamClay, Composite, DelayedElastic, JointedRock
+from fem_materials import Composite
 from fem_mesh import mark
 from fem_thermal import temperature, thermal_load
-from gui import cad
+from gui import cad, stage_results
 from gui.site_model import Column, at, validate
 from gui.site_results import section_mesh
-from mohr_coulomb import HoekBrown, MohrCoulomb
-from section_fem import Body, SoilLaw, frame, interpolation
+from gui.stage_materials import StageMaterials
+from section_fem import Body, frame, interpolation
+
+_RICHARDS = ("steady", "transient", "richards_biot")
 
 
 def sections(s):
@@ -407,78 +409,77 @@ def solve_stage(s, old=None, only_flow=False, stations=(), check=None, *, safety
         return state, record
 
 
-def _solve(s, old, only_flow, stations, check, refinements, safety):
-    a = s["analysis"]
-    if a["dynamic"] and not only_flow:
-        if safety or a["top_shift"]:
+def _stage_options(s, old, only_flow, safety):
+    """Validate combinations and normalize dynamic time without changing the project."""
+    options = s["analysis"]
+    if options["dynamic"] and not only_flow:
+        if safety or options["top_shift"]:
             raise ValueError(
                 "Dynamic stages require no imposed top movement and no simultaneous strength reduction."
             )
-        if a["radial"] and (a["axis"] == "x" or a["motion_secondary"]):
+        if options["radial"] and (
+            options["axis"] == "x" or options["motion_secondary"]
+        ):
             raise ValueError("Axisymmetric input motion must be vertical.")
-        if a["viscous"] in ("sides", "both", "free_field") and (
-            a["left"] != "free" or a["right"] != "free"
+        if options["viscous"] in ("sides", "both", "free_field") and (
+            options["left"] != "free" or options["right"] != "free"
         ):
             raise ValueError("Release both sides for viscous side boundaries.")
-        if a["viscous"] == "free_field" and (a["radial"] or a["base"] != "xy"):
+        if options["viscous"] == "free_field" and (
+            options["radial"] or options["base"] != "xy"
+        ):
             raise ValueError(
                 "Free-field columns require plane strain and a fixed base."
             )
-        if a["viscous"] in ("base", "both") and a["base"] != "free":
+        if options["viscous"] in ("base", "both") and options["base"] != "free":
             raise ValueError("Release the base to apply viscous base damping.")
-        a = dict(a, days=a["seconds"] / 86400)
-    if old and a["radial"] != old["mesh"].radial:
+        options = dict(options, days=options["seconds"] / 86400)
+    if old and options["radial"] != old["mesh"].radial:
         raise ValueError("Keep the same geometry formulation throughout construction.")
     if (
-        a["radial"]
+        options["radial"]
         and not only_flow
         and any(on and cad.kind(k) != "strip" for k, on in s["enabled"].items())
     ):
         raise ValueError(
             "Axisymmetry requires radial pressure spans. Disable planar members."
         )
-    joint = a["flow"] == "richards_biot" and not only_flow
+    joint = options["flow"] == "richards_biot" and not only_flow
     if joint:
-        if safety or not a["coupled"]:
+        if safety or not options["coupled"]:
             raise ValueError(
                 "Richards–Biot requires coupling on and a deformation run."
             )
-        a = dict(a, suction=True)
-    rich = a["flow"] in ("steady", "transient", "richards_biot")
-    mesh, heads, source = section_mesh(
-        s,
-        a["mesh"],
-        rich,
-        stations,
-        graded=not a["dynamic"] and (a["coupled"] or a["order"] == 1),
-        refinements=refinements,
-        order=a["order"],
-    )
+        options = dict(options, suction=True)
+    return options
+
+
+def _initial_state(s, options, old, mesh, only_flow, safety):
     xy = mesh.xy
     water = np.interp(xy[:, 0], s["x"], s["water"])
-    state = transfer(old, mesh, water, a["temp"])
-    state["heated"] = a["thermal"] != "off" or bool(old and old.get("heated"))
-    if not a["dynamic"]:
+    state = transfer(old, mesh, water, options["temp"])
+    state["heated"] = options["thermal"] != "off" or bool(old and old.get("heated"))
+    if not options["dynamic"]:
         state["velocity"].fill(0)
         state["acceleration"].fill(0)
     state["mesh"] = mesh
-    state["finite"] = a["finite"] and not only_flow
+    state["finite"] = options["finite"] and not only_flow
     if old and state["finite"] != old.get("finite", False):
         raise ValueError("Keep the same finite-strain formulation across stages.")
     if state["finite"]:
         if (
             safety
-            or a["dynamic"]
-            or a["thermal"] != "off"
-            or a["initial"] != "zero"
-            or a["plastic"] == "mixed"
+            or options["dynamic"]
+            or options["thermal"] != "off"
+            or options["initial"] != "zero"
+            or options["plastic"] == "mixed"
             and any(m["law"] in ("joint", "adp", "so", "sov") for m in cad.palette(s))
-            or a["plastic"] in ("joint", "adp", "so", "sov")
-            or a["flow"] != "line"
-            or a["suction"]
-            or a["coupled"]
+            or options["plastic"] in ("joint", "adp", "so", "sov")
+            or options["flow"] != "line"
+            or options["suction"]
+            or options["coupled"]
             or (water > xy[:, 1] + 1e-9).any()
-            or a["adapt"]
+            or options["adapt"]
             or any(on and cad.kind(k) != "strip" for k, on in s["enabled"].items())
             or any(b["kind"] == "pond" for b in s["conditions"])
         ):
@@ -493,194 +494,50 @@ def _solve(s, old, only_flow, stations, check, refinements, safety):
                 "Finite elasticity requires the same reference mesh throughout."
             )
 
-    if a["flow"] == "line":
+    if options["flow"] == "line":
         state["head"] = water
-    materials = cad.palette(s)
+    return state
 
-    def prop(k):
-        return np.array([m[k] for m in materials])[mesh.tags]
 
-    fixed = restraints(mesh, a) if not only_flow else None
-    warnings = []
-    if a["dynamic"] and a["viscous"] == "free_field":
-        warnings.append(
-            "Free-field boundaries use elastic side columns initialized at rest. Check edge stratigraphy and wave resolution."
+class _Mechanics:
+    """A single trial mesh and load path. Retries always get a fresh instance."""
+
+    def __init__(self, site, options, state, warnings, safety):
+        self.options = options
+        self.state = state
+        self.mesh = mesh = state["mesh"]
+        self.warnings = warnings
+        self.initial = state["u"].copy()
+        self.duration = options["days"] / options["steps"]
+        self.joint = options["flow"] == "richards_biot"
+        self.iterate_heat = self.joint and options["thermal"] in (
+            "advection",
+            "freezing",
         )
-    locations = getattr(mesh, "qpoints", xy[mesh.cells].mean(axis=1))
-    depth = np.interp(locations[:, 0], s["x"], s["ground"]) - locations[:, 1]
-    args = (
-        (prop("E") + depth * prop("E_grad")) * 1000,
-        prop("nu"),
-        prop("phi"),
-        prop("c") + depth * prop("c_grad"),
-    )
-
-    def assign(confinement):
-        groups = []
-        for tag in np.unique(mesh.tags):
-            ids = np.flatnonzero(mesh.tags == tag)
-            model = materials[tag]["law"] if a["plastic"] == "mixed" else a["plastic"]
-
-            def value(k, ids=ids):
-                return prop(k)[ids]
-
-            E, nu, phi, c = [x[ids] for x in args]
-            if model == "mc":
-                material = MohrCoulomb(
-                    E, nu, phi, c, value("dilation"), value("tension")
-                )
-            elif model == "su":
-                material = MohrCoulomb(E, nu, 0.0, value("su"), 0.0, value("tension"))
-            elif model == "hb":
-                material = HoekBrown(
-                    E,
-                    nu,
-                    value("ucs"),
-                    value("mi"),
-                    value("gsi"),
-                    value("disturbance"),
-                    value("dilation"),
-                    value("tension"),
-                )
-            elif model == "joint":
-                material = JointedRock(
-                    E,
-                    nu,
-                    value("normal_E") * 1000,
-                    value("joint_G") * 1000,
-                    value("dip"),
-                    [(value("dip"), phi, c, value("dilation"), value("tension"))],
-                )
-            elif model == "concrete" and not confinement:
-                from fem_concrete import Concrete
-
-                length = 2 * np.sqrt(mesh.area[ids] / np.sqrt(3.0))
-                material = Concrete(
-                    state["stress"][ids],
-                    materials[tag],
-                    length,
-                    state["advanced"][ids],
-                    a["days"] / a["steps"],
-                )
-                warnings.append(
-                    "Concrete uses E at 28 days, fracture-energy softening and a held-stress creep approximation. Verify member age and mesh sensitivity."
-                )
-            elif model == "creep":
-                material = DelayedElastic(
-                    E, nu, value("creep"), value("retardation"), state["delayed"][ids]
-                )
-                material.dt = 0.0 if confinement else a["days"] / a["steps"]
-            elif (
-                model in ("hs", "hss", "soft", "ssc", "adp", "cyclic", "so", "sov")
-                and not confinement
-            ):
-                group = (state["stress"][ids], materials[tag], state["advanced"][ids])
-                if model in ("hs", "hss"):
-                    material = hard.HardeningSoil(
-                        *group, small=model == "hss", cohesion=c
-                    )
-                elif model in ("soft", "ssc"):
-                    material = hard.SoftSoil(
-                        *group,
-                        creep=model == "ssc",
-                        dt=a["days"] / a["steps"],
-                        cohesion=c,
-                    )
-                elif model in ("so", "sov"):
-                    material = hard.SekiguchiOhta(
-                        *group, viscous=model == "sov", dt=a["days"] / a["steps"]
-                    )
-                elif model == "adp":
-                    if mesh.radial:
-                        raise ValueError("The ADP shear ellipse requires plane strain.")
-                    material = hard.AnisotropicClay(*group, depth=depth[ids])
-                else:
-                    material = hard.CyclicSand(*group, cohesion=c)
-                    if not a["coupled"]:
-                        warnings.append(
-                            "Cyclic sand without fluid coupling cannot generate excess water pressure."
-                        )
-                warnings.append(
-                    f"{materials[tag]['name']} uses an experimental history-dependent law. Verify calibration, initial stress and step size."
-                )
-            elif model == "mcc" and not confinement:
-                previous = (state["pc"][ids] > 0) & (
-                    state["advanced"][ids, hard.FAMILY] == 0
-                )
-                pc = np.where(previous, state["pc"][ids], value("pc"))
-                void = np.where(previous, state["void"][ids], value("e0"))
-                material = CamClay(
-                    state["stress"][ids],
-                    nu,
-                    value("Cc") / np.log(10),
-                    value("kappa"),
-                    value("critical"),
-                    void,
-                    pc,
-                )
-                if not any(w.startswith("Cam-Clay") for w in warnings):
-                    warnings.append(
-                        "Cam-Clay uses Cc / ln(10) for λ and elastic initialization. Check initial confinement, cap and step sensitivity."
-                    )
-            else:
-                material = SoilLaw(E, nu, phi, c, model is True)
-            groups.append((ids, material))
-        return Composite(groups, len(mesh.cells))
-
-    if safety:
-        if a["interaction"] == "contact" and any(
-            on and cad.kind(k) != "strip" for k, on in s["enabled"].items()
+        self.fixed = restraints(mesh, options)
+        self.materials = StageMaterials(site, mesh, options, warnings)
+        if (
+            safety
+            and options["interaction"] == "contact"
+            and any(on and cad.kind(k) != "strip" for k, on in site["enabled"].items())
         ):
             raise ValueError("Strength reduction requires bonded or disabled members.")
-        if a["plastic"] == "hb":
-            reduction_law = HoekBrown(
-                args[0],
-                args[1],
-                prop("ucs"),
-                prop("mi"),
-                prop("gsi"),
-                prop("disturbance"),
-                prop("dilation"),
-                prop("tension"),
-            )
-            warnings.append(
-                "Rock SSR divides the Hoek–Brown differential strength at fixed confinement by the trial factor."
-            )
-        elif a["plastic"] == "su":
-            reduction_law = MohrCoulomb(
-                args[0], args[1], 0.0, prop("su"), 0.0, prop("tension")
-            )
-        else:
-            reduction_law = MohrCoulomb(*args, prop("dilation"), prop("tension"))
-            if a["plastic"] != "mc":
-                warnings.append(
-                    "This strength reduction uses the specified Mohr–Coulomb envelope for all layers. Check the effective strength inputs."
-                )
-        law = SoilLaw(*args, False)
-        warnings.append(
-            "SSR uses a linear elastic predictor for the selected stage and freezes final pore pressures. Trial movements are numerical indicators."
-        )
-    elif only_flow or type(a["plastic"]) is bool:
-        law = SoilLaw(*args, a["plastic"] is True)
-    elif a["plastic"] == "mc":
-        law = MohrCoulomb(*args, prop("dilation"), prop("tension"))
-    else:
-        law = assign(True)
-    if refinements:
-        warnings.append(
-            f"Adaptive refinement · {len(refinements)} pass(es), {len(xy)} nodes."
-        )
-    residual = balance = 0.0
-    initial = state["u"].copy()
-    members = {}
-    if not only_flow:
-        members, loads = install(s, mesh, state["members"])
+        self.reduction_law = self.materials.reduction_law() if safety else None
+        self.law = self.materials.predictor(state, safety)
+        self.members, self.loads = install(site, mesh, state["members"])
+        self.contact = self.ties = self.finite = self.dynamics = self.flow = None
+        self.volume_ratio = None
+        self.previous_fraction = 0.0
+        self.residual = 0.0
+        self.balance = 0.0
 
-    def pressure():
-        psi = state["head"] - xy[:, 1]
-        if not a["suction"]:
+    def _pressure(self):
+        mesh, state = self.mesh, self.state
+        prop = self.materials.values
+        psi = state["head"] - mesh.xy[:, 1]
+        if not self.options["suction"]:
             return np.maximum(0.0, 62.4 * psi)
-        if rich:
+        if self.options["flow"] in _RICHARDS:
             return 62.4 * psi * retention(mesh, state["head"])[0]
         # Bishop chi = van Genuchten effective saturation, lumped to nodes.
         n = prop("vg_n")[:, None]
@@ -692,17 +549,19 @@ def _solve(s, old, only_flow, stations, check, refinements, safety):
         )
         return 62.4 * psi * chi
 
-    def weight():
+    def _unit_weight(self):
+        mesh, prop = self.mesh, self.materials.values
         return np.where(
-            (state["head"] - xy[:, 1])[mesh.cells].mean(axis=1) > 0,
+            (self.state["head"] - mesh.xy[:, 1])[mesh.cells].mean(axis=1) > 0,
             prop("sat"),
             prop("gamma"),
         )
 
-    def gravity():
-        if not a["weight"]:
+    def _gravity(self, body):
+        mesh, xy = self.mesh, self.mesh.xy
+        if not self.options["weight"]:
             return np.zeros(2 * len(xy))
-        density = weight()
+        density = self._unit_weight()
         g = np.zeros_like(xy)
         if hasattr(mesh, "shape"):
             np.add.at(
@@ -716,498 +575,442 @@ def _solve(s, old, only_flow, stations, check, refinements, safety):
             )
         return g.ravel()
 
-    def setup(p):
-        drains = state["head"] < xy[:, 1] - 1e-9
-        if a["drain"] in ("top", "both", "all"):
+    def _body(self, p, fixed):
+        mesh, xy, options = self.mesh, self.mesh.xy, self.options
+        drains = self.state["head"] < xy[:, 1] - 1e-9
+        if options["drain"] in ("top", "both", "all"):
             drains[mesh.top] = True
-        if a["drain"] in ("base", "both", "all"):
+        if options["drain"] in ("base", "both", "all"):
             drains[mesh.base] = True
-        if a["drain"] in ("sides", "all"):
+        if options["drain"] in ("sides", "all"):
             drains[(xy[:, 0] == xy[:, 0].min()) | (xy[:, 0] == xy[:, 0].max())] = True
         drains[mesh.drain_nodes] = True
         wet = p[mesh.cells].max(axis=1) > 0
         # Exclude pressure DOFs without any saturated incident element, even
         # at the water line. Zero storage otherwise leaves an empty row.
         drains |= np.bincount(mesh.cells[wet].ravel(), minlength=len(xy)) == 0
-        return Body(mesh, law, fixed, drains, prop("ss"), wet)
+        return Body(mesh, self.law, fixed, drains, self.materials.values("ss"), wet)
 
-    contact = None
-    released = ties = None
-    if not only_flow:
-        if a["dynamic"] and a["viscous"] != "none":
-            static = dict(a, dynamic=False)
-            if a["viscous"] in ("base", "both"):
+    def _static_restraints(self):
+        """Hold compliant boundaries fixed during static initialization."""
+        options = self.options
+        if options["dynamic"] and options["viscous"] != "none":
+            static = dict(options, dynamic=False)
+            if options["viscous"] in ("base", "both"):
                 static["base"] = "xy"
-                warnings.append(
+                self.warnings.append(
                     "Compliant base uses upward incident motion. Displacement and velocity use absolute coordinates."
                 )
-            if a["viscous"] in ("sides", "both", "free_field"):
+            if options["viscous"] in ("sides", "both", "free_field"):
                 static.update(left="x", right="x")
-            static_fixed = restraints(mesh, static)
-            released = (static_fixed & ~fixed).ravel()
-            dynamic_fixed = fixed
-            fixed = static_fixed
-        # Establish drained in-situ stresses before installing the first structures.
-        p = pressure()
-        body = setup(p)
-        if old is None and a["initial"] != "zero":
-            if a["initial"] == "k0":
-                if not a["weight"]:
-                    raise ValueError("K₀ requires self-weight.")
-                locations = getattr(mesh, "qpoints", xy[mesh.cells].mean(axis=1))
-                for idx, (x, z) in enumerate(locations):
-                    col = Column(s, x)
-                    sv = col.column.stresses(col.ground - z)[1]
-                    state["stress"][idx, :3] = [-a["k0"] * sv, -sv, -a["k0"] * sv]
-            du0, state["stress"], _, mult, _, residual = body.increment(
-                state["stress"], gravity() + body.Q @ p, state["excess"], None
-            )
-            peak = np.linalg.norm(du0.reshape(-1, 2), axis=1).max()
-            if peak > 0.02 * np.ptp(xy[:, 1]):
-                warnings.append(
-                    f"Initial equilibrium movement {peak:.4g} ft before zeroing. Check small-strain validity and stability."
-                )
-            state["plastic"] += mult
-        if isinstance(law, Composite):
-            law = assign(False)
-        finite = None
+            return restraints(self.mesh, static)
+        return self.fixed
+
+    def initialize(self, site, old, safety):
+        options, state = self.options, self.state
+        static = self._static_restraints()
+        self.pressure = self._pressure()
+        body = self._body(self.pressure, static)
+        # Establish drained in-situ stresses before applying structural forces.
+        if old is None and options["initial"] != "zero":
+            self._equilibrate(site, body)
+        if isinstance(self.law, Composite):
+            self.law = self.materials.composite(state)
         if state["finite"]:
-            from fem_finite import FiniteElastic
-
-            if a["plastic"] is False:
-                finite = FiniteElastic(body)
-            else:
-                from fem_finite import FiniteIncremental
-
-                body = setup(p)
-                finite = FiniteIncremental(body, state["stress"], state["u"].ravel())
-                warnings.append(
-                    "Finite plasticity uses incremental corotated logarithmic strain with reference loads. Check convergence with smaller steps."
-                )
-            base = (
-                finite.evaluate(state["u"].ravel())[0]
-                if a["plastic"] is False
-                else finite.carried_force()
-            )
+            base = self._finite_force(body)
         else:
-            base = body.internal(state["stress"]) - body.Q @ (p + state["excess"])
-        if a["interaction"] == "contact" and members:
+            base = body.internal(state["stress"]) - body.Q @ (
+                self.pressure + state["excess"]
+            )
+        self._add_structures(base, old, safety)
+        self.start_load = base - self._gravity(body)
+        # Keep the static reactions on edges that switch to dashpots.
+        released = (static & ~self.fixed).ravel()
+        self.loads[released] += self.start_load[released]
+        if (
+            options["coupled"]
+            and options["order"] > 1
+            and not options["dynamic"]
+            and not self.joint
+        ):
+            self._check_consolidation_step()
+
+    def _equilibrate(self, site, body):
+        options, state = self.options, self.state
+        if options["initial"] == "k0":
+            if not options["weight"]:
+                raise ValueError("K₀ requires self-weight.")
+            for idx, (x, z) in enumerate(self.materials.locations):
+                col = Column(site, x)
+                sv = col.column.stresses(col.ground - z)[1]
+                state["stress"][idx, :3] = [
+                    -options["k0"] * sv,
+                    -sv,
+                    -options["k0"] * sv,
+                ]
+        du0, state["stress"], _, mult, _, self.residual = body.increment(
+            state["stress"],
+            self._gravity(body) + body.Q @ self.pressure,
+            state["excess"],
+            None,
+        )
+        peak = np.linalg.norm(du0.reshape(-1, 2), axis=1).max()
+        if peak > 0.02 * np.ptp(self.mesh.xy[:, 1]):
+            self.warnings.append(
+                f"Initial equilibrium movement {peak:.4g} ft before zeroing. Check small-strain validity and stability."
+            )
+        state["plastic"] += mult
+
+    def _finite_force(self, body):
+        from fem_finite import FiniteElastic
+
+        state = self.state
+        if self.options["plastic"] is False:
+            self.finite = FiniteElastic(body)
+            return self.finite.evaluate(state["u"].ravel())[0]
+
+        from fem_finite import FiniteIncremental
+
+        body = self._body(self.pressure, self.fixed)
+        self.finite = FiniteIncremental(body, state["stress"], state["u"].ravel())
+        self.warnings.append(
+            "Finite plasticity uses incremental corotated logarithmic strain with reference loads. Check convergence with smaller steps."
+        )
+        return self.finite.carried_force()
+
+    def _add_structures(self, base, old, safety):
+        mesh, options, members = self.mesh, self.options, self.members
+        if options["interaction"] == "contact" and members:
             from fem_contact import Interfaces
 
-            contact = Interfaces(mesh, members, state["stress"])
-            base += contact.start()
+            self.contact = Interfaces(mesh, members, self.state["stress"])
+            base += self.contact.start()
         else:
             for m in members.values():
                 base += m["P"].T @ (m["K"] @ m["local"])
-        if a["reinforcement"]:
-            if safety or mesh.radial or finite:
+        if options["reinforcement"]:
+            if safety or mesh.radial or self.finite:
                 raise ValueError(
                     "Axial reinforcement requires a small-strain plane-strain deformation run."
                 )
             from fem_reinforcement import Reinforcement
 
-            ties = Reinforcement(
-                mesh, a["reinforcement"], old.get("ties", {}) if old else {}
+            self.ties = Reinforcement(
+                mesh, options["reinforcement"], old.get("ties", {}) if old else {}
             )
-            base += ties.evaluate(np.zeros(2 * len(xy)))[0]
-        start_load = base - gravity()
-        if released is not None:
-            fixed = dynamic_fixed
-            # Retain pre-existing static reactions on edges that switch to dashpots.
-            loads[released] += start_load[released]
-        if a["coupled"] and a["order"] > 1 and not a["dynamic"] and not joint:
-            # Vermeer–Verruijt screen for saturated 1D consolidation, per parent.
-            wet = p[mesh.cells].max(axis=1) > 0
-            h = np.repeat(np.ptp(xy[mesh.parent[:, :3], 1], axis=1), mesh.order**2)
-            divisor = 40 if mesh.order == 2 else 80
-            critical = (
-                h**2
-                * (62.4 / (law.K + 4 * law.G / 3) + prop("ss"))
-                / (divisor * mesh.k[:, 1])
+            base += self.ties.evaluate(np.zeros(2 * len(mesh.xy)))[0]
+
+    def _check_consolidation_step(self):
+        mesh, xy, law = self.mesh, self.mesh.xy, self.law
+        # Vermeer–Verruijt screen for saturated 1D consolidation, per parent.
+        wet = self.pressure[mesh.cells].max(axis=1) > 0
+        h = np.repeat(np.ptp(xy[mesh.parent[:, :3], 1], axis=1), mesh.order**2)
+        divisor = 40 if mesh.order == 2 else 80
+        critical = (
+            h**2
+            * (62.4 / (law.K + 4 * law.G / 3) + self.materials.values("ss"))
+            / (divisor * mesh.k[:, 1])
+        )
+        limit = np.max(critical[wet], initial=0.0)
+        if self.duration < limit:
+            self.warnings.append(
+                f"Step below the 1D consolidation screening time ({limit:.3g} days). Check for pressure oscillations and refine the mesh."
             )
-            limit = np.max(critical[wet], initial=0.0)
-            if a["days"] / a["steps"] < limit:
-                warnings.append(
-                    f"Step below the 1D consolidation screening time ({limit:.3g} days). Check for pressure oscillations and refine the mesh."
-                )
-    trace = []
-    dynamics = None
-    duration = a["days"] / a["steps"]
-    previous_fraction = 0.0
-    if not only_flow and a["thermal"] == "advection" and a["flow"] == "line":
-        raise ValueError("Select a flow solution to compute heat advection.")
-    for j in range(1, a["steps"] + 1):
-        if check:
-            check()
-        if not joint and (j == 1 or a["flow"] in ("transient", "richards_biot")):
-            state["head"], err = hydraulics(mesh, a, heads, source, state["head"])
-            balance = max(balance, err)
-        p = pressure()
-        if not only_flow:
-            body = setup(p)
-            f = min(1.0, j / (a["steps"] * a["ramp"])) if a["ramp"] else 1.0
-            force = gravity() + start_load * (1 - f) + loads * f + body.Q @ p
-            if ties:
-                body.ties = ties
-                ties.fraction = f
-            if contact:
-                body.contact = contact
-                contact.fraction = f
-            for m in ([] if contact else members.values()):
+
+    def _force(self, body, fraction):
+        """Interpolate external loads and assemble member reactions for this step."""
+        force = (
+            self._gravity(body)
+            + self.start_load * (1 - fraction)
+            + self.loads * fraction
+            + body.Q @ self.pressure
+        )
+        if self.ties:
+            body.ties = self.ties
+            self.ties.fraction = fraction
+        if self.contact:
+            body.contact = self.contact
+            self.contact.fraction = fraction
+        else:
+            for m in self.members.values():
                 P, K = m["P"], m["K"]
                 body.members += P.T @ K @ P
                 force -= P.T @ (K @ m["local"])
-            dt = duration if a["coupled"] else None
-            strain = fluid = 0.0
-            iterate_heat = joint and a["thermal"] in ("advection", "freezing")
-            if a["thermal"] != "off" and not iterate_heat:
-                before = state["temperature"]
-                flux = None
-                if a["thermal"] == "advection":
-                    flux = mesh.darcy_flux(state["head"])
-                    if rich:
-                        psi = (state["head"] - xy[:, 1])[mesh.cells].mean(1)
-                        for selection, curve in mesh.groups:
-                            flux[selection] *= curve(psi[selection])[0][:, None]
-                wet = p[mesh.cells].max(axis=1) > 0
-                porosity = prop("theta_s")
-                latent = 8990.0 * porosity * wet if a["thermal"] == "freezing" else None
-                state["temperature"] = temperature(
-                    mesh,
-                    before,
-                    prop("heat_k"),
-                    prop("heat_c"),
-                    a["temp_top"],
-                    a["temp_base"],
-                    None if a["thermal"] == "steady" else duration,
-                    flux,
-                    latent=latent,
-                )
-                strain, fluid = thermal_load(
-                    mesh,
-                    state["temperature"] - before,
-                    prop("expansion") * 1e-6,
-                    porosity,
-                    a["water_expansion"] * 1e-6,
-                    wet,
-                )
-            imposed = None
-            if a["top_shift"]:
-                imposed = np.zeros(2 * len(xy))
-                imposed[2 * mesh.top + 1] = (
-                    -a["top_shift"] * (f - previous_fraction) / 12
-                )
-                previous_fraction = f
-            if a["dynamic"]:
-                if dynamics is None:
-                    added = csr_matrix(body.members.shape)
-                    if not contact:
-                        for m in members.values():
-                            added += m["P"].T @ m["mass"] @ m["P"]
-                    dynamics = Newmark(body, weight(), a, added_mass=added)
-                    state["velocity"][fixed] = 0.0
-                    init_force = force.copy()
-                    if a["ramp"]:
-                        init_force -= f * (loads - start_load)
-                    if dt is not None:
-                        init_force += body.Q @ state["excess"]
-                    if ties:
-                        ties.fraction = 0.0 if a["ramp"] else f
-                        init_force -= ties.evaluate(np.zeros(2 * len(xy)))[0]
-                        ties.fraction = f
-                    if contact:
-                        contact.fraction = 0.0 if a["ramp"] else f
-                        init_force -= contact.initialize_dynamics(dynamics)
-                        contact.fraction = f
-                    dynamics.start(state, body, init_force)
-                    h = (
-                        2
-                        * mesh.area
-                        / np.linalg.norm(
-                            np.diff(xy[mesh.cells[:, [0, 1, 2, 0]]], axis=1), axis=2
-                        ).max(1)
-                    )
-                    cp = np.sqrt((law.K + 4 * law.G / 3) * G / weight())
-                    limit = np.min(h / cp)
-                    if dynamics.dt > limit:
-                        warnings.append(
-                            f"Dynamic step exceeds the minimum element P-wave transit time ({limit:.3g} s). Refine time sampling."
-                        )
-                    if (
-                        not a["motion"]
-                        and a["frequency"] * dynamics.dt >= 0.5
-                        and a["accel"]
-                    ):
-                        raise ValueError(
-                            "Harmonic input at or above Nyquist. Increase steps."
-                        )
-                force = dynamics.prepare(state, body, force, j)
-                if contact:
-                    contact.prepare(dynamics, j)
-            flow = None
-            if joint:
-                flow = RichardsBalance(
-                    body,
-                    state["head"] + state["excess"] / 62.4,
-                    heads,
-                    source,
-                    duration,
-                    p,
-                    prop("theta_s"),
-                    (
-                        state["temperature"]
-                        if a["thermal"] != "off" and not iterate_heat
-                        else None
-                    ),
-                    a["change_k"],
-                    state["volumetric"],
-                )
-            if iterate_heat:
-                from fem_thermal import coupled_step
+        return force
 
-                du, stress, dp, mult, _, err = coupled_step(
-                    body, state, flow, force, dt, imposed, a, prop
-                )
-            elif finite:
-                du, stress, volume_ratio, err = finite.solve(
-                    state["u"].ravel(), force, imposed
-                )
-                mult = getattr(finite, "mult", np.zeros(len(mesh.cells)))
-                dp = np.zeros(len(xy))
-            else:
-                du, stress, dp, mult, _, err = body.increment(
-                    state["stress"],
-                    force,
-                    state["excess"],
-                    dt,
-                    strain=strain,
-                    fluid=fluid,
-                    imposed=imposed,
-                    richards=flow,
-                )
-            state["volumetric"] += np.einsum(
-                "ei,ei->e", body.B[:, :3].sum(axis=1), du[body.dofs]
+    def _thermal_load(self):
+        options, state, mesh = self.options, self.state, self.mesh
+        prop = self.materials.values
+        before = state["temperature"]
+        flux = None
+        if options["thermal"] == "advection":
+            flux = mesh.darcy_flux(state["head"])
+            if options["flow"] in _RICHARDS:
+                psi = (state["head"] - mesh.xy[:, 1])[mesh.cells].mean(1)
+                for selection, curve in mesh.groups:
+                    flux[selection] *= curve(psi[selection])[0][:, None]
+        wet = self.pressure[mesh.cells].max(axis=1) > 0
+        porosity = prop("theta_s")
+        latent = 8990.0 * porosity * wet if options["thermal"] == "freezing" else None
+        state["temperature"] = temperature(
+            mesh,
+            before,
+            prop("heat_k"),
+            prop("heat_c"),
+            options["temp_top"],
+            options["temp_base"],
+            None if options["thermal"] == "steady" else self.duration,
+            flux,
+            latent=latent,
+        )
+        return thermal_load(
+            mesh,
+            state["temperature"] - before,
+            prop("expansion") * 1e-6,
+            porosity,
+            options["water_expansion"] * 1e-6,
+            wet,
+        )
+
+    def _start_dynamics(self, body, force, fraction):
+        options, state, xy = self.options, self.state, self.mesh.xy
+        ties, contact = self.ties, self.contact
+        added = csr_matrix(body.members.shape)
+        if not contact:
+            for m in self.members.values():
+                added += m["P"].T @ m["mass"] @ m["P"]
+        dynamics = Newmark(body, self._unit_weight(), options, added_mass=added)
+        state["velocity"][self.fixed] = 0.0
+        init_force = force.copy()
+        if options["ramp"]:
+            init_force -= fraction * (self.loads - self.start_load)
+        if options["coupled"]:
+            init_force += body.Q @ state["excess"]
+        if ties:
+            ties.fraction = 0.0 if options["ramp"] else fraction
+            init_force -= ties.evaluate(np.zeros(2 * len(xy)))[0]
+            ties.fraction = fraction
+        if contact:
+            contact.fraction = 0.0 if options["ramp"] else fraction
+            init_force -= contact.initialize_dynamics(dynamics)
+            contact.fraction = fraction
+        dynamics.start(state, body, init_force)
+        self.dynamics = dynamics
+        self._check_wave_resolution(dynamics.dt)
+
+    def _check_wave_resolution(self, dt):
+        mesh, xy, law, options = self.mesh, self.mesh.xy, self.law, self.options
+        h = (
+            2
+            * mesh.area
+            / np.linalg.norm(
+                np.diff(xy[mesh.cells[:, [0, 1, 2, 0]]], axis=1), axis=2
+            ).max(1)
+        )
+        cp = np.sqrt((law.K + 4 * law.G / 3) * G / self._unit_weight())
+        limit = np.min(h / cp)
+        if dt > limit:
+            self.warnings.append(
+                f"Dynamic step exceeds the minimum element P-wave transit time ({limit:.3g} s). Refine time sampling."
             )
-            if joint:
-                state["head"] = dp
-                balance = max(balance, flow.balance)
-                p = flow.pressure
-                dp = np.zeros_like(p)
-            residual = max(residual, err)
-            state["stress"] = stress
-            state["excess"] = dp
-            state["plastic"] += mult
-            state["u"] += du.reshape(-1, 2)
-            if dynamics:
-                dynamics.accept(state, du, j)
-            for m in ([] if contact else members.values()):
-                m["local"] += m["P"] @ du
+        if (
+            not options["motion"]
+            and options["frequency"] * dt >= 0.5
+            and options["accel"]
+        ):
+            raise ValueError("Harmonic input at or above Nyquist. Increase steps.")
+
+    def _flow_balance(self, body, heads, source):
+        state, options = self.state, self.options
+        return RichardsBalance(
+            body,
+            state["head"] + state["excess"] / 62.4,
+            heads,
+            source,
+            self.duration,
+            self.pressure,
+            self.materials.values("theta_s"),
+            (
+                state["temperature"]
+                if options["thermal"] != "off" and not self.iterate_heat
+                else None
+            ),
+            options["change_k"],
+            state["volumetric"],
+        )
+
+    def _increment(self, body, force, imposed, strain, fluid):
+        options, state = self.options, self.state
+        dt = self.duration if options["coupled"] else None
+        if self.iterate_heat:
+            from fem_thermal import coupled_step
+
+            return coupled_step(
+                body,
+                state,
+                self.flow,
+                force,
+                dt,
+                imposed,
+                options,
+                self.materials.values,
+            )
+        if self.finite:
+            du, stress, self.volume_ratio, err = self.finite.solve(
+                state["u"].ravel(), force, imposed
+            )
+            mult = getattr(self.finite, "mult", np.zeros(len(self.mesh.cells)))
+            return du, stress, np.zeros(len(self.mesh.xy)), mult, None, err
+        return body.increment(
+            state["stress"],
+            force,
+            state["excess"],
+            dt,
+            strain=strain,
+            fluid=fluid,
+            imposed=imposed,
+            richards=self.flow,
+        )
+
+    def advance(self, step, heads, source):
+        options, state = self.options, self.state
+        self.pressure = self._pressure()
+        self.body = body = self._body(self.pressure, self.fixed)
+        fraction = (
+            min(1.0, step / (options["steps"] * options["ramp"]))
+            if options["ramp"]
+            else 1.0
+        )
+        force = self._force(body, fraction)
+        strain = fluid = 0.0
+        if options["thermal"] != "off" and not self.iterate_heat:
+            strain, fluid = self._thermal_load()
+        imposed = None
+        if options["top_shift"]:
+            imposed = np.zeros(2 * len(self.mesh.xy))
+            imposed[2 * self.mesh.top + 1] = (
+                -options["top_shift"] * (fraction - self.previous_fraction) / 12
+            )
+            self.previous_fraction = fraction
+        if options["dynamic"]:
+            if self.dynamics is None:
+                self._start_dynamics(body, force, fraction)
+            force = self.dynamics.prepare(state, body, force, step)
+            if self.contact:
+                self.contact.prepare(self.dynamics, step)
+        if self.joint:
+            self.flow = self._flow_balance(body, heads, source)
+        du, stress, dp, mult, _, err = self._increment(
+            body, force, imposed, strain, fluid
+        )
+        state["volumetric"] += np.einsum(
+            "ei,ei->e", body.B[:, :3].sum(axis=1), du[body.dofs]
+        )
+        if self.joint:
+            state["head"] = dp
+            self.balance = max(self.balance, self.flow.balance)
+            self.pressure = self.flow.pressure
+            dp = np.zeros_like(self.pressure)
+        self.residual = max(self.residual, err)
+        state["stress"] = stress
+        state["excess"] = dp
+        state["plastic"] += mult
+        state["u"] += du.reshape(-1, 2)
+        if self.dynamics:
+            self.dynamics.accept(state, du, step)
+        if not self.contact:
+            for member in self.members.values():
+                member["local"] += member["P"] @ du
+
+
+def _solve(s, old, only_flow, stations, check, refinements, safety):
+    """Solve one stage on one mesh, without retry or adaptive refinement."""
+    options = _stage_options(s, old, only_flow, safety)
+    mesh, heads, source = section_mesh(
+        s,
+        options["mesh"],
+        options["flow"] in _RICHARDS,
+        stations,
+        graded=not options["dynamic"] and (options["coupled"] or options["order"] == 1),
+        refinements=refinements,
+        order=options["order"],
+    )
+    state = _initial_state(s, options, old, mesh, only_flow, safety)
+    warnings = []
+    if options["dynamic"] and options["viscous"] == "free_field":
+        warnings.append(
+            "Free-field boundaries use elastic side columns initialized at rest. Check edge stratigraphy and wave resolution."
+        )
+    mechanics = None if only_flow else _Mechanics(s, options, state, warnings, safety)
+    if refinements:
+        warnings.append(
+            f"Adaptive refinement · {len(refinements)} pass(es), {len(mesh.xy)} nodes."
+        )
+    if mechanics:
+        mechanics.initialize(s, old, safety)
+    trace = []
+    balance = 0.0
+    joint = mechanics is not None and mechanics.joint
+    if (
+        not only_flow
+        and options["thermal"] == "advection"
+        and options["flow"] == "line"
+    ):
+        raise ValueError("Select a flow solution to compute heat advection.")
+    for j in range(1, options["steps"] + 1):
+        if check:
+            check()
+        if not joint and (j == 1 or options["flow"] in ("transient", "richards_biot")):
+            state["head"], err = hydraulics(mesh, options, heads, source, state["head"])
+            balance = max(balance, err)
+        if mechanics:
+            mechanics.advance(j, heads, source)
         trace.append(
             [
-                j * a["days"] / a["steps"],
+                j * options["days"] / options["steps"],
                 float(state["head"].min()),
                 float(state["head"].max()),
                 float(-12 * state["u"][:, 1].min()),
                 float(state["excess"].max()),
             ]
         )
-    state["members"] = members
-    fields = {"head": state["head"], "psi": state["head"] - xy[:, 1]}
-    if a["flow"] == "darcy" and fields["psi"].min() < -1e-6:
-        warnings.append(
-            "Negative pressure head in saturated flow. Check Richards flow."
-        )
-    if a["flow"] == "line" and a["drains"]:
-        warnings.append(
-            "With drawn water, internal drains fix excess pressure at zero. A flow solution is required to apply their prescribed total head."
-        )
-    if a["flow"] == "line" and any(
-        b["kind"] in ("head", "flux") for b in s["conditions"]
-    ):
-        warnings.append("Drawn water line selected. Flow boundaries ignored.")
-    if old and not np.array_equal(old["mesh"].xy, xy):
-        warnings.append(
-            "Mesh changed. History was interpolated. Check transfer sensitivity."
-        )
-    if not only_flow:
-        if any(
-            on and cad.kind(key) == "wall" and s[key]["q"]
-            for key, on in s["enabled"].items()
-        ):
-            warnings.append(
-                "Wall calculator surcharge is excluded. Use an explicit surface load for FEM."
-            )
-        if not a["interaction"] and any(s["enabled"].values()):
-            warnings.append(
-                "Member stiffness off. Pile shear and footing pressure still apply."
-            )
-        fields.update(
-            settlement=-12 * state["u"][:, 1],
-            step=-12 * (state["u"] - initial)[:, 1],
-            lateral=12 * state["u"][:, 0],
-            excess=state["excess"],
-            pore=p + state["excess"],
-            vertical=-state["stress"][:, 1],
-            horizontal=-state["stress"][:, 0],
-            shear=state["stress"][:, 3],
-            plastic=state["plastic"],
-        )
-        if joint:
-            fields["relative_k"] = flow.factor
-            fields["saturation"] = retention(mesh, state["head"])[2]
-            warnings.append(
-                "Richards–Biot solves total head directly. Excess is zero by convention. Head, internal drain and flux boundaries control drainage."
-            )
-        if mesh.radial:
-            fields["hoop"] = -state["stress"][:, 2]
-        if a["suction"]:
-            fields["effective_pressure"] = fields["pore"]
-            fields["pore"] = 62.4 * fields["psi"] + state["excess"]
-        if state["heated"]:
-            fields["temperature"] = state["temperature"]
-            if a["thermal"] == "freezing":
-                fields["ice_fraction"] = np.clip(-state["temperature"], 0.0, 1.0)
-            if joint and iterate_heat:
-                from fem_thermal import vapor_density
 
-                fields["vapor"] = 1000 * vapor_density(
-                    state["temperature"], fields["psi"]
-                )
-        state["pc"].fill(0)
-        state["void"].fill(0)
-        state["advanced"].fill(0)
-        state["delayed"].fill(0)
-        for ids, material in getattr(law, "groups", []):
-            if isinstance(material, hard.HistoryLaw):
-                h = material.history
-                state["advanced"][ids] = h
-                if isinstance(material, (hard.CapLaw, hard.SekiguchiOhta)):
-                    state["pc"][ids] = h[:, hard.PC]
-                    fields["pc"] = state["pc"]
-                if h[0, hard.FAMILY] == 6:
-                    from fem_concrete import AGE, CRACK, CRUSH
-
-                    for name, col, scale in [
-                        ("concrete_age", AGE, 1.0),
-                        ("crack_strain", CRACK, 100.0),
-                        ("crush_strain", CRUSH, 100.0),
-                    ]:
-                        fields.setdefault(name, np.zeros(len(mesh.cells)))[ids] = (
-                            scale * h[:, col]
-                        )
-                    continue
-                for name, col, scale in [
-                    ("hardening", hard.SHEAR, 100.0),
-                    ("compaction", hard.BULK, 100.0),
-                    ("reversals", hard.REVERSALS, 1.0),
-                ]:
-                    fields.setdefault(name, np.zeros(len(mesh.cells)))[ids] = (
-                        scale * h[:, col]
-                    )
-            if isinstance(material, CamClay):
-                state["pc"][ids] = material.pc
-                state["void"][ids] = material.void
-                fields["pc"] = state["pc"]
-                fields["void"] = np.where(state["void"] > 0, state["void"], prop("e0"))
-            if isinstance(material, DelayedElastic):
-                state["delayed"][ids] = material.history
-                fields["creep_vertical"] = -100 * state["delayed"][:, 1]
-        if dynamics:
-            fields["pga"] = dynamics.peak
-            if a["motion_secondary"]:
-                fields["pga_secondary"] = dynamics.peak_other
-            fields["velocity"] = state["velocity"][:, dynamics.axis]
-        if not a["suction"] and fields["pore"].min() < -0.01:
-            warnings.append(
-                "Negative combined pressure. Check saturation and pressure oscillations."
+    state["members"] = mechanics.members if mechanics else {}
+    fields = stage_results.flow_fields(s, state, old, warnings)
+    actions = {}
+    if mechanics:
+        stage_results.mechanical_fields(s, state, fields, mechanics, warnings)
+        if safety:
+            fields, ssr = stage_results.strength_reduction(
+                mechanics.body,
+                state,
+                fields,
+                mechanics.reduction_law,
+                options,
+                check,
+                warnings,
             )
-        if finite:
-            fields["volume_ratio"] = volume_ratio
-        elif np.max(abs(state["u"])) > 0.02 * np.ptp(xy[:, 1]):
-            warnings.append("Large displacement. Check small-strain validity.")
-    if safety:
-        # The elastic predictor balances current loads, member forces and
-        # fixed pressures. Only incremental member stiffness enters the trials.
-        from fem_reduction import search
-
-        ssr, mechanism, movement = search(
-            body,
-            state["stress"],
-            body.internal(state["stress"]),
-            reduction_law,
-            a,
-            check,
+        actions = stage_results.member_actions(
+            state, mechanics.contact, mechanics.ties, warnings
         )
-        fields = {
-            "head": fields["head"],
-            "psi": fields["psi"],
-            "mechanism": mechanism,
-            "movement": movement,
-        }
-        if ssr["upper"] is not None and ssr["upper"] <= 1:
-            warnings.insert(
-                0,
-                "Sustained movement at or below original strength. Review slope stability.",
-            )
-        elif (
-            ssr["lower"] is not None
-            and ssr["upper"] is not None
-            and ssr["lower"] <= 1 <= ssr["upper"]
-        ):
-            warnings.insert(
-                0, "The strength bracket includes unity. Refine the analysis."
-            )
-        if ssr["factor"] is None:
-            warnings.append(
-                "Strength reduction unresolved. Inspect trial evidence and refine mesh or increase iterations."
-            )
-        if ssr["upper"] is None:
-            warnings.append(
-                "No sustained flow observed. Map shows the last trial only."
-            )
-    actions = {
-        key: {
-            "ends": m["ends"],
-            "forces": (m["K"] @ m["local"]).reshape(-1, 2).tolist(),
-        }
-        for key, m in members.items()
-    }
-    if contact:
-        for key, m in members.items():
-            if "beam" in m:
-                actions[key]["forces"] = m["action"].reshape(-1, 2).tolist()
-                actions[key]["moments"] = m["beam"].moment.tolist()
-            if key.startswith("pile") and "toe" in m:
-                actions[key]["toe_lb"] = float(m["toe"] * m["object"]["spacing"])
-            if "gap" in m:
-                actions[key]["contact"] = {
-                    "gap_in": (12 * m["gap"]).tolist(),
-                    "slip_in": (12 * m["slip"]).tolist(),
-                    "tractions_psf": m["traction"].tolist(),
-                }
-            else:
-                actions[key]["pullout_in"] = 12 * float(m["draw"])
-                if m["draw"] > 0:
-                    warnings.append(f"{cad.title(key)} reached its pullout limit.")
-    if ties:
-        actions.update(ties.actions())
-        state["ties"] = ties.history()
+        balance = max(balance, mechanics.balance)
     record = {
-        "nodes": xy.tolist(),
+        "nodes": mesh.xy.tolist(),
         "cells": mesh.cells.tolist(),
         "fields": {k: v.tolist() for k, v in fields.items()},
         "history": trace,
         "actions": actions,
         "balance": balance,
-        "residual": float(residual),
+        "residual": float(mechanics.residual) if mechanics else 0.0,
         "warnings": warnings,
     }
+    dynamics = mechanics.dynamics if mechanics else None
     record["radial"] = mesh.radial
     if dynamics:
         record["motion"] = {
             "incident": dynamics.incident,
             "probe": dynamics.probe,
-            "axis": a["axis"],
+            "axis": options["axis"],
             "trace": dynamics.trace,
         }
     if safety:

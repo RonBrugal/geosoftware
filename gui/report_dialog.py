@@ -5,14 +5,15 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from gui import cad
-from gui.calculation_report import DEFAULTS, SECTIONS, build_report, summary
+from gui.calculation_report import build_report, summary
 from gui.hover_help import describe
 from gui.qt import Qt
 from gui.qt import QtCore as C
 from gui.qt import QtGui as G
 from gui.qt import QtPrintSupport as P
 from gui.qt import QtWidgets as W
-from gui.report_data import IDENTITY, write_package
+from gui.report_data import write_package
+from gui.report_schema import IDENTITY, REPORT_SECTIONS
 from gui.site_editor import button, caption, row
 
 
@@ -30,6 +31,26 @@ class ReportDialog(W.QDialog):
         self.controls = {}
         self.details = {}
         main = W.QVBoxLayout(self)
+        main.addLayout(self._toolbar())
+        body = W.QHBoxLayout()
+        main.addLayout(body, 1)
+        tabs = W.QTabWidget()
+        tabs.setFixedWidth(348)
+        body.addWidget(tabs)
+        tabs.addTab(self._scrollable(self._contents()), "Contents")
+        tabs.addTab(self._scrollable(self._project_details()), "Project details")
+        body.addLayout(self._preview_layout(), 1)
+        self.rebuild()
+
+    @staticmethod
+    def _scrollable(widget):
+        scroll = W.QScrollArea()
+        scroll.setFrameShape(W.QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(widget)
+        return scroll
+
+    def _toolbar(self):
         top = W.QHBoxLayout()
         title = W.QLabel("Calculation review")
         title.setObjectName("sectionTitle")
@@ -59,12 +80,9 @@ class ReportDialog(W.QDialog):
         self.pdf_btn.setObjectName("primary")
         for widget in (self.print_btn, self.package_btn, self.pdf_btn):
             top.addWidget(widget)
-        main.addLayout(top)
-        body = W.QHBoxLayout()
-        main.addLayout(body, 1)
-        tabs = W.QTabWidget()
-        tabs.setFixedWidth(348)
-        body.addWidget(tabs)
+        return top
+
+    def _contents(self):
         contents = W.QWidget()
         form = W.QVBoxLayout(contents)
         form.addWidget(caption("CONSTRUCTION STAGES"))
@@ -76,7 +94,7 @@ class ReportDialog(W.QDialog):
             "Check each stage to include. The count is the number of stored calculation records.",
         )
         for i, (stage, record) in enumerate(
-            zip(project["site"]["stages"], project["results"])
+            zip(self.project["site"]["stages"], self.project["results"], strict=True)
         ):
             count = len(list(summary(record)))
             item = W.QListWidgetItem(
@@ -105,23 +123,11 @@ class ReportDialog(W.QDialog):
             )
         )
         form.addWidget(caption("PRINT SECTIONS"))
-        tips = [
-            "Draw the fitted model with stations, geometry, polygons, enabled objects, loads and boundary conditions.",
-            "Include primary material parameters and field boring values.",
-            "List all saved material parameters, including inactive defaults. This can add several pages.",
-            "List stage solver options and available settings recorded by the panels.",
-            "Include field extrema, their node or cell indices, and peak member actions.",
-            "List stage histories, time traces and strength-reduction trials. Long records can add many pages.",
-            "Include stored slope, solid and supplementary calculation output and warnings.",
-            "Show key FEM field maps and stored panel figures in the enabled analysis sections.",
-            "Generate maps of every stored 2D FEM field, including nodal and cell quantities. This can add many pages.",
-            "Include critical 2D slice geometry and forces where captured. This also includes the slope panel.",
-        ]
-        for (key, name), tip in zip(SECTIONS.items(), tips, strict=True):
-            box = W.QCheckBox(name)
-            describe(box, tip)
+        for key, section in REPORT_SECTIONS.items():
+            box = W.QCheckBox(section.label)
+            describe(box, section.description)
             self.controls[key] = box
-            box.setChecked(key in DEFAULTS)
+            box.setChecked(section.enabled)
             box.toggled.connect(self.changed)
             form.addWidget(box)
         msg = W.QLabel(
@@ -130,20 +136,14 @@ class ReportDialog(W.QDialog):
         msg.setWordWrap(True)
         msg.setObjectName("hint")
         form.addWidget(msg)
+        return contents
 
-        def add_tab(widget, name):
-            scroll = W.QScrollArea()
-            scroll.setFrameShape(W.QFrame.Shape.NoFrame)
-            scroll.setWidgetResizable(True)
-            scroll.setWidget(widget)
-            tabs.addTab(scroll, name)
-
-        add_tab(contents, "Contents")
+    def _project_details(self):
         identity = W.QWidget()
         form = W.QVBoxLayout(identity)
         for key, label in IDENTITY.items():
             form.addWidget(caption(label))
-            v = project.get("report", {}).get(key, "")
+            v = self.project.get("report", {}).get(key, "")
             if key == "notes":
                 field = W.QPlainTextEdit()
                 field.setPlainText(v)
@@ -173,10 +173,10 @@ class ReportDialog(W.QDialog):
         msg.setObjectName("small")
         msg.setWordWrap(True)
         form.addWidget(msg)
-        add_tab(identity, "Project details")
+        return identity
 
+    def _preview_layout(self):
         view = W.QVBoxLayout()
-        body.addLayout(view, 1)
         self.page = W.QComboBox()
         self.page.setMinimumWidth(100)
         self.page.setSizeAdjustPolicy(
@@ -224,7 +224,7 @@ class ReportDialog(W.QDialog):
             button("Close", self.reject, "Close the report and return to the model.")
         )
         view.addLayout(footer)
-        self.rebuild()
+        return view
 
     def select(self, all_stages):
         for i in range(self.stages.count()):

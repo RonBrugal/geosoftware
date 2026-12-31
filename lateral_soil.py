@@ -1,8 +1,9 @@
 """Lateral soil backbones. US customary units throughout except inside Rollins.
 Equations and chart sources are listed in LATERAL_PILES.md.
 """
-from dataclasses import dataclass
+import itertools
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from scipy.optimize import brentq
@@ -209,21 +210,34 @@ def equivalent_tops(layers, build):
     """Georgiadis. Equate cumulative ultimate resistance at every interface.
     'build' evaluates the homogeneous profile of one material at virtual depth.
     """
-    tops = [0.]
+    tops = [0.0]
+
     def integral(lay, depth):
         if depth == 0:
-            return 0.
+            return 0.0
         # Composite midpoint quadrature avoids sampling either side of a contact.
-        return depth/256 * sum(build(lay, (i+.5)*depth/256).limit for i in range(256))
-    for above, below in zip(layers, layers[1:]):
-        if 'elastic' in (above['model'], below['model']):
-            raise ValueError("Georgiadis requires finite soil resistance in every layer.")
-        end = tops[-1] + above['thickness']
+        return (
+            depth
+            / 256
+            * sum(build(lay, (i + 0.5) * depth / 256).limit for i in range(256))
+        )
+
+    def residual(depth, layer, force):
+        return integral(layer, depth) - force
+
+    for above, below in itertools.pairwise(layers):
+        if "elastic" in (above["model"], below["model"]):
+            raise ValueError(
+                "Georgiadis requires finite soil resistance in every layer."
+            )
+        end = tops[-1] + above["thickness"]
         force = integral(above, end)
         upper = end
         while integral(below, upper) < force:
             upper *= 2
             if upper > 1e6:
-                raise ValueError("Cannot bracket the equivalent depth. Check layer strengths.")
-        tops.append(brentq(lambda x: integral(below, x)-force, 0., upper))
+                raise ValueError(
+                    "Cannot bracket the equivalent depth. Check layer strengths."
+                )
+        tops.append(brentq(residual, 0.0, upper, args=(below, force)))
     return tops

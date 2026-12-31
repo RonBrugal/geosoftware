@@ -6,8 +6,9 @@ capacity.
 """
 import math
 import warnings
+from typing import ClassVar
+
 import numpy as np
-from typing import List
 
 from caquot_kerisel import CaquotKerisel, caquot_kerisel
 from cli import print_header
@@ -136,10 +137,10 @@ class LateralEarthPressure:
     - Braced-excavation apparent-pressure envelope: Peck (1969)
     """
 
-    def __init__(self, soil_layers: List[Stratums_and_SoilProps], wall_height: float,
-                 theory: str = 'rankine', line_loads: List[LineLoad] = None,
-                 distributed_loads: List[DistributedLoad] = None,
-                 struts: List[Strut] = None, wall_type: str = 'retaining',
+    def __init__(self, soil_layers: list[Stratums_and_SoilProps], wall_height: float,
+                 theory: str = 'rankine', line_loads: list[LineLoad] | None = None,
+                 distributed_loads: list[DistributedLoad] | None = None,
+                 struts: list[Strut] | None = None, wall_type: str = 'retaining',
                  uniform_surcharge: float = 0., surcharge_method: str = 'caltrans',
                  layer_cohesion_in_ksf: bool = False):
         """
@@ -795,7 +796,7 @@ class TiebackAnchorCapacity:
     # this file (see Stratums_and_SoilProps.SOIL_PROPERTIES). These are typical FHWA
     # values for preliminary design ONLY and must be confirmed by load testing;
     # always overridable via the bond_stress_ult argument.
-    SOIL_GROUT_BOND_ULT = {
+    SOIL_GROUT_BOND_ULT: ClassVar[dict[int, float]] = {
         1: 100.0,  # Sand (NC)
         2: 75.0,   # Sand (saturated)
         3: 120.0,  # Sand (OC)
@@ -805,10 +806,10 @@ class TiebackAnchorCapacity:
     }
 
     # Area per prestressing strand (in^2) by nominal diameter (in)
-    STRAND_AREA = {0.5: 0.153, 0.6: 0.217}
+    STRAND_AREA: ClassVar[dict[float, float]] = {0.5: 0.153, 0.6: 0.217}
 
     # Default ultimate tensile strength f_pu (ksi) by tendon type
-    TENDON_FPU = {'strand': 270.0, 'bar': 150.0}
+    TENDON_FPU: ClassVar[dict[str, float]] = {'strand': 270.0, 'bar': 150.0}
 
     def __init__(self, bond_length, bond_diameter, soil_type=None, bond_stress_ult=None,
                  fs_geo=2.0, inclination_deg=15.0, tendon_type='strand',

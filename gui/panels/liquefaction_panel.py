@@ -1,11 +1,11 @@
 """Liquefaction triggering panel (Youd et al. 2001), consuming borings_data."""
 import csv
 
-from gui.panels.boring_panel import BoringPanel
-from gui.qt import QtWidgets
 from gui.hover_help import action_button
-from gui.widgets import Field
+from gui.panels.boring_panel import BoringPanel
 from gui.plots import draw_liquefaction
+from gui.qt import QtWidgets
+from gui.widgets import Field
 from liquefaction import Liquefaction, StressProfile
 
 

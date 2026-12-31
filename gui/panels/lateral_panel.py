@@ -1,10 +1,10 @@
 """Uniform-soil pressure profiles and horizontal design loads in US units."""
 import math
 
-from gui.panels.base_panel import BasePanel
-from gui.widgets import Field
-from gui.plots import draw_lateral_pressure
 from caquot_kerisel import caquot_kerisel
+from gui.panels.base_panel import BasePanel
+from gui.plots import draw_lateral_pressure
+from gui.widgets import Field
 from lateral_earth_pressures import LateralEarthPressure, Strut, integrate_pressure
 from soil_properties import Stratums_and_SoilProps
 

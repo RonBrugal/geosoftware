@@ -4,32 +4,20 @@ import base64
 import csv
 import io
 import json
-import math
 from datetime import datetime
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 
 from gui import result_store
-from gui.qt import QtCore as C
-from gui.qt import QtGui as G
-
-TASKS = {
-    "analysis": "2D FEM · Deformation",
-    "hydraulic": "2D FEM · Groundwater",
-    "safety": "2D FEM · Strength reduction",
-    "quick": "Darcy flow",
-}
-IDENTITY = {
-    "number": "Project number",
-    "client": "Client",
-    "location": "Location",
-    "author": "Prepared by",
-    "checker": "Reviewer",
-    "revision": "Revision",
-    "notes": "Scope and design assumptions",
-}
-TABLES = {"slices", "columns", "solid_nodes", "tetrahedra"}
+from gui.report_schema import IDENTITY as IDENTITY
+from gui.report_schema import TABLES as TABLES
+from gui.report_schema import (
+    TASKS,
+    validate_capture,
+)
+from gui.report_schema import check_identity as check_identity
+from gui.report_schema import plot_image as plot_image
 
 
 def panel_tables(key, ctx):
@@ -170,81 +158,6 @@ def capture(panel, ctx, note):
         item["tables"] = {}
         item["note"] += " Additional plot or numeric table unavailable."
     return item
-
-
-def plot_image(capture):
-    raw = base64.b64decode(capture["plot"], validate=True)
-    device = C.QBuffer()
-    device.setData(raw)
-    device.open(C.QIODevice.OpenModeFlag.ReadOnly)
-    reader = G.QImageReader(device, b"png")
-    reader.setAutoDetectImageFormat(False)
-    size = reader.size()
-    if not size.isValid() or max(size.width(), size.height()) > 2000:
-        raise ValueError("Invalid saved report plot dimensions.")
-    image = reader.read()
-    if image.isNull():
-        raise ValueError("Invalid saved report plot.")
-    return image
-
-
-def validate_capture(data):
-    if not isinstance(data, dict) or not all(
-        isinstance(data[k], str) for k in ("time", "note")
-    ):
-        raise ValueError("Missing report annotations.")
-    if not all(isinstance(data.get(k, ""), str) for k in ("advanced", "plot")):
-        raise ValueError("Invalid report annotations.")
-    if not all(
-        isinstance(row, list) and len(row) == 3 and all(isinstance(v, str) for v in row)
-        for row in data["settings"]
-    ):
-        raise ValueError("Invalid saved calculation settings.")
-    if "plot" in data:
-        if len(data["plot"]) > 12_000_000:
-            raise ValueError("Oversized report plot.")
-        plot_image(data)
-    for key, (header, rows) in data["tables"].items():
-        if (
-            key not in TABLES
-            or not isinstance(header, list)
-            or not 1 <= len(header) <= 24
-            or not all(isinstance(k, str) for k in header)
-            or not isinstance(rows, list)
-            or not 1 <= len(rows) <= 500000
-        ):
-            raise ValueError("Invalid calculation table.")
-        if key == "slices" and not {
-            "local_x_ft",
-            "local_base_ft",
-            "width_ft",
-            "angle_deg",
-            "weight_lb_ft",
-            "u_psf",
-            "effective_normal_lb_ft",
-        }.issubset(header):
-            raise ValueError("Missing slice table headings.")
-        for row in rows:
-            if (
-                not isinstance(row, list)
-                or len(row) != len(header)
-                or any(
-                    v is not None
-                    and (type(v) not in (int, float) or not math.isfinite(v))
-                    for v in row
-                )
-            ):
-                raise ValueError("Invalid calculation table values.")
-
-
-def check_identity(data):
-    if not isinstance(data, dict) or any(
-        k not in IDENTITY
-        or not isinstance(v, str)
-        or len(v) > (5000 if k == "notes" else 120)
-        for k, v in data.items()
-    ):
-        raise ValueError("Invalid report details.")
 
 
 def csv_file(z, path, header, rows):

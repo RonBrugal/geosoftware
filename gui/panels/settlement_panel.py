@@ -2,10 +2,9 @@
 import math
 
 from gui.panels.boring_panel import BoringPanel
+from gui.plots import draw_rigid_settlement, draw_settlement
 from gui.qt import QtWidgets
 from gui.widgets import Field
-from gui.plots import draw_settlement, draw_rigid_settlement
-
 from settlements import MatFoundationSettlement, RigidFoundationSettlement
 
 
@@ -83,14 +82,7 @@ class SettlementPanel(BoringPanel):
             ]
             return (footing, r), lines
 
-        bid = self.current_boring()
-        if bid is None:
-            raise ValueError("No boring selected. Build a profile in the "
-                             "Subsurface (SPT) panel first.")
-        data = self.window_ref.borings_data.get(bid, {})
-        if not data.get("n60_values") or not data.get("E"):
-            raise ValueError(f"Boring '{bid}' has no N60/E profile. "
-                             "Click 'Build profile' in the SPT panel.")
+        bid = self.settlement_boring()
 
         calc = MatFoundationSettlement(
             width=v["width"], length=v["length"], depth=v["depth"],

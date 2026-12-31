@@ -4,8 +4,8 @@ Positive shear and deflection point in the same direction. M = EI y''.
 Positive axial thrust acts in compression. See LATERAL_PILES.md for the
 discretization, scope of the design checks, sources and input conventions.
 """
-from copy import copy
 import math
+from copy import copy
 
 import numpy as np
 from scipy.linalg import solveh_banded
@@ -396,45 +396,75 @@ class LateralPileCapacity:
         """Independent force-controlled points. Constant input moment plus H*e."""
         return [self._at_load(check_value(h, 'Load'), eccentricity) for h in loads]
 
-    def capacity(self, max_load, *, service_limit_in=None, rotation_limit=None,
-                 moment_limit=None, shear_limit=None, eccentricity=0.,
-                 steps=20, safety_factor=1.):
+    def capacity(
+        self,
+        max_load,
+        *,
+        service_limit_in=None,
+        rotation_limit=None,
+        moment_limit=None,
+        shear_limit=None,
+        eccentricity=0.0,
+        steps=20,
+        safety_factor=1.0,
+    ):
         """First limit crossings in a positive lateral load sweep, in lb.
 
         Capacities not reached are None. A numerical stop is never a limit state.
         Safety factor applies to the strength limits only.
         """
-        positive(max_load, 'Search load')
-        check_value(safety_factor, 'Strength safety factor', 1.)
+        positive(max_load, "Search load")
+        check_value(safety_factor, "Strength safety factor", 1.0)
         if not isinstance(steps, int) or steps < 2:
             raise ValueError("Use at least two load steps.")
         if self.head_displacement is not None:
             raise ValueError("Start capacity analysis from a load-controlled pile.")
-        checks = {'movement': (service_limit_in, lambda r: r['y_head_in']),
-                  'rotation': (rotation_limit, lambda r: r['slope'][0]),
-                  'bending': (moment_limit, lambda r: r['M_max']),
-                  'shear': (shear_limit, lambda r: r['V_max'])}
-        checks = {name: (positive(limit, name), get) for name, (limit, get)
-                  in checks.items() if limit is not None}
+        checks = {
+            "movement": (service_limit_in, lambda r: r["y_head_in"]),
+            "rotation": (rotation_limit, lambda r: r["slope"][0]),
+            "bending": (moment_limit, lambda r: r["M_max"]),
+            "shear": (shear_limit, lambda r: r["V_max"]),
+        }
+        checks = {
+            name: (positive(limit, name), get)
+            for name, (limit, get) in checks.items()
+            if limit is not None
+        }
         soil = None if self.M_top else self.plastic_limit(eccentricity)
         if not checks and soil is None:
             raise ValueError("Supply a movement, rotation or structural limit.")
-        end = min(max_load, soil*(1.-1.e-5)) if soil is not None else max_load
+        end = min(max_load, soil * (1.0 - 1.0e-5)) if soil is not None else max_load
         crossings, curve, reason = {}, [], None
+
+        def residual(load, get, limit):
+            return abs(get(self._at_load(load, eccentricity))) - limit
 
         def advance(h):
             r = self._at_load(h, eccentricity)
             for name, (limit, get) in checks.items():
                 if name not in crossings and abs(get(r)) >= limit:
-                    def residual(x):
-                        return abs(get(self._at_load(x, eccentricity))) - limit
-                    crossings[name] = (brentq(residual, curve[-1]['load_lb'], h, xtol=.001)
-                                       if curve else 0.)
-            curve.append(dict(load_lb=float(h), movement_in=r['y_head_in'],
-                              rotation_rad=float(r['slope'][0]), moment_lb_ft=r['M_max'],
-                              shear_lb=r['V_max']))
+                    crossings[name] = (
+                        brentq(
+                            residual,
+                            curve[-1]["load_lb"],
+                            h,
+                            args=(get, limit),
+                            xtol=0.001,
+                        )
+                        if curve
+                        else 0.0
+                    )
+            curve.append(
+                dict(
+                    load_lb=float(h),
+                    movement_in=r["y_head_in"],
+                    rotation_rad=float(r["slope"][0]),
+                    moment_lb_ft=r["M_max"],
+                    shear_lb=r["V_max"],
+                )
+            )
 
-        for h in np.linspace(0., end, steps+1):
+        for h in np.linspace(0.0, end, steps + 1):
             try:
                 advance(h)
             except LateralAnalysisError as exc:
@@ -444,33 +474,47 @@ class LateralPileCapacity:
                 # Resolve a service or structural crossing near the last stable load.
                 high = h
                 for _ in range(10):
-                    mid = (curve[-1]['load_lb']+high)/2
+                    mid = (curve[-1]["load_lb"] + high) / 2
                     try:
                         advance(mid)
                     except LateralAnalysisError:
                         high = mid
                 break
         if soil is not None:
-            crossings['soil'] = soil
-        strength = {k: v for k, v in crossings.items() if k in ('bending', 'shear', 'soil')}
-        service = {k: v for k, v in crossings.items() if k in ('movement', 'rotation')}
+            crossings["soil"] = soil
+        strength = {
+            k: v for k, v in crossings.items() if k in ("bending", "shear", "soil")
+        }
+        service = {k: v for k, v in crossings.items() if k in ("movement", "rotation")}
         ultimate = min(strength.values(), default=None)
-        tested = curve[-1]['load_lb']
+        tested = curve[-1]["load_lb"]
         # A soil-only analytical value cannot resolve untested structural criteria.
-        unresolved_strength = (self.mc is not None or
-                               any(k in checks and k not in crossings for k in ('bending', 'shear')))
+        unresolved_strength = self.mc is not None or any(
+            k in checks and k not in crossings for k in ("bending", "shear")
+        )
         if ultimate is not None and ultimate > tested and unresolved_strength:
             ultimate = None
-        candidates = {**service, **{k: v/safety_factor for k, v in strength.items()}}
+        candidates = {**service, **{k: v / safety_factor for k, v in strength.items()}}
         governing = min(candidates, key=candidates.get) if candidates else None
-        if governing and (candidates[governing] > tested or
-                          (ultimate is None and unresolved_strength and
-                           candidates[governing]*safety_factor > tested)):
+        if governing and (
+            candidates[governing] > tested
+            or (
+                ultimate is None
+                and unresolved_strength
+                and candidates[governing] * safety_factor > tested
+            )
+        ):
             governing = None
-        return dict(curve=curve, limits_lb=crossings, governing=governing,
-                    service_lb=min(service.values(), default=None), ultimate_lb=ultimate,
-                    allowable_lb=candidates.get(governing), stop_reason=reason,
-                    unreached=sorted(set(checks)-crossings.keys()))
+        return dict(
+            curve=curve,
+            limits_lb=crossings,
+            governing=governing,
+            service_lb=min(service.values(), default=None),
+            ultimate_lb=ultimate,
+            allowable_lb=candidates.get(governing),
+            stop_reason=reason,
+            unreached=sorted(set(checks) - crossings.keys()),
+        )
 
     def print_results(self):
         r = self.solve()

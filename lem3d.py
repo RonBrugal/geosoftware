@@ -681,6 +681,246 @@ def section(
     )
 
 
+def _projected_factor(col, center_z, use_moment):
+    """Approximate the factor for ranking only. Final equilibrium uses both axes."""
+    d, e = (col.Hx - col.W * col.gx).sum(), (col.Hy - col.W * col.gy).sum()
+    mag = math.hypot(d, e)
+    if mag <= 1e-8 * col.W.sum():
+        return None
+    d, e = d / mag, e / mag
+    W, Hx, Hy = col.loads(d, e)
+    s = -(d * col.gx + e * col.gy)
+    arm = center_z - col.z if use_moment else 1.0
+    drive = ((W * s + d * Hx + e * Hy) * arm).sum()
+    if use_moment:
+        drive -= (d * col.Mx + e * col.My).sum()
+    if drive <= 0:
+        return None
+    F = 1.0
+    length = np.sqrt(1 + s * s)
+    b = s * col.tan / (length * col.nz)
+    A = col.C + (W / col.nz - col.U) * col.tan
+    for _ in range(6):
+        if np.min(F + b) < 1.0e-5:
+            return None
+        new = (np.maximum(col.C, A * F / (F + b)) * length * arm).sum() / drive
+        F = 0.35 * F + 0.65 * new
+    if not 0 < new < 1e4 or abs(F - new) > 0.12 * new:
+        return None
+    return new
+
+
+class _SurfaceSearch:
+    """Map normalized search coordinates to the grid and retain admissible trials."""
+
+    def __init__(
+        self,
+        grid,
+        methods,
+        family,
+        limits,
+        min_span,
+        crack,
+        floor,
+        free_y,
+        supports,
+        alter,
+        rotate,
+    ):
+        self.grid = grid
+        self.min_span = min_span
+        self.crack, self.floor, self.supports = crack, floor, supports
+        self.free_y, self.alter, self.rotate = free_y, alter, rotate
+        left = grid.x.min() - grid.dx / 2
+        right = grid.x.max() + grid.dx / 2
+        start, end = limits or (left, right)
+        tol = 1e-10 * (right - left)
+        if not left - tol <= start < end <= right + tol:
+            raise ValueError("Search outside model")
+        self.left, self.right = left, right
+        self.start, self.end, self.span = start, end, end - start
+        self.width = grid.dy * len(grid.top)
+        self.mid = grid.y.min() - grid.dy / 2 + self.width / 2
+        self.zrange = np.ptp(grid.top)
+        if self.zrange <= 0 and not any(grid.seismic[:2]):
+            raise InvalidSurface("No slope or lateral loading")
+        self.finite = family != "cylinder"
+        self.ellipsoid = family == "ellipsoid"
+        self.reverse = grid.top[:, 0].mean() > grid.top[:, -1].mean()
+        self.pool = []
+        self.tested = 0
+        self.use_moment = "Janbu" not in methods
+
+    def make(self, v):
+        """Fit a lower shell through two daylight points in the selected cross-section."""
+        grid, mid, width = self.grid, self.mid, self.width
+        a, b, k = v[:3]
+        if a < 0 or b > 1 or b - a < self.min_span or not 0.025 < k < 0.99:
+            return
+        if self.reverse:
+            a, b = 1 - b, 1 - a
+        cy = mid + (v[5] - 0.5) * width * 0.65 if self.free_y else mid
+        j = int(np.argmin(abs(grid.y[:, 0] - cy)))
+        x1, x2 = self.start + self.span * a, self.start + self.span * b
+        h1, h2 = np.interp([x1, x2], grid.x[0], grid.top[j])
+        if abs(h1 - h2) < 0.03 * self.zrange:
+            return
+        cuts = (-np.inf, np.inf)
+        if self.crack:
+            if h2 > h1:
+                h2 -= self.crack
+                cuts = (-np.inf, x2)
+            else:
+                h1 -= self.crack
+                cuts = (x1, np.inf)
+        stretch = np.exp((v[4] - 0.5) * 2.4) if self.ellipsoid else 1.0
+        dx, dz = x2 - x1, (h2 - h1) / stretch
+        factor = 0.25 * (1 / k - k)
+        cx = (x1 + x2) * 0.5 - dz * factor
+        cz = (h1 + h2) * 0.5 + dx * factor * stretch
+        if cz < max(h1, h2):
+            return
+        r = math.hypot(dx, dz) * 0.25 * (k + 1 / k)
+        ry = r if self.finite else np.inf
+        power = 2.0
+        yaw = 0.0
+        if self.ellipsoid:
+            if self.alter and v[6] > 0.3:
+                power = 2 + 5 * (v[6] - 0.3)
+            if self.rotate:
+                yaw = (v[7] - 0.5) * 80
+            # Convert the selected daylight width into a transverse radius.
+            t = (
+                1
+                - ((grid.x[0] - cx) / r) ** 2
+                - (np.maximum(0, cz - grid.top[j]) / (r * stretch)) ** 2
+            )
+            ry = (
+                (width * 0.5 - abs(cy - mid))
+                * (0.23 + 0.76 * v[3])
+                / (max(1.0e-9, t.max()) ** (1 / power))
+            )
+            if ry <= 0:
+                return
+        shell = Ellipsoid(
+            (cx, cy, cz), (r, ry, r * stretch), rotation=yaw, cuts=cuts, power=power
+        )
+        return Composite(shell, self.floor) if self.floor else shell
+
+    def score(self, v, trial=None):
+        grid, start, span = self.grid, self.start, self.span
+        self.tested += 1
+        if any(x < 0 or x > 1 for x in v):
+            return 1e6
+        shape = self.make(v) if trial is None else trial
+        if shape is None:
+            return 1e6
+        try:
+            col = grid.columns(shape, shape.center, supports=self.supports)
+        except InvalidSurface:
+            return 1e6
+        rows, cols = np.nonzero(col.mask)
+        if np.ptp(cols) < max(4, self.min_span * span / grid.dx * 0.75) or (
+            self.finite
+            and (np.ptp(rows) < 3 or rows.min() == 0 or rows.max() == len(grid.top) - 1)
+        ):
+            return 1e6
+        a, b = (1 - v[1], 1 - v[0]) if self.reverse else v[:2]
+        if (cols.min() == 0 and self.left < start + span * a - grid.dx) or (
+            cols.max() == len(grid.x[0]) - 1 and self.right > start + span * b + grid.dx
+        ):
+            return 1e6
+        estimate = _projected_factor(col, shape.center[2], self.use_moment)
+        if estimate is None:
+            return 1e6
+        if trial is None:
+            self.pool.append((float(estimate), v.copy(), shape))
+        return estimate
+
+    def sample(self, samples, seed):
+        grid, start, end, span = self.grid, self.start, self.end, self.span
+        draws = qmc.Sobol(6, seed=seed).random_base2(math.ceil(math.log2(samples)))[
+            :samples
+        ]
+        extra = qmc.Sobol(2, seed=seed + 1).random_base2(math.ceil(math.log2(samples)))[
+            :samples
+        ]
+        for v in np.column_stack([draws, extra]):
+            v[:2] = np.sort(v[:2])
+            v[2] = 0.07 + 0.67 * v[2]
+            self.score(v)
+        # Include breakpoints such as the toe and crest, often missed by random trials.
+        z = grid.top[len(grid.top) // 2]
+        if self.reverse:
+            z = z[::-1]
+        turns = np.argsort(-abs(np.diff(z, 2)))[:6] + 1
+        for i in turns:
+            x = (
+                (grid.x[0, i] - start) / span
+                if not self.reverse
+                else (end - grid.x[0, -1 - i]) / span
+            )
+            if not 0 <= x <= 1:
+                continue
+            for offset in (0.2, 0.38, 0.55, 0.72, -0.2, -0.38, -0.55, -0.72):
+                a, b = sorted([x, np.clip(x + offset, 0, 1)])
+                for k in (0.18, 0.32, 0.49):
+                    self.score(np.array([a, b, k, 0.90, 0.5, 0.5, 0.1, 0.5]))
+
+    def distinct(self, limit):
+        """Ignore coordinates for inactive shape parameters when comparing basins."""
+        ell = self.ellipsoid
+        seen = []
+        for val, v, slip in sorted(self.pool, key=lambda t: t[0]):
+            coords = np.array(
+                [
+                    v[0],
+                    v[1],
+                    v[2],
+                    v[3] if ell else 0,
+                    v[4] if ell else 0,
+                    v[5] if self.free_y else 0,
+                    v[6] if ell and self.alter else 0,
+                    v[7] if ell and self.rotate else 0,
+                ]
+            )
+            if all(np.linalg.norm(coords - w) > 0.055 for w in seen):
+                seen.append(coords)
+                yield val, v, slip
+                if len(seen) >= limit:
+                    break
+
+    def solve(self, candidates, keep, methods, evaluator):
+        """Check shortlisted surfaces with each requested equilibrium method."""
+        results = {}
+        for rank, (_, _, slip) in enumerate(candidates):
+            if rank >= keep and len(results) == len(methods):
+                break
+            mass = self.grid.columns(slip, slip.center, supports=self.supports)
+            initial = None
+            for method in METHODS:
+                if method not in methods or (rank >= keep and method in results):
+                    continue
+                try:
+                    r = (
+                        mass.solve(method, initial)
+                        if evaluator is None
+                        else evaluator(mass, slip, method)
+                    )
+                except InvalidSurface:
+                    continue
+                initial = r
+                if method not in results or r.fs < results[method].fs:
+                    r.slip = slip
+                    r.trials = self.tested
+                    results[method] = r
+        if not results:
+            raise InvalidSurface(
+                "No admissible surface. Check the base, width and search limits."
+            )
+        return results
+
+
 def search(
     grid,
     methods=METHODS,
@@ -718,225 +958,37 @@ def search(
         raise ValueError("Invalid search range")
     if grid.x.shape[0] < 3 and family != "cylinder":
         raise ValueError("Use at least 3 rows for finite width search")
-    left = grid.x.min() - grid.dx / 2
-    right = grid.x.max() + grid.dx / 2
-    start, end = limits or (left, right)
-    tol = 1e-10 * (right - left)
-    if not left - tol <= start < end <= right + tol:
-        raise ValueError("Search outside model")
-    span = end - start
-    width = grid.dy * len(grid.top)
-    mid = grid.y.min() - grid.dy / 2 + width / 2
-    zrange = np.ptp(grid.top)
-    if zrange <= 0 and not any(grid.seismic[:2]):
-        raise InvalidSurface("No slope or lateral loading")
-    finite = family != "cylinder"
-    ell = family == "ellipsoid"
-    reverse = grid.top[:, 0].mean() > grid.top[:, -1].mean()
-
-    def make(v):
-        a, b, k = v[:3]
-        if a < 0 or b > 1 or b - a < min_span or not 0.025 < k < 0.99:
-            return
-        if reverse:
-            a, b = 1 - b, 1 - a
-        cy = mid + (v[5] - 0.5) * width * 0.65 if free_y else mid
-        j = int(np.argmin(abs(grid.y[:, 0] - cy)))
-        x1, x2 = start + span * a, start + span * b
-        h1, h2 = np.interp([x1, x2], grid.x[0], grid.top[j])
-        if abs(h1 - h2) < 0.03 * zrange:
-            return
-        cuts = (-np.inf, np.inf)
-        if crack:
-            if h2 > h1:
-                h2 -= crack
-                cuts = (-np.inf, x2)
-            else:
-                h1 -= crack
-                cuts = (x1, np.inf)
-        stretch = np.exp((v[4] - 0.5) * 2.4) if ell else 1.0
-        dx, dz = x2 - x1, (h2 - h1) / stretch
-        factor = 0.25 * (1 / k - k)
-        cx = (x1 + x2) * 0.5 - dz * factor
-        cz = (h1 + h2) * 0.5 + dx * factor * stretch
-        if cz < max(h1, h2):
-            return
-        r = math.hypot(dx, dz) * 0.25 * (k + 1 / k)
-        ry = r if finite else np.inf
-        power = 2.0
-        yaw = 0.0
-        if ell:
-            if alter and v[6] > 0.3:
-                power = 2 + 5 * (v[6] - 0.3)
-            if rotate:
-                yaw = (v[7] - 0.5) * 80
-            # Convert the selected daylight width into a transverse radius.
-            t = (
-                1
-                - ((grid.x[0] - cx) / r) ** 2
-                - (np.maximum(0, cz - grid.top[j]) / (r * stretch)) ** 2
-            )
-            ry = (
-                (width * 0.5 - abs(cy - mid))
-                * (0.23 + 0.76 * v[3])
-                / (max(1.0e-9, t.max()) ** (1 / power))
-            )
-            if ry <= 0:
-                return
-        shell = Ellipsoid(
-            (cx, cy, cz), (r, ry, r * stretch), rotation=yaw, cuts=cuts, power=power
-        )
-        return Composite(shell, floor) if floor else shell
-
-    pool = []
-    tested = 0
-    use_moment = "Janbu" not in methods
-
-    def score(v, trial=None):
-        nonlocal tested
-        tested += 1
-        if any(x < 0 or x > 1 for x in v):
-            return 1e6
-        shape = make(v) if trial is None else trial
-        if shape is None:
-            return 1e6
-        try:
-            col = grid.columns(shape, shape.center, supports=supports)
-        except InvalidSurface:
-            return 1e6
-        rows, cols = np.nonzero(col.mask)
-        if np.ptp(cols) < max(4, min_span * span / grid.dx * 0.75) or (
-            finite
-            and (np.ptp(rows) < 3 or rows.min() == 0 or rows.max() == len(grid.top) - 1)
-        ):
-            return 1e6
-        a, b = (1 - v[1], 1 - v[0]) if reverse else v[:2]
-        if (cols.min() == 0 and left < start + span * a - grid.dx) or (
-            cols.max() == len(grid.x[0]) - 1 and right > start + span * b + grid.dx
-        ):
-            return 1e6
-        # Cheap projected fixed point for ranking only. Final roots use both axes.
-        d, e = (col.Hx - col.W * col.gx).sum(), (col.Hy - col.W * col.gy).sum()
-        mag = math.hypot(d, e)
-        if mag <= 1e-8 * col.W.sum():
-            return 1e6
-        d, e = d / mag, e / mag
-        W, Hx, Hy = col.loads(d, e)
-        s = -(d * col.gx + e * col.gy)
-        arm = shape.center[2] - col.z if use_moment else 1.0
-        drive = ((W * s + d * Hx + e * Hy) * arm).sum()
-        if use_moment:
-            drive -= (d * col.Mx + e * col.My).sum()
-        if drive <= 0:
-            return 1e6
-        F = 1.0
-        length = np.sqrt(1 + s * s)
-        b = s * col.tan / (length * col.nz)
-        A = col.C + (W / col.nz - col.U) * col.tan
-        for _ in range(6):
-            if np.min(F + b) < 1.0e-5:
-                return 1e6
-            new = (np.maximum(col.C, A * F / (F + b)) * length * arm).sum() / drive
-            F = 0.35 * F + 0.65 * new
-        if not 0 < new < 1e4 or abs(F - new) > 0.12 * new:
-            return 1e6
-        if trial is None:
-            pool.append((float(new), v.copy(), shape))
-        return new
-
-    draws = qmc.Sobol(6, seed=seed).random_base2(math.ceil(math.log2(samples)))[
-        :samples
-    ]
-    extra = qmc.Sobol(2, seed=seed + 1).random_base2(math.ceil(math.log2(samples)))[
-        :samples
-    ]
-    for v in np.column_stack([draws, extra]):
-        v[:2] = np.sort(v[:2])
-        v[2] = 0.07 + 0.67 * v[2]
-        score(v)
-    # Include breakpoints such as the toe and crest, often missed by random trials.
-    z = grid.top[len(grid.top) // 2]
-    if reverse:
-        z = z[::-1]
-    turns = np.argsort(-abs(np.diff(z, 2)))[:6] + 1
-    for i in turns:
-        x = (
-            (grid.x[0, i] - start) / span
-            if not reverse
-            else (end - grid.x[0, -1 - i]) / span
-        )
-        if not 0 <= x <= 1:
-            continue
-        for offset in (0.2, 0.38, 0.55, 0.72, -0.2, -0.38, -0.55, -0.72):
-            a, b = sorted([x, np.clip(x + offset, 0, 1)])
-            for k in (0.18, 0.32, 0.49):
-                score(np.array([a, b, k, 0.90, 0.5, 0.5, 0.1, 0.5]))
-
-    def distinct(limit):
-        seen = []
-        for val, v, slip in sorted(pool, key=lambda t: t[0]):
-            coords = np.array(
-                [
-                    v[0],
-                    v[1],
-                    v[2],
-                    v[3] if ell else 0,
-                    v[4] if ell else 0,
-                    v[5] if free_y else 0,
-                    v[6] if ell and alter else 0,
-                    v[7] if ell and rotate else 0,
-                ]
-            )
-            if all(np.linalg.norm(coords - w) > 0.055 for w in seen):
-                seen.append(coords)
-                yield val, v, slip
-                if len(seen) >= limit:
-                    break
-
+    search_space = _SurfaceSearch(
+        grid,
+        methods,
+        family,
+        limits,
+        min_span,
+        crack,
+        floor,
+        free_y,
+        supports,
+        alter,
+        rotate,
+    )
+    search_space.sample(samples, seed)
     if refine:
-        for _, v, _ in list(distinct(3)):
+        for _, v, _ in list(search_space.distinct(3)):
             minimize(
-                score,
+                search_space.score,
                 v,
                 method="Nelder-Mead",
                 options={"maxfev": refine, "xatol": 0.001, "fatol": 0.0001},
             )
-    base = list(distinct(keep * 3))
+    base = list(search_space.distinct(keep * 3))
     extra = []
     if freeform or seams:
         from lem3d_geometry import refine_surfaces
 
         extra = refine_surfaces(
-            grid, base[: min(keep, 5)], score, seams, floor, freeform
+            grid, base[: min(keep, 5)], search_space.score, seams, floor, freeform
         )
-    results = {}
-    keep += len(extra)
-    for rank, (_, v, slip) in enumerate(extra + base):
-        if rank >= keep and len(results) == len(methods):
-            break
-        mass = grid.columns(slip, slip.center, supports=supports)
-        initial = None
-        for method in METHODS:
-            if method not in methods or (rank >= keep and method in results):
-                continue
-            try:
-                r = (
-                    mass.solve(method, initial)
-                    if evaluator is None
-                    else evaluator(mass, slip, method)
-                )
-            except InvalidSurface:
-                continue
-            initial = r
-            if method not in results or r.fs < results[method].fs:
-                r.slip = slip
-                r.trials = tested
-                results[method] = r
-    if not results:
-        raise InvalidSurface(
-            "No admissible surface. Check the base, width and search limits."
-        )
-    return results
+    return search_space.solve(extra + base, keep + len(extra), methods, evaluator)
 
 
 def search_plan(grid, methods=METHODS, **kwargs):

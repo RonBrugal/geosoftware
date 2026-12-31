@@ -5,9 +5,10 @@ SPT energy/overburden corrections (N60, N160), drained Young's modulus from
 N60, soil-type property correlations (unit weight, phi, cohesion), and the
 boring-data entry menu that feeds the rest of the calculators.
 """
-from typing import List, Optional
 
-from cli import print_header, parse_number_list
+from typing import ClassVar
+
+from cli import parse_number_list, print_header
 from liquefaction import Liquefaction
 from soil_profile import SoilColumn, check_value, overburden_factor, positive
 
@@ -272,7 +273,7 @@ class DrainedModulus:
         print("Select 'View Formulas' to see the formulas for each soil type")
         from settlements import MatFoundationSettlement
         mat_calcs = MatFoundationSettlement(width=5, length=5, depth=2, borings_data=self.borings_data)
-        for boring_id in self.borings_data.keys():
+        for boring_id in self.borings_data:
             print(mat_calcs.calculate_settlement(boring_id=boring_id))
 
 class N60:
@@ -597,7 +598,7 @@ class Stratums_and_SoilProps:
     # type code. Linear N-correlations after Peck, Hanson & Thornburn (1974);
     # δ ≈ φ'/2 is typical practice.
     # TODO: confirm source -- check these correlations and have the code return these in the list
-    SOIL_PROPERTIES = {
+    SOIL_PROPERTIES: ClassVar[dict[int, dict]] = {
         1: {  # Sand (NC - Normally Consolidated)
             'name': 'Sand (NC)',
             'unit_weight': lambda n: 100 + 1.0 * n,  # Loose to dense (pcf)
@@ -642,9 +643,9 @@ class Stratums_and_SoilProps:
         }
     }
 
-    def __init__(self, thickness: float = None, unit_weight: float = None,
-                 phi: float = None, cohesion: Optional[float] = None, delta: Optional[float] = None,
-                 n_value: float = None, soil_type: int = None):
+    def __init__(self, thickness: float | None = None, unit_weight: float | None = None,
+                 phi: float | None = None, cohesion: float | None = None, delta: float | None = None,
+                 n_value: float | None = None, soil_type: int | None = None):
         """
         Initialize a soil layer either with direct properties or from N-value correlations.
 
@@ -687,7 +688,7 @@ class Stratums_and_SoilProps:
             self.delta = delta if delta is not None else self.phi / 2
 
     @classmethod
-    def from_boring_data(cls, boring_data: dict, boring_id: str) -> List['Stratums_and_SoilProps']:
+    def from_boring_data(cls, boring_data: dict, boring_id: str) -> list['Stratums_and_SoilProps']:
         """
         Create soil layers from boring data dictionary.
 

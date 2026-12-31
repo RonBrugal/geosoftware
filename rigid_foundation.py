@@ -8,9 +8,9 @@ charts in §16. This is a normal-contact model without moment or interface shear
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import lru_cache
-import math
 
 
 def _influence(x, y, targets):

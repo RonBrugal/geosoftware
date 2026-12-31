@@ -2,18 +2,19 @@
 
 import json
 from pathlib import Path
+from typing import ClassVar
 
+from gui.hover_help import action_button, column_help, describe, input_cell
 from gui.panels.boring_panel import BoringPanel
 from gui.plots import draw_pile_capacity
 from gui.qt import QtWidgets
 from gui.widgets import Field
-from gui.hover_help import action_button, column_help, describe, input_cell
 from pile_capacity import PileGeotechnicalCapacity
 
 
 class PileCapacityPanel(BoringPanel):
     title = "Pile Geotechnical Capacity"
-    columns = [
+    columns: ClassVar[list[tuple[str, str]]] = [
         ("thickness", "Thickness ft"),
         ("kind", "Soil"),
         ("gamma", "Bulk pcf"),

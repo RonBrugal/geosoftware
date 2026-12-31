@@ -6,24 +6,11 @@ import numpy as np
 
 from gui import cad, result_store, stages
 from gui.qt import QtGui as G
-from gui.report_data import IDENTITY, TASKS, plot_image
 from gui.report_layout import INK, LEFT, WIDTH, Book
+from gui.report_schema import DEFAULTS, IDENTITY, SECTIONS, TASKS, plot_image
 from gui.section_canvas import SectionCanvas
 from gui.site_model import OBJECTS, SOIL
 
-SECTIONS = {
-    "geometry": "Section, coordinates and boundaries",
-    "soil": "Materials and SPT samples",
-    "all_soil": "Extended material parameters",
-    "inputs": "Stage and calculator settings",
-    "fields": "FEM fields and member actions",
-    "history": "Step history and reduction trials",
-    "checks": "3D analyses, slope and checks",
-    "plots": "Result maps and plots",
-    "all_maps": "Maps for every stored 2D field",
-    "slices": "Individual 2D slice forces",
-}
-DEFAULTS = set(SECTIONS) - {"all_soil", "all_maps", "slices"}
 LAW = {value: name for name, value in cad.LAWS} | {"mixed": "By material"}
 
 

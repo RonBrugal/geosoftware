@@ -6,6 +6,7 @@ from pathlib import Path
 
 from gui import cad, result_store
 from gui.qt import QtCore
+from gui.report_schema import check_identity
 from gui.site_model import (
     ANALYSIS_OBJECT,
     analysis_inputs,
@@ -38,8 +39,6 @@ def read_project(path):
         if d["version"] not in (1, 2, 3) or d["units"] != "ft-pcf-psf":
             raise ValueError("Unsupported project version or units.")
         if "report" in d:
-            from gui.report_data import check_identity
-
             check_identity(d["report"])
         s = d["site"]
         if d["version"] == 1:

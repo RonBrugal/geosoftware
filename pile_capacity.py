@@ -4,6 +4,7 @@ See PILE_CAPACITY.md for soil definitions, stage conventions, input examples,
 method domains and source manuals. This module does not check structural strength.
 """
 
+import itertools
 import math
 from bisect import bisect_right
 from math import pi, radians, sin, tan
@@ -383,7 +384,7 @@ class PileGeotechnicalCapacity:
             (0, data.get("spt_settings", {}).get("unit_weight", 120))
         ]
         ws = [checked(z, "weight depth") for z, _ in weights]
-        if ws[0] != 0 or any(b <= a for a, b in zip(ws, ws[1:])):
+        if ws[0] != 0 or any(b <= a for a, b in itertools.pairwise(ws)):
             raise ValueError("Weight layers must start at zero and strictly increase")
         last = 0.0
         for z, n, code in zip(depths, counts, codes):
@@ -402,7 +403,7 @@ class PileGeotechnicalCapacity:
             if kwargs.get("method") != "aashto" and (n > 75 or peck(min(n, 75)) > upper):
                 notes.append(f"SPT correlation bounded at {z:g} ft. Verify N60 and measured phi.")
             cuts = [last] + [w for w in ws if last < w < z] + [z]
-            for a, b in zip(cuts, cuts[1:]):
+            for a, b in itertools.pairwise(cuts):
                 layers.append(
                     dict(
                         thickness=b - a, phi=angle, gamma=weights[bisect_right(ws, a) - 1][1], n60=n
@@ -414,7 +415,7 @@ class PileGeotechnicalCapacity:
         if last < embedded_length and kwargs.get("extend", True):
             notes.append(f"SPT properties extrapolated from {last:g} ft to {embedded_length:g} ft.")
             cuts = [last] + [w for w in ws if last < w < embedded_length] + [embedded_length]
-            for a, b in zip(cuts, cuts[1:]):
+            for a, b in itertools.pairwise(cuts):
                 layers.append(
                     dict(layers[-1], thickness=b - a, gamma=weights[bisect_right(ws, a) - 1][1])
                 )
@@ -556,7 +557,7 @@ class PileGeotechnicalCapacity:
             cuts.update(z for z, _ in self.spt)
         cuts = sorted(x for x in cuts if self.head <= x <= self.L)
         rows = []
-        for a, b in zip(cuts, cuts[1:]):
+        for a, b in itertools.pairwise(cuts):
             if b - a < 1.0e-9:
                 continue
             m = (a + b) / 2

@@ -6,8 +6,8 @@ printing happens here — that stays with the caller.
 """
 import math
 
-import numpy as np
 import matplotlib
+import numpy as np
 from matplotlib.patches import Rectangle
 
 
@@ -154,7 +154,7 @@ def draw_logspiral(ax, lp, result, n_show=12):
     # Shade the critical wedge lightly
     crit = sampled[i_crit_in_sample]
     xs_c, ys_c = spiral_xy(crit)
-    x_R_c, y_R_c = crit["intersection"]
+    x_R_c, _ = crit["intersection"]
     wedge_x = [0.0, 0.0] + xs_c + [x_R_c, 0.0]
     wedge_y = [0.0, -H_wall] + ys_c + [x_R_c*grade, 0.0]
     ax.fill(wedge_x, wedge_y, color="tan", alpha=0.20, zorder=1, label="Critical wedge")

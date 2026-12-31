@@ -2,9 +2,16 @@
 import math
 
 from gui.panels.base_panel import BasePanel
-from gui.widgets import Field
 from gui.qt import QtWidgets
-from retaining_wall import Foundation, RetainingWall, Soil, WallSection, Water, global_stability
+from gui.widgets import Field
+from retaining_wall import (
+    Foundation,
+    RetainingWall,
+    Soil,
+    WallSection,
+    Water,
+    global_stability,
+)
 
 
 class WallPanel(BasePanel):
@@ -109,8 +116,8 @@ class WallPanel(BasePanel):
         if r["fs_sliding"] is not None:
             bearing = f"{r['fs_bearing']:.3f}" if r['fs_bearing'] is not None else "unavailable"
             ultimate = f"{r['q_ultimate']:.2f}" if r['q_ultimate'] is not None else "unavailable"
-            lines += [f"Sliding FS {r['fs_sliding']:.3f}   Overturning FS {r['fs_overturning']:.3f}"
-                      f"   Bearing FS {bearing}",
+            lines += [(f"Sliding FS {r['fs_sliding']:.3f}   Overturning FS {r['fs_overturning']:.3f}"
+                      f"   Bearing FS {bearing}"),
                       f"Reverse sliding FS {r['fs_reverse']:.3f}   Heel rotation FS {r['fs_heel']:.3f}",
                       f"Resultant from toe {r['resultant_x']:.3f}   e {r['eccentricity']:.3f} {length}",
                       f"Contact {r['contact_width']:.3f}   Effective width {r['effective_width']:.3f} {length}",

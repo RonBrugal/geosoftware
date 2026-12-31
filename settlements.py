@@ -4,11 +4,10 @@ Mat foundations via Boussinesq elastic theory, and shallow footings on sand
 via the Schmertmann and Burland-Burbridge methods.
 """
 import math
-from typing import List, Optional, Tuple
 
-from cli import print_header, prompt_float, parse_number_list
-from soil_properties import Stratums_and_SoilProps
+from cli import parse_number_list, print_header, prompt_float
 from rigid_foundation import RigidFoundationSettlement
+from soil_properties import Stratums_and_SoilProps
 
 __all__ = ["MatFoundationSettlement", "RigidFoundationSettlement", "FootingSettlementSand",
            "ConsolidationSettlement"]
@@ -218,14 +217,14 @@ class FootingSettlementSand:
 
     def __init__(self,
                  borings_data: dict,
-                 footing_width: Optional[float] = None,
-                 footing_length: Optional[float] = None,
+                 footing_width: float | None = None,
+                 footing_length: float | None = None,
                  footing_shape: str = 'rectangular',
                  footing_depth: float = 0.0,
                  gross_pressure: float = 0.0,
                  gwt_depth: float = float('inf'),
-                 sigma_p_psf: Optional[float] = None,
-                 times_years: Tuple[float, ...] = (0.1, 1.0, 10.0, 50.0),
+                 sigma_p_psf: float | None = None,
+                 times_years: tuple[float, ...] = (0.1, 1.0, 10.0, 50.0),
                  *, stress_column=None):
         self.stress_column = stress_column
         self.borings_data = borings_data
@@ -298,7 +297,7 @@ class FootingSettlementSand:
                 break
         return sigma
 
-    def _schmertmann_iz_profile(self) -> Tuple[float, float, float]:
+    def _schmertmann_iz_profile(self) -> tuple[float, float, float]:
         """Return (Iz_top, z_peak_ft, z_zero_ft) interpolated by L/B."""
         ratio = self.L / self.B if self.B else 1.0
         if ratio < 1.0:
@@ -562,7 +561,7 @@ class FootingSettlementSand:
         if self.sigma_p_psf is not None:
             print(f"  Preconsolidation    : sigma_p = {self.sigma_p_psf:.1f} psf (OC sand)")
         else:
-            print(f"  Preconsolidation    : NC sand assumed")
+            print("  Preconsolidation    : NC sand assumed")
         print(f"  Evaluation times    : {self.times_years} years")
 
         method_titles = {
@@ -589,7 +588,7 @@ class FootingSettlementSand:
 
             diff = results['differential'].get(method, {})
             if diff:
-                print(f"\n  Differential settlement across borings:")
+                print("\n  Differential settlement across borings:")
                 for t in self.times_years:
                     d = diff.get(t)
                     if not d:
@@ -709,17 +708,17 @@ class ConsolidationSettlement:
     GAMMA_W = 62.4   # unit weight of water (pcf)
 
     def __init__(self, clay_top_depth, clay_thickness, e0, Cc,
-                 Cr: Optional[float] = None, Calpha: Optional[float] = None,
+                 Cr: float | None = None, Calpha: float | None = None,
                  gamma_clay: float = 110.0, gamma_above: float = 120.0,
-                 sigma_p_psf: Optional[float] = None, gwt_depth: float = 0.0,
-                 delta_sigma: Optional[float] = None,
-                 applied_pressure: Optional[float] = None,
-                 footing_B: Optional[float] = None,
-                 footing_L: Optional[float] = None,
+                 sigma_p_psf: float | None = None, gwt_depth: float = 0.0,
+                 delta_sigma: float | None = None,
+                 applied_pressure: float | None = None,
+                 footing_B: float | None = None,
+                 footing_L: float | None = None,
                  footing_depth: float = 0.0,
-                 Cv: Optional[float] = None, drainage: str = 'double',
+                 Cv: float | None = None, drainage: str = 'double',
                  service_time_years: float = 50.0,
-                 t_primary_years: Optional[float] = None,
+                 t_primary_years: float | None = None,
                  primary_done_U: float = 0.95, n_sublayers: int = 10):
         """Initialize a clay consolidation settlement calculation.
 

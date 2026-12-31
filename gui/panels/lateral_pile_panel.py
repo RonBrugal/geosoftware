@@ -1,9 +1,11 @@
 """Lateral pile response, capacity and translating pile groups."""
-from gui.panels.boring_panel import BoringPanel
-from gui.widgets import Field
+from typing import ClassVar
+
 from gui.hover_help import action_button, column_help, describe, input_cell
+from gui.panels.boring_panel import BoringPanel
 from gui.plots import draw_lateral_pile
 from gui.qt import QtWidgets as W
+from gui.widgets import Field
 from lateral_pile import LateralPileCapacity, LateralPileGroup
 from lateral_soil import sand_k
 
@@ -27,7 +29,7 @@ def _pairs(text):
 
 
 class ProfileEditor(W.QDialog):
-    columns = [('model', 'Soil law'), ('thickness', 'Layer ft'), ('gamma', 'γ pcf'),
+    columns: ClassVar[list[tuple[str, str]]] = [('model', 'Soil law'), ('thickness', 'Layer ft'), ('gamma', 'γ pcf'),
                ('gamma_sat', 'γ sat pcf'), ('phi', 'φ deg'), ('c', 'Su psf'),
                ('epsilon50', 'ε50'), ('k_py', 'k pci'), ('ks', 'K lb/ft²'),
                ('ks_gradient', 'K slope lb/ft³'), ('py', 'p–y pairs')]
@@ -230,10 +232,10 @@ class LateralPilePanel(BoringPanel):
                 lines.append(data['stop_reason'])
         else:
             result = pile.solve()
-        lines += [f"Head {result['y_head_in']:.4f} in · shear {result['P']/1000:.3f} kip · "
-                  f"rotation {result['slope'][0]:.6g} rad",
-                  f"Head M {result['M_head']/1000:.2f} kip-ft · peak M {result['M_max']/1000:.2f} kip-ft "
-                  f"at {result['M_max_depth']:.2f} ft · peak shear {result['V_max']/1000:.2f} kip",
+        lines += [(f"Head {result['y_head_in']:.4f} in · shear {result['P']/1000:.3f} kip · "
+                  f"rotation {result['slope'][0]:.6g} rad"),
+                  (f"Head M {result['M_head']/1000:.2f} kip-ft · peak M {result['M_max']/1000:.2f} kip-ft "
+                  f"at {result['M_max_depth']:.2f} ft · peak shear {result['V_max']/1000:.2f} kip"),
                   f"Balance errors {result['force_error_lb']:.3g} lb, {result['moment_error_lb_ft']:.3g} lb-ft",
                   "Dry" if pile.gwt_depth is None else f"Water depth {pile.gwt_depth:g} ft"]
         for lay in pile.layers:

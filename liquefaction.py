@@ -1,9 +1,9 @@
 """Liquefaction triggering analysis and factor of safety (Youd et al. 2001)."""
 import csv
 import math
-from typing import Optional, Tuple
+from typing import ClassVar
 
-from cli import print_header, prompt_float, parse_number_list
+from cli import parse_number_list, print_header, prompt_float
 from site_response import StressProfile
 from soil_profile import SoilColumn, check_value, overburden_factor, positive
 
@@ -71,7 +71,7 @@ class Liquefaction:
     PA_PSF = 2116.0    # atmospheric pressure, psf
     M_PER_FT = 0.3048
 
-    DEFAULT_FINES = {
+    DEFAULT_FINES: ClassVar[dict[int, float]] = {
         1: 5.0,    # Sand (NC)
         2: 5.0,    # Sand (saturated)
         3: 5.0,    # Sand (OC)
@@ -80,18 +80,18 @@ class Liquefaction:
         6: 50.0,   # Silts, sandy silts, clayey silt
     }
 
-    SUSCEPTIBLE_TYPES = {1, 2, 3, 4, 5, 6}
+    SUSCEPTIBLE_TYPES: ClassVar[set[int]] = {1, 2, 3, 4, 5, 6}
 
     def __init__(self,
                  borings_data: dict,
                  magnitude: float,
                  peak_acceleration_g: float,
-                 gwt_depth: Optional[float] = None,
-                 unit_weight: Optional[float] = None,
-                 atm_pressure_psf: Optional[float] = None,
-                 fines_content: Optional[dict] = None,
+                 gwt_depth: float | None = None,
+                 unit_weight: float | None = None,
+                 atm_pressure_psf: float | None = None,
+                 fines_content: dict | None = None,
                  k_sigma_exponent_f: float = 0.75,
-                 stress_profiles: Optional[dict] = None):
+                 stress_profiles: dict | None = None):
         """
         Args:
             borings_data: dict produced by SPT/N60 with keys
@@ -144,7 +144,7 @@ class Liquefaction:
             return 0.744 - 0.008 * z_m
         return 0.5
 
-    def _stresses(self, depth_ft: float, boring_id=None) -> Tuple[float, float]:
+    def _stresses(self, depth_ft: float, boring_id=None) -> tuple[float, float]:
         """Total and initial effective vertical stress at depth, in psf."""
         data = self.borings_data[boring_id] if boring_id is not None else {}
         return self._settings(data)[0].stresses(depth_ft)
@@ -309,11 +309,11 @@ class Liquefaction:
         weights = result["unit_weight_layers"]
         bulk = f"{len(weights)} layers" if weights else f"{result['unit_weight']:g} pcf"
         lines = [
-            f"Boring {result['boring_id']}   |   {result['computed_count']} calculated, "
-            f"{result['excluded_count']} excluded, {result['triggered_count']} below 1.0",
+            (f"Boring {result['boring_id']}   |   {result['computed_count']} calculated, "
+            f"{result['excluded_count']} excluded, {result['triggered_count']} below 1.0"),
             f"Minimum FS = {low:.3f}" if low is not None else "No calculated safety factors",
-            f"GWT {result['gwt_depth_ft']:g} ft   |   {bulk}   |   "
-            f"Surface PGA {result['amax_g']:g} g   |   Mw {result['M_w']:g}",
+            (f"GWT {result['gwt_depth_ft']:g} ft   |   {bulk}   |   "
+            f"Surface PGA {result['amax_g']:g} g   |   Mw {result['M_w']:g}"),
             "Demand source: " + (result["stress_source"] or "Empirical PGA and depth reduction"),
         ]
         if result["stress_source"]:

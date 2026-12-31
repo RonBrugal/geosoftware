@@ -216,3 +216,37 @@ def test_print_range_and_failed_export(window, tmp_path, monkeypatch):
         dialog.export(dest, True)
     assert dest.read_bytes() == b"original"
     dialog.reject()
+
+
+def test_report_section_defaults_and_help(window):
+    from gui.report_dialog import ReportDialog
+
+    dialog = ReportDialog(window.project_snapshot(), window)
+    assert {key for key, box in dialog.controls.items() if not box.isChecked()} == {
+        "all_soil",
+        "all_maps",
+        "slices",
+    }
+    assert "inactive defaults" in dialog.controls["all_soil"].accessibleDescription()
+    assert "slice geometry" in dialog.controls["slices"].accessibleDescription()
+    dialog.close()
+
+
+def test_archive_rejects_incomplete_slice_tables(window):
+    from gui.result_store import validate_archive
+
+    project = window.project_snapshot()
+    panel = {
+        "title": "Slope stability",
+        "text": "Calculated",
+        "overlay": {"label": "Critical slip"},
+        "review": {
+            "time": "2026-01-01",
+            "note": "",
+            "settings": [],
+            "tables": {"slices": [["width_ft"], [[2.0]]]},
+        },
+    }
+    project["results"][0]["panels"]["SlopePanel"] = panel
+    with pytest.raises(ValueError, match="Missing slice table headings"):
+        validate_archive(project)

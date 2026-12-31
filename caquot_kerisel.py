@@ -4,8 +4,8 @@ Caltrans Trenching and Shoring Manual (July 2025), Fig. 4-20, pp. 4-28–30.
 FHWA-IF-99-015, Fig. 17 uses the same chart. Angles are in degrees. Positive
 beta rises away from the wall. Supply the magnitude of wall friction delta.
 """
-from dataclasses import dataclass
 from bisect import bisect_left
+from dataclasses import dataclass
 from math import cos, exp, isfinite, log, radians, sin
 
 __all__ = ["CaquotKerisel", "caquot_kerisel"]

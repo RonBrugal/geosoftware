@@ -4,8 +4,9 @@ Adds a boring selector above the form and refreshes it from
 window.borings_data each time the panel is shown, so borings created in the SPT
 panel appear here without restarting the app.
 """
-from gui.qt import QtWidgets
+
 from gui.panels.base_panel import BasePanel
+from gui.qt import QtWidgets
 
 
 class BoringPanel(BasePanel):
@@ -13,7 +14,9 @@ class BoringPanel(BasePanel):
         box = QtWidgets.QGroupBox("Boring")
         v = QtWidgets.QVBoxLayout(box)
         self.boring_combo = QtWidgets.QComboBox()
-        self.boring_combo.setToolTip("Choose a valid SPT profile from Subsurface for this analysis.")
+        self.boring_combo.setToolTip(
+            "Choose a valid SPT profile from Subsurface for this analysis."
+        )
         v.addWidget(self.boring_combo)
         self._hint = QtWidgets.QLabel("")
         self._hint.setObjectName("small")
@@ -37,11 +40,29 @@ class BoringPanel(BasePanel):
                 self.boring_combo.setCurrentIndex(idx)
         self.boring_combo.blockSignals(False)
         if not data:
-            self._hint.setText("No borings yet — build a profile in the "
-                               "“Subsurface (SPT)” panel first.")
+            self._hint.setText(
+                "No borings yet — build a profile in the "
+                "“Subsurface (SPT)” panel first."
+            )
         else:
             self._hint.setText("")
 
     def current_boring(self):
         bid = self.boring_combo.currentText()
         return bid if bid else None
+
+    def settlement_boring(self):
+        """Return the selected boring ID after checking the stiffness profile."""
+        bid = self.current_boring()
+        if bid is None:
+            raise ValueError(
+                "No boring selected. Build a profile in the "
+                "Subsurface (SPT) panel first."
+            )
+        data = self.window_ref.borings_data.get(bid, {})
+        if not data.get("n60_values") or not data.get("E"):
+            raise ValueError(
+                f"Boring '{bid}' has no N60/E profile. "
+                "Click 'Build profile' in the SPT panel."
+            )
+        return bid

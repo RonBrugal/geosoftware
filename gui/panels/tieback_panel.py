@@ -1,8 +1,7 @@
 """Tieback anchor capacity panel (FHWA-IF-99-015 / PTI, Imperial)."""
 from gui.panels.base_panel import BasePanel
-from gui.widgets import Field
 from gui.plots import draw_tieback
-
+from gui.widgets import Field
 from lateral_earth_pressures import TiebackAnchorCapacity
 
 
@@ -46,8 +45,8 @@ class TiebackPanel(BasePanel):
         )
         gov = anchor.governing_capacity()
 
-        lines = [f"Governing capacity = {gov['governing_capacity']:,.1f} kips "
-                 f"({gov['governing_mode']})"]
+        lines = [(f"Governing capacity = {gov['governing_capacity']:,.1f} kips "
+                 f"({gov['governing_mode']})")]
         for mode, cap in gov["modes"].items():
             lines.append(f"  {mode:<26} {cap:8.1f} kips")
         if "demand_capacity_ratio" in gov:

@@ -6,11 +6,10 @@ correlations the CLI uses (convert_spt_to_n60 / convert_spt_to_n160 /
 DrainedModulus) and writes the result into window.borings_data — the shared
 state the settlement and liquefaction panels consume.
 """
-from gui.qt import QtWidgets, Qt
-from gui.widgets import FormBuilder, Field
 from gui.hover_help import action_button, column_help, describe, input_cell
-
-from soil_properties import store_n_values, DrainedModulus
+from gui.qt import Qt, QtWidgets
+from gui.widgets import Field, FormBuilder
+from soil_properties import DrainedModulus, store_n_values
 
 # Soil-type codes shown as a hint next to the table.
 _SOIL_TYPES = (

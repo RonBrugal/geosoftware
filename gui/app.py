@@ -15,10 +15,10 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from gui.qt import QtWidgets  # noqa: E402
-from gui.main_window import MainWindow  # noqa: E402
-from gui.theme import desktop_palette  # noqa: E402
 from gui.hover_help import HoverStyle  # noqa: E402
+from gui.main_window import MainWindow  # noqa: E402
+from gui.qt import QtWidgets  # noqa: E402
+from gui.theme import desktop_palette  # noqa: E402
 
 
 def main():

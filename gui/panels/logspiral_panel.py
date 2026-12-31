@@ -5,9 +5,8 @@ wedges with gui.plots.draw_logspiral — the same routine the standalone
 _draw_logspiral.py script uses.
 """
 from gui.panels.base_panel import BasePanel
-from gui.widgets import Field
 from gui.plots import draw_logspiral
-
+from gui.widgets import Field
 from lateral_earth_pressures import LogSpiralEarthPressure
 
 

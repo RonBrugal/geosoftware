@@ -154,3 +154,110 @@ def test_surface_data_validation():
         m.traction(np.ones(len(m.faces), bool), -100)
     with pytest.raises(ValueError, match="section"):
         Mesh.sweep([[0], [1], [2]], [[0, 1, 2]], [0, 1])
+
+
+def test_rejected_consolidation_step_restarts_from_last_accepted_state(monkeypatch):
+    """A failure after one Newton update must not seed the two smaller steps."""
+    mesh = Mesh.box([0, 1], [0, 1], [0, 1], 2)
+    solid = Solid(mesh, 5000.0, 0.25, gamma=18.0)
+    gravity = solid.gravity()
+
+    def run(times):
+        return list(
+            solid.consolidate(
+                mesh.xyz == 0,
+                mesh.vertices[:, 2] == 1,
+                0.01,
+                10.0,
+                times,
+                lambda time: gravity * time,
+                storage=0.001,
+                max_cuts=1,
+            )
+        )
+
+    expected = run([0.5, 1.0])
+    original = solid.internal
+    calls = 0
+
+    def fail_once(stress):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ArithmeticError("Reject the first trial after updating displacement")
+        return original(stress)
+
+    monkeypatch.setattr(solid, "internal", fail_once)
+    actual = run([1.0])
+    assert [step["cut_depth"] for step in actual] == [1, 1]
+    for trial, direct in zip(actual, expected, strict=True):
+        for key in (
+            "time",
+            "displacement",
+            "pressure",
+            "effective",
+            "plastic",
+            "balance",
+        ):
+            np.testing.assert_allclose(trial[key], direct[key], atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "constraints, message",
+    [
+        ({"ties": [[0, 1]]}, "Invalid consolidation constraint"),
+        ({"pressure_ties": [[0, 0]]}, "Invalid corner pressure tie"),
+        ({"pressure_ties": [[0, 1], [1, 2]]}, "Invalid corner pressure tie"),
+    ],
+)
+def test_consolidation_rejects_blocked_and_overlapping_ties(constraints, message):
+    mesh = Mesh.box([0, 1], [0, 1], [0, 1], 2)
+    solid = Solid(mesh, 1000.0, 0.25)
+    fixed = np.zeros_like(mesh.xyz, bool)
+    fixed[0, 0] = True
+    with pytest.raises(ValueError, match=message):
+        next(
+            solid.consolidate(
+                fixed,
+                np.zeros(len(mesh.vertices), bool),
+                None,
+                10.0,
+                [1.0],
+                np.zeros_like(mesh.xyz),
+                **constraints,
+            )
+        )
+
+
+def test_cyclic_loading_preserves_displacement_control_weights():
+    """Cyclic pressure integration and displacement control use different weights."""
+    from fem3d_interaction import CyclicMobility, CyclicPressureCurve
+
+    mesh = Mesh.box([0, 1], [0, 1], [0, 1], 2)
+    solid = Solid(mesh, 30000, 0.3, gamma=18)
+    law = CyclicMobility(CyclicPressureCurve(0.2, 1.0, 0.5, 43.0, 1e-4), 34, 22, 4)
+    fixed = np.ones_like(mesh.xyz, bool)
+    fixed[mesh.xyz[:, 2] > 0, 0] = False
+    top = (mesh.vertices[mesh.faces, 2] == 1).all(axis=1)
+    pattern = mesh.traction(top, [4, 0, 0])
+
+    def target(time):
+        return 0.003 * time
+
+    steps = solid.consolidate(
+        fixed,
+        np.zeros(len(mesh.vertices), bool),
+        None,
+        9.81,
+        [0.1, 0.2, 0.3],
+        pattern,
+        acceleration=lambda _: np.zeros(3),
+        cyclic=law,
+        storage=law.storage,
+        control=(pattern, target),
+    )
+    for step, time in zip(steps, [0.1, 0.2, 0.3], strict=True):
+        assert np.sum(step["displacement"] * pattern) == pytest.approx(target(time))
+        assert step["pressure"].mean() > 0
+        assert step["mechanical_residual"] < 1e-8
+        assert step["fluid_residual"] < 1e-8

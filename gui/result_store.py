@@ -8,6 +8,7 @@ import numpy as np
 from matplotlib.tri import LinearTriInterpolator, Triangulation
 
 from gui import stages
+from gui.report_schema import TASKS, validate_capture
 from gui.site_results import head_contours
 
 FIELDS = {
@@ -75,13 +76,14 @@ def signatures(d):
     s = d["site"]
     # Include the complete upstream construction path and shared mesh inputs.
     token = "stage-v1"
+    stations = stages.common_stations(s)
     for part in stages.sections(s):
         payload = [
             token,
             part,
             d["samples"],
             d["corrections"],
-            stages.common_stations(s),
+            stations,
         ]
         token = hashlib.sha256(
             json.dumps(payload, sort_keys=True, allow_nan=False).encode()
@@ -107,6 +109,57 @@ def array(value, shape):
     return v
 
 
+def _validate_reduction(info):
+    if not 1 <= len(info["trials"]) <= 50:
+        raise ValueError("Invalid trial count.")
+    for trial in info["trials"]:
+        if trial["status"] not in ("flow", "equilibrium", "uncertain"):
+            raise ValueError("Invalid SSR status.")
+        array(
+            [
+                trial[k]
+                for k in (
+                    "factor",
+                    "residual",
+                    "iterations",
+                    "movement",
+                    "rate_ratio",
+                )
+            ],
+            (5,),
+        )
+    for k in ("factor", "lower", "upper"):
+        if info[k] is not None:
+            array([info[k]], (1,))
+    if info["factor"] is not None and not (
+        info["lower"]
+        and info["upper"]
+        and 0 < info["lower"] < info["factor"] < info["upper"]
+    ):
+        raise ValueError("Invalid SSR limits.")
+
+
+def _validate_actions(action):
+    count = len(action["forces"])
+    array(action["ends"], (2, 2))
+    array(action["forces"], (count, 2))
+    if "tension" in action:
+        array(action["tension"], (count - 1,))
+    if "toe_lb" in action:
+        array([action["toe_lb"]], (1,))
+    if "moments" in action:
+        array(action["moments"], (count - 2,))
+    if "contact" in action:
+        contact = action["contact"]
+        array(contact["slip_in"], (count,))
+        array(contact["gap_in"], (count,))
+        array(contact["tractions_psf"], (count, 2))
+    if "pullout_in" in action:
+        array([action["pullout_in"]], (1,))
+    if not count:
+        raise ValueError("Missing member actions.")
+
+
 def validate_record(r):
     if type(r.get("radial", False)) is not bool:
         raise ValueError("Invalid stored geometry formulation.")
@@ -124,34 +177,7 @@ def validate_record(r):
     if "ssr" in r:
         if set(fields) != extra | {"head", "psi"}:
             raise ValueError("Missing SSR mechanism.")
-        info = r["ssr"]
-        if not 1 <= len(info["trials"]) <= 50:
-            raise ValueError("Invalid trial count.")
-        for trial in info["trials"]:
-            if trial["status"] not in ("flow", "equilibrium", "uncertain"):
-                raise ValueError("Invalid SSR status.")
-            array(
-                [
-                    trial[k]
-                    for k in (
-                        "factor",
-                        "residual",
-                        "iterations",
-                        "movement",
-                        "rate_ratio",
-                    )
-                ],
-                (5,),
-            )
-        for k in ("factor", "lower", "upper"):
-            if info[k] is not None:
-                array([info[k]], (1,))
-        if info["factor"] is not None and not (
-            info["lower"]
-            and info["upper"]
-            and 0 < info["lower"] < info["factor"] < info["upper"]
-        ):
-            raise ValueError("Invalid SSR limits.")
+        _validate_reduction(r["ssr"])
     elif (
         set(fields) != {"head", "psi"}
         and not BASIC <= set(fields) <= set(FIELDS) - extra
@@ -175,29 +201,31 @@ def validate_record(r):
         raise ValueError("Invalid stage history.")
     array(r["history"], (len(r["history"]), 5))
     array([r["residual"], r["balance"]], (2,))
-    for a in r["actions"].values():
-        array(a["ends"], (2, 2))
-        array(a["forces"], (len(a["forces"]), 2))
-        if "tension" in a:
-            array(a["tension"], (len(a["forces"]) - 1,))
-        if "toe_lb" in a:
-            array([a["toe_lb"]], (1,))
-        if "moments" in a:
-            array(a["moments"], (len(a["forces"]) - 2,))
-        if "contact" in a:
-            for k in ("slip_in", "gap_in", "tractions_psf"):
-                array(
-                    a["contact"][k],
-                    (
-                        (len(a["forces"]), 2)
-                        if k == "tractions_psf"
-                        else (len(a["forces"]),)
-                    ),
-                )
-        if "pullout_in" in a:
-            array([a["pullout_in"]], (1,))
-        if not a["forces"]:
-            raise ValueError("Missing member actions.")
+    for action in r["actions"].values():
+        _validate_actions(action)
+
+
+def _validate_panel(key, panel):
+    if "review" in panel:
+        validate_capture(panel["review"])
+    data = panel["overlay"]
+    if (
+        not key.endswith("Panel")
+        or not all(
+            isinstance(t, str) for t in (panel["title"], panel["text"], data["label"])
+        )
+        or not set(data) <= {"label", "slip", "slices", "at", "profile", "samples"}
+    ):
+        raise ValueError("Invalid stored overlay.")
+    if "at" in data:
+        array(data["at"], (2,))
+    for k in ("slip", "slices", "profile", "samples"):
+        if k in data:
+            if not data[k]:
+                raise ValueError("Empty stored overlay.")
+            array(data[k], (len(data[k]), 2))
+    if ("slip" in data) != ("slices" in data):
+        raise ValueError("Incomplete slip overlay.")
 
 
 def validate_archive(d):
@@ -205,45 +233,15 @@ def validate_archive(d):
     if not isinstance(records, list) or len(records) != len(d["site"]["stages"]):
         raise ValueError("Results must match construction stages.")
     for entry in records:
-        if not set(entry) <= {
-            "panels",
-            "basis",
-            "analysis",
-            "safety",
-            "hydraulic",
-            "quick",
-        }:
+        if not set(entry) <= {"panels", "basis", *TASKS}:
             raise ValueError("Unknown result set.")
-        for key in ("analysis", "safety", "hydraulic", "quick"):
+        for key in TASKS:
             if key in entry:
                 if ("ssr" in entry[key]) != (key == "safety"):
                     raise ValueError("Misplaced SSR results.")
                 validate_record(entry[key])
         for key, panel in entry["panels"].items():
-            if "review" in panel:
-                from gui.report_data import validate_capture
-
-                validate_capture(panel["review"])
-            data = panel["overlay"]
-            if (
-                not key.endswith("Panel")
-                or not all(
-                    isinstance(t, str)
-                    for t in (panel["title"], panel["text"], data["label"])
-                )
-                or not set(data)
-                <= {"label", "slip", "slices", "at", "profile", "samples"}
-            ):
-                raise ValueError("Invalid stored overlay.")
-            if "at" in data:
-                array(data["at"], (2,))
-            for k in ("slip", "slices", "profile", "samples"):
-                if k in data:
-                    if not data[k]:
-                        raise ValueError("Empty stored overlay.")
-                    array(data[k], (len(data[k]), 2))
-            if ("slip" in data) != ("slices" in data):
-                raise ValueError("Incomplete slip overlay.")
+            _validate_panel(key, panel)
     d["results"] = synchronize(d, records)
 
 
@@ -366,12 +364,12 @@ def report(entry):
                     parts.append(f"  Toe compression {a['toe_lb']:.5g} lb per pile")
                 if "moments" in a:
                     parts.append(
-                        f"  Peak bending moment {max(map(abs,a['moments'])):.5g} lb ft per ft"
+                        f"  Peak bending moment {max(map(abs, a['moments'])):.5g} lb ft per ft"
                     )
                 if "contact" in a:
                     c = a["contact"]
                     parts.append(
-                        f"  Max opening {max(c['gap_in']):.5g} in  |  Max slip {max(map(abs,c['slip_in'])):.5g} in"
+                        f"  Max opening {max(c['gap_in']):.5g} in  |  Max slip {max(map(abs, c['slip_in'])):.5g} in"
                     )
                 if "pullout_in" in a:
                     parts.append(f"  Pullout {a['pullout_in']:.5g} in")

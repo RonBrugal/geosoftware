@@ -1,5 +1,6 @@
 """Helical resistance and axial load transfer in consistent ft and lb units."""
 
+import itertools
 import math
 from math import atan, ceil, exp, pi, radians, sin, tan
 
@@ -30,7 +31,7 @@ def _intervals(pile, start, end):
     if pile.gwt_depth is not None and start < pile.gwt_depth < end:
         z.add(pile.gwt_depth)
     z = sorted(z)
-    for a, b in zip(z, z[1:]):
+    for a, b in itertools.pairwise(z):
         yield a, b, pile._layer_at((a + b) / 2)
 
 
@@ -39,22 +40,23 @@ def _cylinder(pile, top, bottom):
     z1, d1 = top
     z2, d2 = bottom
     total = 0.0
-    for a, b, l in _intervals(pile, z1, z2):
 
-        def shear(z):
-            d = d1 + (d2 - d1) * (z - z1) / (z2 - z1)
-            if l["kind"] == "clay":
-                f = l["c"]
-            else:
-                f = (
-                    0.09
-                    * exp(0.08 * l["phi"])
-                    * pile._effective_stress_at(z)
-                    * tan(radians(l["phi"]))
-                )
-            return pi * d * f
+    def shear(z, layer):
+        d = d1 + (d2 - d1) * (z - z1) / (z2 - z1)
+        if layer["kind"] == "clay":
+            f = layer["c"]
+        else:
+            f = (
+                0.09
+                * exp(0.08 * layer["phi"])
+                * pile._effective_stress_at(z)
+                * tan(radians(layer["phi"]))
+            )
+        return pi * d * f
 
-        total += (b - a) * (shear(a) + 4 * shear((a + b) / 2) + shear(b)) / 6
+    for a, b, layer in _intervals(pile, z1, z2):
+        mid = (a + b) / 2
+        total += (b - a) * (shear(a, layer) + 4 * shear(mid, layer) + shear(b, layer)) / 6
     return total
 
 
@@ -102,7 +104,7 @@ def helical_capacity(pile):
         if shallow
         else shaft(first - effective) * pile.uplift_ratio
     )
-    cylinders = [_cylinder(pile, a, b) for a, b in zip(plates, plates[1:])]
+    cylinders = [_cylinder(pile, a, b) for a, b in itertools.pairwise(plates)]
     qp = 0.0
     detail = []
     for i, (z, d) in enumerate(plates):
@@ -143,8 +145,8 @@ def _curve(points, label):
         x[0] != 0
         or y[0] != 0
         or y[-1] != 1
-        or any(b <= a for a, b in zip(x, x[1:]))
-        or any(b < a for a, b in zip(y, y[1:]))
+        or any(b <= a for a, b in itertools.pairwise(x))
+        or any(b < a for a, b in itertools.pairwise(y))
     ):
         raise ValueError(f"{label} must increase from (0,0) to full resistance")
     return x, y
@@ -180,7 +182,7 @@ def load_transfer(pile, *, modulus, tz, qz, head_load=0.0, settlement=(), segmen
     for row in pile.skin_friction_capacity()["layers"]:
         a, b = row["top"], row["bot"]
         cuts = [a] + sorted({x for u, v, _ in shifts for x in (u, v) if a < x < b}) + [b]
-        for left, right in zip(cuts, cuts[1:]):
+        for left, right in itertools.pairwise(cuts):
             count = max(1, ceil((right - left) * segments / (pile.L - pile.head) - 1e-9))
             h = (right - left) / count
             for i in range(count):
@@ -210,7 +212,7 @@ def load_transfer(pile, *, modulus, tz, qz, head_load=0.0, settlement=(), segmen
                 limit *= -pile.uplift_ratio
             scale = abs(limit) * h / (8 * ea)
             coords = [x - scale * y for x, y in zip(tx, ty)]
-            if any(b <= a for a, b in zip(coords, coords[1:])):
+            if any(b <= a for a, b in itertools.pairwise(coords)):
                 raise ValueError("Refine axial discretization")
             shear = limit * interpolate(abs(trial), coords, ty)
             w += (n + 0.5 * shear) * h / ea

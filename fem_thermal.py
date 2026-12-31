@@ -173,6 +173,20 @@ def coupled_step(body, state, flow, force, dt, imposed, a, prop):
     porosity = flow.porosity
     liquid = retention(m, old_head)[2][m.cells].mean(1)
     initial_ice = np.clip(-old_T, 0.0, 1.0)
+
+    def solve(strain, fluid, *, accept):
+        return body.increment(
+            state["stress"],
+            force,
+            state["excess"],
+            dt,
+            strain=strain,
+            fluid=fluid,
+            imposed=imposed,
+            richards=flow,
+            commit=accept,
+        )
+
     for iteration in range(40):
         if factor is None:
             flow.set_temperature(T, freezing)
@@ -210,27 +224,14 @@ def coupled_step(body, state, flow, force, dt, imposed, a, prop):
             fluid += np.bincount(m.cells.ravel(), ice_source.ravel())
         flow.set_temperature(new, freezing)
 
-        def solve(accept):
-            return body.increment(
-                state["stress"],
-                force,
-                state["excess"],
-                dt,
-                strain=strain,
-                fluid=fluid,
-                imposed=imposed,
-                richards=flow,
-                commit=accept,
-            )
-
-        _, _, head, _, _, _ = solve(False)
+        _, _, head, _, _, _ = solve(strain, fluid, accept=False)
         error = max(
             np.max(abs(head - h)),
             np.max(abs(new - T)),
             np.max(abs(factor - flow.factor)),
         )
         if error < 1e-7:
-            result = solve(True)
+            result = solve(strain, fluid, accept=True)
             state["temperature"] = new
             return result
         h, T, factor = head, new, flow.factor

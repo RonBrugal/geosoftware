@@ -1,9 +1,8 @@
 """Shallow-foundation bearing capacity panel (Brinch Hansen 1970 method)."""
-from gui.panels.base_panel import BasePanel
-from gui.widgets import Field
-from gui.plots import draw_bearing
-
 from bearing_capacity import BearingCapacity
+from gui.panels.base_panel import BasePanel
+from gui.plots import draw_bearing
+from gui.widgets import Field
 
 
 class BearingPanel(BasePanel):
@@ -76,9 +75,9 @@ class BearingPanel(BasePanel):
             f"Base tilt   bc={result['bc']:7.3f}  bq={result['bq']:7.3f}  bγ={result['bgamma']:7.3f}",
             f"Ground slope gc={result['gc']:7.3f} gq={result['gq']:7.3f}  gγ={result['ggamma']:7.3f}",
             "",
-            f"terms: c={result['term1_cohesion']:,.0f}  "
+            (f"terms: c={result['term1_cohesion']:,.0f}  "
             f"q={result['term2_surcharge']:,.0f}  "
-            f"½γB={result['term3_self_weight']:,.0f}",
+            f"½γB={result['term3_self_weight']:,.0f}"),
         ]
         return (params, result), lines
 

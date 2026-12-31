@@ -6,7 +6,8 @@ See RETAINING_WALL.md for load conventions, references and model limitations.
 """
 from dataclasses import dataclass
 from math import cos, exp, inf, isfinite, pi, radians, sin, tan
-from typing import Optional
+
+import numpy as np
 
 from caquot_kerisel import caquot_kerisel
 from lateral_earth_pressures import LateralEarthPressure, integrate_pressure
@@ -78,7 +79,7 @@ class Water:
     heel: float
     gamma: float = 9.81
     method: str = "linear"
-    profile: Optional[tuple] = None
+    profile: tuple | None = None
 
     def __post_init__(self):
         _nonnegative(toe=self.toe, heel=self.heel)
@@ -90,7 +91,7 @@ class Soil:
     gamma: float
     phi: float
     delta: float = 0.
-    gamma_sat: Optional[float] = None
+    gamma_sat: float | None = None
 
     def __post_init__(self):
         _positive(unit_weight=self.gamma)
@@ -114,7 +115,7 @@ class WallSection:
     slab: float = 0.
     toe: float = 0.
     heel: float = 0.
-    top: Optional[float] = None
+    top: float | None = None
 
     def __post_init__(self):
         _positive(height=self.height, width=self.width, concrete_weight=self.gamma)
@@ -153,7 +154,7 @@ class Foundation:
     cohesion: float = 0.
     adhesion: float = 0.
     overburden: float = 0.
-    ultimate: Optional[float] = None
+    ultimate: float | None = None
     inclination: bool = True
 
     def __post_init__(self):
@@ -278,8 +279,8 @@ class RetainingWall:
     retained: Soil
     foundation: Foundation
     embedment: float = 0.
-    front: Optional[Soil] = None
-    water: Optional[Water] = None
+    front: Soil | None = None
+    water: Water | None = None
     surcharge: float = 0.
     surcharge_on_heel: bool = False
     passive_fraction: float = 0.
@@ -359,6 +360,38 @@ class RetainingWall:
         return result
 
 
+def _bishop_factors(numerator, drive, dx, ca, sa, t):
+    """Solve a batch of circles on the positive-denominator branch of Bishop's equation."""
+    # Divide Bishop's equation by FS. The RHS is monotone on the
+    # positive-denominator branch, so bisection avoids iteration clipping.
+    low = np.maximum(
+        0.0, np.max(np.where(dx > 0, -sa * t / ca, 0.0), axis=1, keepdims=True)
+    )
+    high = (
+        low
+        + np.sum(numerator / ca, axis=1, keepdims=True)
+        / np.where(drive > 0, drive, 1.0)
+        + 1e-10
+    )
+
+    def residual(f):
+        return (
+            np.sum(
+                numerator / np.maximum(ca * f + sa * t, 1e-15), axis=1, keepdims=True
+            )
+            - drive
+        )
+
+    zero = np.all(numerator == 0.0, axis=1, keepdims=True)
+    valid = (drive > 0) & ((residual(low) > 0) | zero)
+    for _ in range(45):
+        mid = (low + high) / 2
+        increase = residual(mid) > 0
+        low, high = np.where(increase, mid, low), np.where(increase, high, mid)
+    fs = np.where(valid, np.where(zero, 0.0, high), np.inf).ravel()
+    return fs, int(np.sum(valid))
+
+
 def global_stability(wall, *, slices=80, grid=10, circles=None):
     """Simplified Bishop screening of deep circles under the entire footprint.
 
@@ -366,7 +399,6 @@ def global_stability(wall, *, slices=80, grid=10, circles=None):
     Supply (xc, yc, radius) tuples for a specified search in project units.
     The grid minimum is an upper bound on the minimum over all slip surfaces.
     """
-    import numpy as np
 
     if wall.back_slope or wall.front_slope:
         raise ValueError("The circular search requires level front and rear grades")
@@ -442,22 +474,8 @@ def global_stability(wall, *, slices=80, grid=10, circles=None):
         c = np.where(y < 0, base.cohesion, 0.)
         numerator = (c+np.maximum(wt-pressure, 0.)*t)*dx
         drive = np.sum(wt*dx*sa, axis=1, keepdims=True)
-        # Divide Bishop's equation by FS. The RHS is monotone on the
-        # positive-denominator branch, so bisection avoids iteration clipping.
-        low = np.maximum(0., np.max(np.where(dx > 0, -sa*t/ca, 0.), axis=1, keepdims=True))
-        high = low+np.sum(numerator/ca, axis=1, keepdims=True)/np.where(drive > 0, drive, 1.)+1e-10
-
-        def residual(f):
-            return np.sum(numerator/np.maximum(ca*f+sa*t, 1e-15), axis=1, keepdims=True)-drive
-
-        zero = np.all(numerator == 0., axis=1, keepdims=True)
-        valid = (drive > 0) & ((residual(low) > 0) | zero)
-        for _ in range(45):
-            mid = (low+high)/2
-            increase = residual(mid) > 0
-            low, high = np.where(increase, mid, low), np.where(increase, high, mid)
-        fs = np.where(valid, np.where(zero, 0., high), np.inf).ravel()
-        n += int(np.sum(valid))
+        fs, valid_count = _bishop_factors(numerator, drive, dx, ca, sa, t)
+        n += valid_count
         j = int(np.argmin(fs))
         if isfinite(fs[j]) and (best is None or fs[j] < best["fs"]):
             best = dict(fs=float(fs[j]), circle=tuple(map(float, arr[j])),
@@ -470,7 +488,7 @@ def global_stability(wall, *, slices=80, grid=10, circles=None):
 
 def run_wall():
     """Terminal entry point for horizontal grades and granular fill in SI units."""
-    from cli import prompt_float, print_header
+    from cli import print_header, prompt_float
 
     def ask(label, default):
         return prompt_float(f"{label} [{default}]: ", default)
